@@ -56,6 +56,14 @@ toml = "1.2.3"
 notify = "9.0.0"
 # misc
 anyhow = "1.0.105"
+# lab
+clap = { version = "4.6.10", features = ["derive"] }
+plotters = { version = "0.3.7", default-features = false, features = [
+    "bitmap_backend",
+    "bitmap_encoder",
+    "line_series",
+    "ttf",
+] }
 
 [workspace.lints.cargo]
 # Every crate CLAUDE.md lists is pinned above from day one; most get used from Phase 1 on.

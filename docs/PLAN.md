@@ -93,6 +93,23 @@ SubReturn` (sub comes back after ≥2 bars away; usually *the* moment), and `Sil
   `testdata/annotations/<name>.toml`: BPM, drop timestamps, breakdown ranges, and a subjective 1–5 for jitter, flow and harshness per section.
   `osc-lab eval` prints the error table. This is the regression suite for "does it understand the music".
 
+### 2.6 The frozen contract (`osc-core`, since Phase 1)
+The types below are **frozen**: Track A (analysis) and Track B (renderer) build against them in parallel.
+Field-level docs (units, ranges) live in the source; this is the map.
+
+| Type | Where | What |
+|---|---|---|
+| `MusicState` | `osc-core/src/music.rs` | One per hop. Every §2.3 feature. Continuous features are `Envelope { value, fast, slow, delta }`; plus `onsets` (per-stream strength), tempo/PLL fields incl. `half_time` and `next_beat_at`, `section` + `section_time`, `silent`. Flat CSV encoding via `column_names` / `write_row` / `from_row` (91 columns, order frozen). |
+| `Event`, `EventKind` | `osc-core/src/event.rs` | `{ kind, strength 0..1, time }`. Kinds: Kick, Snare, Hat, Onset (other broadband), Crash, DropStart, BreakdownStart, BuildUpStart, SectionChange{from,to}, SubReturn, Silence, Resume. |
+| `Section` | `music.rs` | Intro, Groove, Breakdown, BuildUp, Drop, Outro. |
+| `Waveform` | `osc-core/src/waveform.rs` | Latest 2048 raw L/R frames for the scope and XY traces (`Analyzer::waveform()`). |
+| `SceneParams` | `osc-core/src/scene.rs` | Director → renderer, one per frame: moods, palette colours, gated `BeatClock`, phosphor, beam, one struct per §3.2 element (scope, lissajous, zigzag, lasers, strobe [post-FlashLimiter], bass_body, harsh, echo), post/CRT strengths, and one-shot `spawns`. |
+| `Config` | `osc-core/src/config.rs` + `config/default.toml` | **Additive**: new keys allowed (also added to default.toml), existing keys keep their meaning. No numbers in code; `deny_unknown_fields` everywhere. |
+
+Time base: all times are **stream time** in seconds (input frames consumed / sample rate), never wall-clock.
+`Analyzer::new(sample_rate, &Config)` and `process(&[f32] stereo interleaved) -> (MusicState, Vec<Event>)`; results never depend on block size.
+Changing a frozen type needs a prominent PR note, an update to this section, and a rebase of every in-flight track.
+
 ---
 
 ## 3. The visual system (the "feel")

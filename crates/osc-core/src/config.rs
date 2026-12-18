@@ -1,0 +1,504 @@
+//! Config schema. The values live in `config/default.toml` (CLAUDE.md rule 5), never in code:
+//! these structs deliberately have no `Default` impls with numbers in them.
+//!
+//! The schema is **additive** after Phase 1: new keys may be added (and must be added to
+//! `config/default.toml` in the same change), but existing keys keep their name, units and meaning.
+//! Every table uses `deny_unknown_fields`, so a typo in a hot-reloaded file is an error, not a silent no-op.
+//!
+//! User overrides (Phase 7) are merged on top of [`DEFAULT_TOML`] at the TOML-value level, so a user file
+//! may be partial even though every field here is required.
+
+use crate::scene::{Palette, PaletteColors};
+use serde::{Deserialize, Serialize};
+
+/// The shipped `config/default.toml`, embedded at compile time.
+/// Parse with `toml::from_str::<Config>(DEFAULT_TOML)`.
+pub const DEFAULT_TOML: &str = include_str!("../../../config/default.toml");
+
+/// Root of `config/default.toml`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// Capture.
+    pub audio: AudioConfig,
+    /// Analysis (osc-analysis).
+    pub analysis: AnalysisConfig,
+    /// Director (osc-director).
+    pub director: DirectorConfig,
+    /// Photosensitivity safety. Read by the one `FlashLimiter`.
+    pub flash: FlashConfig,
+    /// Palette colours.
+    pub palettes: Palettes,
+    /// Renderer base settings (osc-render).
+    pub render: RenderConfig,
+    /// Windows and display modes (osc-app).
+    pub display: DisplayConfig,
+    /// Global hotkeys (osc-app).
+    pub hotkeys: HotkeyConfig,
+}
+
+// ------------------------------------------------------------------------------------------ audio
+
+/// `[audio]`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioConfig {
+    /// Output device to loop back, by name. Empty = the system default output device.
+    pub device: String,
+    /// Extra delay added to visuals to match the speakers (e.g. Bluetooth). Milliseconds, may be negative.
+    pub latency_offset_ms: f32,
+    /// RMS level below which input counts as silent. dBFS.
+    pub silence_threshold_db: f32,
+    /// How long input must stay below the threshold before `Silence` fires. Seconds.
+    pub silence_hold_s: f32,
+}
+
+// ------------------------------------------------------------------------------------------ analysis
+
+/// `[analysis]`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnalysisConfig {
+    /// Main FFT size. Samples (power of two).
+    pub fft_size: usize,
+    /// Hop between analysis frames. Samples. One `MusicState` per hop.
+    pub hop_size: usize,
+    /// Bass FFT size for sub-pitch resolution. Samples (power of two).
+    pub bass_fft_size: usize,
+    /// Run the bass FFT every this many hops.
+    pub bass_fft_every: usize,
+    /// Band edges, low to high: `NUM_BANDS + 1` values. Hz.
+    pub band_edges_hz: Vec<f32>,
+    /// Fast/slow envelopes.
+    pub envelope: EnvelopeConfig,
+    /// Adaptive running-percentile normalisation.
+    pub normalisation: NormalisationConfig,
+    /// Onset streams.
+    pub onset: OnsetConfig,
+    /// Sub-pitch tracker.
+    pub sub_pitch: SubPitchConfig,
+    /// Tempo estimation.
+    pub tempo: TempoConfig,
+    /// Beat-phase PLL.
+    pub pll: PllConfig,
+    /// Character features.
+    pub character: CharacterConfig,
+    /// Section state machine.
+    pub sections: SectionConfig,
+}
+
+/// `[analysis.envelope]`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvelopeConfig {
+    /// Fast envelope attack time constant. Milliseconds.
+    pub fast_attack_ms: f32,
+    /// Fast envelope release time constant. Milliseconds.
+    pub fast_release_ms: f32,
+    /// Slow envelope time constant (attack = release). Milliseconds.
+    pub slow_ms: f32,
+}
+
+/// `[analysis.normalisation]`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NormalisationConfig {
+    /// Length of the running window. Seconds.
+    pub window_s: f32,
+    /// Percentile mapped to 0. Fraction 0..1.
+    pub low_percentile: f32,
+    /// Percentile mapped to 1. Fraction 0..1.
+    pub high_percentile: f32,
+}
+
+/// `[analysis.onset]`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnsetConfig {
+    /// Window of the median + k·MAD adaptive threshold. Seconds.
+    pub threshold_window_s: f32,
+    /// The k in median + k·MAD.
+    pub threshold_k: f32,
+    /// Minimum time between two onsets of the same stream. Milliseconds.
+    pub min_interval_ms: f32,
+}
+
+/// `[analysis.sub_pitch]`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubPitchConfig {
+    /// Lowest fundamental searched. Hz.
+    pub min_hz: f32,
+    /// Highest fundamental searched. Hz.
+    pub max_hz: f32,
+    /// Harmonics summed by the harmonic-sum detector.
+    pub harmonics: usize,
+    /// Below this confidence `sub_pitch_hz` reports 0. 0..1.
+    pub min_conf: f32,
+}
+
+/// One genre prior: a BPM range that gets a weight boost.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TempoPrior {
+    /// Label for debugging ("dnb", "rave").
+    pub name: String,
+    /// Range start. BPM.
+    pub min_bpm: f32,
+    /// Range end. BPM.
+    pub max_bpm: f32,
+    /// Multiplicative weight for hypotheses in range. ≥ 0.
+    pub weight: f32,
+}
+
+/// `[analysis.tempo]`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TempoConfig {
+    /// Lowest tempo considered. BPM.
+    pub min_bpm: f32,
+    /// Highest tempo considered. BPM.
+    pub max_bpm: f32,
+    /// Onset-envelope history for autocorrelation. Seconds.
+    pub window_s: f32,
+    /// Genre priors (`[[analysis.tempo.priors]]`).
+    pub priors: Vec<TempoPrior>,
+    /// How much better a ×2/÷2 hypothesis must score before the tempo switches octave. Ratio ≥ 1.
+    pub octave_switch_ratio: f32,
+}
+
+/// `[analysis.pll]`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PllConfig {
+    /// Phase correction gain per matched onset. 0..1.
+    pub phase_gain: f32,
+    /// Frequency correction gain per matched onset. 0..1.
+    pub freq_gain: f32,
+    /// Onsets further than this from a predicted beat are ignored. Fraction of a beat, 0..0.5.
+    pub capture_window: f32,
+    /// Confidence decay time constant while flywheeling without onsets. Seconds.
+    pub flywheel_decay_s: f32,
+    /// Beats per bar.
+    pub beats_per_bar: u32,
+}
+
+/// `[analysis.character]`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CharacterConfig {
+    /// Window over which jitter/flow statistics are computed. Seconds.
+    pub window_s: f32,
+    /// Bars kept for repetition / novelty.
+    pub repetition_bars: usize,
+    /// Phrase length for tension slopes. Bars.
+    pub phrase_bars: usize,
+}
+
+/// `[analysis.sections]`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SectionConfig {
+    /// Sub must be absent at least this long before its return counts as `SubReturn`. Bars.
+    pub sub_return_min_bars: f32,
+    /// Tension above which a section counts as a build-up. 0..1.
+    pub buildup_tension: f32,
+    /// Shortest allowed section. Seconds (hysteresis against flapping).
+    pub min_section_s: f32,
+}
+
+// ------------------------------------------------------------------------------------------ director
+
+/// `[director]`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectorConfig {
+    /// Palette at start-up.
+    pub palette: Palette,
+    /// Mood crossfade time. Seconds.
+    pub mood_crossfade_s: f32,
+    /// Below this `tempo_conf`, beat-locked behaviour fades to purely reactive. 0..1.
+    pub beat_lock_min_conf: f32,
+    /// Master brightness during breakdowns / build-ups (dynamics budgeting). 0..1.
+    pub calm_master: f32,
+    /// Spring stiffness per visual parameter (critically damped). 1/s; higher = snappier.
+    pub springs: SpringConfig,
+}
+
+/// `[director.springs]`: critically damped spring stiffness (angular frequency), 1/s.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpringConfig {
+    /// Lasers: snappy.
+    pub lasers: f32,
+    /// Zigzags.
+    pub zigzag: f32,
+    /// Scope and Lissajous.
+    pub trace: f32,
+    /// Bass body.
+    pub bass_body: f32,
+    /// Glow, bloom and phosphor: slow.
+    pub glow: f32,
+    /// Colours / palette crossfades.
+    pub color: f32,
+}
+
+// ------------------------------------------------------------------------------------------ flash
+
+/// `[flash]`: photosensitivity safety (CLAUDE.md rule 6). Honoured by the one `FlashLimiter`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlashConfig {
+    /// Master strobe switch. `false` = no strobes or full-screen flashes anywhere.
+    pub strobe_enabled: bool,
+    /// Maximum flashes per second (any rolling 1 s window). Default 3.
+    pub max_per_second: f32,
+    /// Maximum frame-to-frame change in mean screen luminance from a flash. Fraction 0..1.
+    pub max_luminance_change: f32,
+    /// A flash covering more than this fraction of the screen counts as "large-area" and is capped. 0..1.
+    pub large_area_fraction: f32,
+    /// Flash level ceiling. 0..1.
+    pub max_level: f32,
+}
+
+// ------------------------------------------------------------------------------------------ palettes
+
+/// `[palettes.*]`: colours per [`Palette`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Palettes {
+    /// `[palettes.phosphor_green]`
+    pub phosphor_green: PaletteColors,
+    /// `[palettes.amber]`
+    pub amber: PaletteColors,
+    /// `[palettes.prodigy]`
+    pub prodigy: PaletteColors,
+    /// `[palettes.mono_white]`
+    pub mono_white: PaletteColors,
+}
+
+impl Palettes {
+    /// Colours of one palette.
+    pub fn get(&self, p: Palette) -> &PaletteColors {
+        match p {
+            Palette::PhosphorGreen => &self.phosphor_green,
+            Palette::Amber => &self.amber,
+            Palette::Prodigy => &self.prodigy,
+            Palette::MonoWhite => &self.mono_white,
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------ render
+
+/// `[render]`: base values the Director modulates.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenderConfig {
+    /// Gaussian beam width (1σ) at 1080p. Pixels.
+    pub beam_width_px: f32,
+    /// Beam brightness constant k.
+    pub beam_k: f32,
+    /// Minimum segment length ε. Fraction of the screen height.
+    pub beam_min_seg_len: f32,
+    /// Phosphor fast τ. Seconds.
+    pub phosphor_tau_fast: f32,
+    /// Phosphor slow τ range: used when `flow` is 0. Seconds.
+    pub phosphor_tau_slow_min: f32,
+    /// Phosphor slow τ range: used when `flow` is 1. Seconds.
+    pub phosphor_tau_slow_max: f32,
+    /// Share of light in the slow component. 0..1.
+    pub phosphor_slow_mix: f32,
+    /// Bloom mip levels.
+    pub bloom_levels: u32,
+    /// Base post strengths (`[render.post]`), same meaning as `SceneParams::post`.
+    pub post: crate::scene::Post,
+    /// Hot-reload `.wgsl` files (debug builds only).
+    pub hot_reload_shaders: bool,
+}
+
+// ------------------------------------------------------------------------------------------ display
+
+/// Display mode (PLAN §3.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayMode {
+    /// Borderless fullscreen on `display.monitor`.
+    Fullscreen,
+    /// Four click-through strip windows around the screen edge.
+    Edge,
+    /// Normal window, for debugging.
+    Windowed,
+}
+
+/// A screen edge for edge mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Edge {
+    /// Top strip.
+    Top,
+    /// Bottom strip.
+    Bottom,
+    /// Left strip.
+    Left,
+    /// Right strip.
+    Right,
+}
+
+/// `[display]`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DisplayConfig {
+    /// Start-up mode.
+    pub mode: DisplayMode,
+    /// Monitor index for fullscreen / edge modes (0 = primary).
+    pub monitor: usize,
+    /// Show the egui debug overlay at start-up.
+    pub debug_overlay: bool,
+    /// Edge mode settings.
+    pub edge: EdgeConfig,
+    /// After this long silent, drop to `idle_fps` and dim. Seconds.
+    pub idle_after_s: f32,
+    /// Frame rate while idle. Frames per second.
+    pub idle_fps: f32,
+    /// Brightness multiplier while idle. 0..1.
+    pub idle_dim: f32,
+}
+
+/// `[display.edge]`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EdgeConfig {
+    /// Strip thickness. Pixels (physical).
+    pub thickness_px: u32,
+    /// Which edges get a strip.
+    pub edges: Vec<Edge>,
+    /// Brightness ceiling in edge mode. 0..1.
+    pub intensity_cap: f32,
+    /// Pause while a fullscreen app has focus.
+    pub pause_when_fullscreen_app: bool,
+}
+
+// ------------------------------------------------------------------------------------------ hotkeys
+
+/// `[hotkeys]`: accelerator strings in `global-hotkey` syntax (e.g. `"Ctrl+Alt+M"`). Empty = unbound.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HotkeyConfig {
+    /// Cycle display mode.
+    pub cycle_mode: String,
+    /// Toggle strobe on/off.
+    pub toggle_strobe: String,
+    /// Toggle the debug overlay.
+    pub toggle_debug: String,
+    /// Next palette.
+    pub next_palette: String,
+    /// Tempo ×2 (fix an octave error by hand).
+    pub tempo_double: String,
+    /// Tempo ÷2.
+    pub tempo_half: String,
+}
+
+impl Config {
+    /// Check invariants serde can't express. Returns every problem found, one per line.
+    pub fn validate(&self) -> Result<(), String> {
+        let mut errs = Vec::new();
+        let a = &self.analysis;
+        if a.band_edges_hz.len() != crate::NUM_BANDS + 1 {
+            errs.push(format!(
+                "analysis.band_edges_hz needs {} values, has {}",
+                crate::NUM_BANDS + 1,
+                a.band_edges_hz.len()
+            ));
+        }
+        if !a.band_edges_hz.windows(2).all(|w| w[0] < w[1]) {
+            errs.push("analysis.band_edges_hz must be strictly increasing".into());
+        }
+        for (name, n) in [("fft_size", a.fft_size), ("bass_fft_size", a.bass_fft_size)] {
+            if !n.is_power_of_two() {
+                errs.push(format!("analysis.{name} must be a power of two, is {n}"));
+            }
+        }
+        if a.hop_size == 0 || a.hop_size > a.fft_size {
+            errs.push("analysis.hop_size must be in 1..=fft_size".into());
+        }
+        if a.bass_fft_every == 0 {
+            errs.push("analysis.bass_fft_every must be ≥ 1".into());
+        }
+        let n = &a.normalisation;
+        if !(0.0..1.0).contains(&n.low_percentile)
+            || !(n.low_percentile < n.high_percentile && n.high_percentile <= 1.0)
+        {
+            errs.push(
+                "analysis.normalisation: need 0 ≤ low_percentile < high_percentile ≤ 1".into(),
+            );
+        }
+        if a.tempo.min_bpm <= 0.0 || a.tempo.min_bpm >= a.tempo.max_bpm {
+            errs.push("analysis.tempo: need 0 < min_bpm < max_bpm".into());
+        }
+        if a.pll.beats_per_bar == 0 {
+            errs.push("analysis.pll.beats_per_bar must be ≥ 1".into());
+        }
+        let f = &self.flash;
+        if f.max_per_second <= 0.0 {
+            errs.push(
+                "flash.max_per_second must be > 0 (use strobe_enabled = false to disable)".into(),
+            );
+        }
+        for (name, x) in [
+            ("flash.max_luminance_change", f.max_luminance_change),
+            ("flash.large_area_fraction", f.large_area_fraction),
+            ("flash.max_level", f.max_level),
+        ] {
+            if !(0.0..=1.0).contains(&x) {
+                errs.push(format!("{name} must be in 0..1, is {x}"));
+            }
+        }
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(errs.join("\n"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn default_config() -> Config {
+        toml::from_str(DEFAULT_TOML).expect("config/default.toml parses")
+    }
+
+    #[test]
+    fn default_toml_parses_and_validates() {
+        let c = default_config();
+        c.validate().expect("default config is valid");
+        assert_eq!(c.analysis.band_edges_hz.len(), crate::NUM_BANDS + 1);
+        assert!(c.flash.strobe_enabled);
+        assert_eq!(
+            c.flash.max_per_second, 3.0,
+            "photosensitivity default is 3 flashes/s"
+        );
+    }
+
+    #[test]
+    fn default_toml_round_trips() {
+        let c = default_config();
+        let s = toml::to_string(&c).unwrap();
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
+    }
+
+    #[test]
+    fn unknown_keys_are_rejected() {
+        let bad = DEFAULT_TOML.replace("hop_size = 256", "hop_size = 256\nhop_szie = 128");
+        assert!(toml::from_str::<Config>(&bad).is_err());
+    }
+
+    #[test]
+    fn validate_catches_bad_band_edges() {
+        let mut c = default_config();
+        c.analysis.band_edges_hz.pop();
+        assert!(c.validate().is_err());
+    }
+}
