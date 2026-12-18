@@ -11,3 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+osc-core.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true
+serde.workspace = true
+toml.workspace = true

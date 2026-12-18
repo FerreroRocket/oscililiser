@@ -2,10 +2,12 @@
 //!
 //! - `analyze <wav> --out <dir>`: features.csv, events.csv and plots.png.
 //! - `gen-fixtures [--out <dir>]`: the synthetic fixtures of PLAN §2.5 as WAV + annotation TOML.
+//! - `render <wav|csv> --at <t> --out f.png` / `--clip a..b --out c.mp4`: offline frames and clips.
 
 mod analyze;
 mod annotation;
 mod plot;
+mod render;
 mod wav;
 
 use anyhow::{Context, Result};
@@ -45,6 +47,8 @@ enum Cmd {
         #[arg(long, default_value_t = 48_000)]
         sample_rate: u32,
     },
+    /// Render a frame (--at t) or a clip (--clip a..b) through the renderer.
+    Render(render::RenderArgs),
 }
 
 fn load_config(path: Option<&Path>) -> Result<Config> {
@@ -101,5 +105,6 @@ fn main() -> Result<()> {
             analyze::analyze(&wav, &out, &config, annotation)
         }
         Cmd::GenFixtures { out, sample_rate } => gen_fixtures(&out, sample_rate),
+        Cmd::Render(args) => render::render(args, load_config(cli.config.as_deref())?),
     }
 }

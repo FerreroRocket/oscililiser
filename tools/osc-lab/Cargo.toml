@@ -20,3 +20,5 @@ hound.workspace = true
 plotters.workspace = true
 serde.workspace = true
 toml.workspace = true
+osc-render.workspace = true
+png.workspace = true

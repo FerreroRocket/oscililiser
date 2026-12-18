@@ -1,0 +1,29 @@
+# PROVISIONAL (Phase 5 only): tuning for osc_render::player::FakePlayer, the stand-in Director
+# that drives the renderer from recorded features until the real Director lands in Phase 6.
+# Delete this file together with the player module then. Base renderer values (beam width, phosphor,
+# post strengths, palettes) come from config/default.toml, not from here.
+
+palette_from_director = true   # use [director].palette from default.toml
+
+# Scope trace (Y-t, triggered on the sub).
+scope_intensity = 1.0
+scope_gain = 0.75              # fraction of half the screen height per unit amplitude
+scope_thickness_from_sub = 1.2 # extra width multiplier at band_sub.fast = 1
+scope_periods = 2.0            # trigger periods across the screen
+scope_level_boost = 0.6        # scope intensity grows by this much with loudness.fast
+
+# Lissajous / XY figure.
+lissajous_intensity = 0.35
+lissajous_scale = 0.55
+lissajous_rotation = 0.7853982 # π/4: mono material is a vertical line
+
+# Phosphor: the slow trail length follows flow.slow between render.phosphor_tau_slow_min/max.
+# Bass body: kicks bulge the glass and kick the chromatic aberration.
+bulge_from_sub = 0.05
+scale_pulse_from_bass = 0.015
+chroma_from_kick = 2.0         # px at 1080p at onset_kick = 1
+
+# Waveform synthesis for features.csv input (no audio available): a sine at sub_pitch_hz
+# (or the fallback below) plus harmonics and noise scaled by the band envelopes.
+synth_fallback_hz = 55.0
+synth_amplitude = 0.55

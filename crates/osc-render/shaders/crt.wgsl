@@ -1,0 +1,113 @@
+// CRT post: barrel curvature, chromatic aberration, bloom + halation + haze, scanlines,
+// aperture-grille mask, vignette, grain, strobe, tonemap. One fullscreen pass into the target.
+
+@group(1) @binding(0) var fast_t: texture_2d<f32>;   // fast phosphor
+@group(1) @binding(1) var slow_t: texture_2d<f32>;   // slow phosphor
+@group(1) @binding(2) var bloom_t: texture_2d<f32>;  // bloom level 1 (sum of all levels)
+@group(1) @binding(3) var halo_t: texture_2d<f32>;   // a deep bloom level: halation / haze
+@group(1) @binding(4) var smp: sampler;
+
+// Virtual scanlines over the screen height, independent of the output resolution.
+const SCANLINE_COUNT: f32 = 300.0;
+// Halation is light scattered inside the glass: wide, slightly warmer than the beam.
+const HALATION_TINT: vec3<f32> = vec3(1.0, 0.85, 0.75);
+// Overdriven phosphor: light above this bleeds toward white.
+const WHITE_KNEE: f32 = 2.5;
+const WHITE_BLEED: f32 = 0.35;
+
+fn hash12(p: vec2<f32>) -> f32 {
+    var p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+fn light_at(uv: vec2<f32>) -> vec3<f32> {
+    let core = textureSampleLevel(fast_t, smp, uv, 0.0).rgb + textureSampleLevel(slow_t, smp, uv, 0.0).rgb;
+    let glow = textureSampleLevel(bloom_t, smp, uv, 0.0).rgb;
+    let wide = textureSampleLevel(halo_t, smp, uv, 0.0).rgb;
+    return core + glow * F.bloom + wide * (F.halation * HALATION_TINT + vec3(F.haze));
+}
+
+fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
+    let lo = c * 12.92;
+    let hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, c <= vec3(0.0031308));
+}
+
+@fragment
+fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
+    // --- barrel curvature: sample further out toward the edges, so straight lines bow and the
+    // picture sits on a curved glass face with rounded corners.
+    let p = in.uv * 2.0 - 1.0;
+    let aspect = F.size.x * F.inv_size.y;
+    let q = p * vec2(1.0, 1.0 / aspect);
+    let warped = p * (1.0 + F.curvature * dot(q, q) * vec2(1.0, aspect * 0.5 + 0.5));
+    let uv = warped * 0.5 + 0.5;
+
+    // Soft rounded-corner bezel.
+    let edge = abs(warped);
+    let corner = 0.035;
+    let d = length(max(edge - vec2(1.0 - corner), vec2(0.0))) - corner;
+    let screen = 1.0 - smoothstep(-0.006, 0.002, max(d, max(edge.x, edge.y) - 1.0));
+    if (screen <= 0.0) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+
+    // --- chromatic aberration: radial, growing toward the edges.
+    let radial = warped * vec2(aspect, 1.0);
+    let ca = F.chroma * F.inv_size.y * 2.0 * length(radial);
+    let dir = select(vec2(0.0), normalize(warped), length(warped) > 1e-5);
+    let off = dir * ca;
+    var c = vec3(
+        light_at(uv + off).r,
+        light_at(uv).g,
+        light_at(uv - off).b,
+    );
+
+    // --- scanlines: each virtual line is a vertical Gaussian beam profile that widens as it gets
+    // brighter (bright lines bleed into the gaps, like a real CRT).
+    let luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    let line = uv.y * SCANLINE_COUNT;
+    let y = fract(line) - 0.5;
+    let w = mix(0.20, 0.42, clamp(luma * 0.6, 0.0, 1.0));
+    let profile = exp(-0.5 * y * y / (w * w)) / (w * 2.5066);   // mean over a line ~ 1
+    c *= mix(1.0, profile, F.scanlines);
+
+    // --- aperture grille: vertical RGB stripes in output pixels.
+    let stripe = u32(in.pos.x) % 3u;
+    var m = vec3(1.0 - F.mask);
+    m[stripe] = 1.0;
+    c *= m * (1.0 + F.mask * 0.66);
+
+    // --- unlit glass, vignette, grain.
+    c += F.background.rgb;
+    let v = clamp(16.0 * uv.x * uv.y * (1.0 - uv.x) * (1.0 - uv.y), 0.0, 1.0);
+    c *= pow(v, F.vignette * 0.55);
+    let n = hash12(in.pos.xy + fract(F.time * 7.31) * 517.0) - 0.5;
+    c += (c + F.background.rgb) * n * F.grain * 2.0;
+
+    // --- tonemap: hue-preserving 1 - e^-x on the brightest channel (per-channel curves would
+    // clip green first and turn the phosphor mint), then overdriven spots bleed toward white.
+    let x = max(c, vec3(0.0)) * F.exposure;
+    let peak = max3(x);
+    var t = x * ((1.0 - exp(-peak)) / max(peak, 1e-6));
+    let over = 1.0 - exp(-max(peak - WHITE_KNEE, 0.0) * WHITE_BLEED);
+    t = mix(t, vec3(max3(t)), over);
+
+    // --- strobe (already limited by the Director's FlashLimiter; never generated here).
+    if (F.strobe_level > 0.0) {
+        var area = 1.0;
+        if (F.strobe.a > 0.5) {
+            // Edge-only: a frame around the screen, not the whole picture.
+            let e = max(abs(p.x), abs(p.y));
+            area = smoothstep(0.82, 0.92, e);
+        }
+        t = mix(t, F.strobe.rgb, clamp(F.strobe_level, 0.0, 1.0) * area);
+    }
+
+    t *= screen;
+    if (F.encode_srgb > 0.5) {
+        t = srgb_encode(t);
+    }
+    return vec4(t, 1.0);
+}
