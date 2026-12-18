@@ -155,13 +155,21 @@ impl Track {
         (t * self.sr).round() as usize
     }
 
-    /// Add a centred (mono) one-shot starting at time `t`.
+    /// Add a centred (mono) one-shot starting at time `t`. The shot's last quarter fades out linearly,
+    /// so truncating a decaying tail never adds a click of its own.
     fn add(&mut self, t: f64, shot: &[f32], gain: f32) {
         let start = self.index(t);
         let end = (start + shot.len()).min(self.l.len());
-        for (j, &x) in (start..end).zip(shot) {
-            self.l[j] += x * gain;
-            self.r[j] += x * gain;
+        let fade_start = shot.len() * 3 / 4;
+        let fade_len = (shot.len() - fade_start).max(1) as f32;
+        for (i, (j, &x)) in (start..end).zip(shot).enumerate() {
+            let g = if i < fade_start {
+                gain
+            } else {
+                gain * (1.0 - (i - fade_start) as f32 / fade_len)
+            };
+            self.l[j] += x * g;
+            self.r[j] += x * g;
         }
     }
 
@@ -190,7 +198,7 @@ impl Track {
 
 /// Kick: sine sweeping 150 → 45 Hz with an exponential decay, plus a 2 ms click.
 fn kick(sr: f64) -> Vec<f32> {
-    let n = (0.30 * sr) as usize;
+    let n = (0.45 * sr) as usize;
     let mut phase = 0.0f64;
     (0..n)
         .map(|i| {
@@ -210,7 +218,7 @@ fn kick(sr: f64) -> Vec<f32> {
 
 /// Snare: 190 Hz body plus high-passed noise.
 fn snare(sr: f64, rng: &mut Rng) -> Vec<f32> {
-    let n = (0.22 * sr) as usize;
+    let n = (0.35 * sr) as usize;
     let mut prev = 0.0f32;
     (0..n)
         .map(|i| {
@@ -226,7 +234,7 @@ fn snare(sr: f64, rng: &mut Rng) -> Vec<f32> {
 
 /// Closed hat: doubly differentiated noise, 15 ms decay.
 fn hat(sr: f64, rng: &mut Rng) -> Vec<f32> {
-    let n = (0.06 * sr) as usize;
+    let n = (0.10 * sr) as usize;
     let (mut p1, mut p2) = (0.0f32, 0.0f32);
     (0..n)
         .map(|i| {
@@ -243,7 +251,7 @@ fn hat(sr: f64, rng: &mut Rng) -> Vec<f32> {
 
 /// Metronome click: 1.5 kHz sine, 5 ms decay.
 fn click(sr: f64) -> Vec<f32> {
-    let n = (0.03 * sr) as usize;
+    let n = (0.05 * sr) as usize;
     (0..n)
         .map(|i| {
             let t = i as f64 / sr;

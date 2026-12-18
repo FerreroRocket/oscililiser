@@ -67,6 +67,8 @@ pub struct AnalysisConfig {
     pub bass_fft_size: usize,
     /// Run the bass FFT every this many hops.
     pub bass_fft_every: usize,
+    /// Integration window of short-term loudness (BS.1770 K-weighted mean square). Seconds.
+    pub loudness_window_s: f32,
     /// Band edges, low to high: `NUM_BANDS + 1` values. Hz.
     pub band_edges_hz: Vec<f32>,
     /// Fast/slow envelopes.
@@ -109,6 +111,20 @@ pub struct NormalisationConfig {
     pub low_percentile: f32,
     /// Percentile mapped to 1. Fraction 0..1.
     pub high_percentile: f32,
+    /// Recompute the percentiles every this many hops (the value mapping is applied every hop).
+    pub update_every_hops: usize,
+    /// Levels below this map to 0 and are not learned (digital silence in a band). dB (band power re
+    /// full-scale sine RMS).
+    pub floor_db: f32,
+    /// Levels more than this far below a feature's learned top also map to 0 and are not learned (an
+    /// "empty" band relative to the music, so the result doesn't depend on mastering level). dB.
+    pub span_db: f32,
+    /// Smallest mapped range for dB features (bands, loudness), so steady signals aren't amplified to noise. dB.
+    pub min_range_db: f32,
+    /// Smallest mapped range for frequency features (centroid, rolloff). Octaves.
+    pub min_range_octaves: f32,
+    /// Smallest mapped range for ratio features (flatness, stereo width), which keep 0 as their zero. Ratio 0..1.
+    pub min_range_ratio: f32,
 }
 
 /// `[analysis.onset]`
@@ -119,8 +135,37 @@ pub struct OnsetConfig {
     pub threshold_window_s: f32,
     /// The k in median + k·MAD.
     pub threshold_k: f32,
+    /// The threshold is at least `median · (1 + threshold_rel)`: steady noise, whose averaged flux barely
+    /// varies, must jump this far above its own level to count. Fraction ≥ 0.
+    pub threshold_rel: f32,
     /// Minimum time between two onsets of the same stream. Milliseconds.
     pub min_interval_ms: f32,
+    /// λ in the log-magnitude compression `ln(1 + λ·|X|)` (|X| = 1 for a full-scale sine peak).
+    pub compression: f32,
+    /// Before compression, |X| is scaled so that music whose loudness sits at its adaptive top
+    /// (the loudness normaliser's high percentile) reads as if it were at this loudness, which makes
+    /// onset detection independent of mastering level. LUFS.
+    pub reference_lufs: f32,
+    /// Most that gain normalisation may boost or cut. dB.
+    pub max_gain_db: f32,
+    /// Absolute minimum threshold for the flux of every stream (stops noise triggering in near-silence).
+    /// Units of mean log-magnitude increase per bin.
+    pub flux_floor: f32,
+    /// Percentile of the flux history that maps to strength 1. Fraction 0..1.
+    pub strength_percentile: f32,
+    /// The threshold is at least this fraction of that percentile: flickers far weaker than the stream's
+    /// typical hits don't count. Fraction 0..1.
+    pub min_peak_ratio: f32,
+    /// After a peak, a stream's threshold is at least `mask_ratio ×` that peak, decaying with `mask_decay_ms`,
+    /// so a hit's ringing tail can't retrigger. Fraction 0..1.
+    pub mask_ratio: f32,
+    /// Time constant of that masking decay. Milliseconds.
+    pub mask_decay_ms: f32,
+    /// Onsets of different streams within this time are one hit. Milliseconds.
+    pub coincidence_ms: f32,
+    /// Weights `[kick, snare, hat, other]` for deciding which stream owns a hit: each stream's flux relative
+    /// to its own typical peak is multiplied by its weight and the highest score wins.
+    pub priority_weights: [f32; 4],
 }
 
 /// `[analysis.sub_pitch]`
@@ -135,6 +180,8 @@ pub struct SubPitchConfig {
     pub harmonics: usize,
     /// Below this confidence `sub_pitch_hz` reports 0. 0..1.
     pub min_conf: f32,
+    /// Low-pass applied (in the spectrum) before the autocorrelation. Hz.
+    pub lowpass_hz: f32,
 }
 
 /// One genre prior: a BPM range that gets a weight boost.
@@ -432,6 +479,16 @@ impl Config {
             errs.push(
                 "analysis.normalisation: need 0 ≤ low_percentile < high_percentile ≤ 1".into(),
             );
+        }
+        if n.span_db <= 0.0 || n.update_every_hops == 0 {
+            errs.push("analysis.normalisation: need span_db > 0 and update_every_hops ≥ 1".into());
+        }
+        let o = &a.onset;
+        if o.compression <= 0.0 || o.max_gain_db < 0.0 {
+            errs.push("analysis.onset: need compression > 0 and max_gain_db ≥ 0".into());
+        }
+        if o.priority_weights.iter().any(|&w| w <= 0.0) {
+            errs.push("analysis.onset.priority_weights must all be > 0".into());
         }
         if a.tempo.min_bpm <= 0.0 || a.tempo.min_bpm >= a.tempo.max_bpm {
             errs.push("analysis.tempo: need 0 < min_bpm < max_bpm".into());

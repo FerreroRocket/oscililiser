@@ -4,37 +4,109 @@
 //! stereo-interleaved `f32` blocks of any length; it buffers internally into hops of
 //! `config.analysis.hop_size` frames, so the result never depends on how the input was chunked.
 //!
+//! Phase 2 front end (PLAN §2.2–2.3): a 2048-point Hann FFT of the mid signal every hop
+//! ([`spectrum`]), the seven bands, centroid/rolloff/flatness, BS.1770 loudness ([`loudness`]),
+//! stereo width, sub pitch from an 8192-point FFT every few hops ([`pitch`]), the four onset streams
+//! ([`onset`]), and adaptive running-percentile normalisation ([`norm`]) with fast/slow/delta envelopes.
+//!
 //! [`fixtures`] generates the synthetic test signals of PLAN §2.5 together with their exact expected outputs.
 
 mod envelope;
 pub mod fixtures;
+mod loudness;
+mod norm;
+mod onset;
+mod pitch;
+mod ring;
+mod spectrum;
 
 pub use envelope::EnvelopeFollower;
+pub use spectrum::SpectralFrame;
 
-use osc_core::{Config, Event, EventKind, MusicState, WAVEFORM_LEN, Waveform};
+use norm::{Normaliser, Scale};
+use osc_core::{Config, Envelope, Event, EventKind, MusicState, NUM_BANDS, WAVEFORM_LEN, Waveform};
+use ring::Ring;
+
+/// Raw (unnormalised) front-end features of the latest hop, in physical units.
+/// Useful for tests and the lab; the normalised versions are in [`MusicState`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RawFeatures {
+    /// Band levels, centroid, rolloff, flatness of the main spectrum.
+    pub spectral: SpectralFrame,
+    /// K-weighted short-term loudness. LUFS.
+    pub loudness_lufs: f32,
+    /// Side energy / (mid + side energy) over the main FFT window. 0..1 (0 = mono, 0.5 = uncorrelated).
+    pub width: f32,
+    /// Sub pitch of the window centre. Hz; 0 when unpitched.
+    pub sub_pitch_hz: f32,
+    /// Confidence of `sub_pitch_hz`. 0..1.
+    pub sub_pitch_conf: f32,
+    /// Onset detection function per stream (kick, snare, hat, broadband). Mean log-magnitude rise.
+    pub onset_odf: [f32; 4],
+    /// Adaptive threshold per stream, same units as `onset_odf` (∞ during the first hops).
+    pub onset_threshold: [f32; 4],
+    /// Share of the frame's new power in each stream's bands (kick, snare, hat, other). 0..1.
+    pub onset_share: [f32; 4],
+    /// Gain applied before the onset log compression (gain normalisation). dB.
+    pub onset_gain_db: f32,
+}
+
+/// One normalised continuous feature: normaliser + envelope follower.
+struct Feature {
+    norm: Normaliser,
+    env: EnvelopeFollower,
+}
+
+impl Feature {
+    fn update(&mut self, raw: f32, learn: bool) -> Envelope {
+        let v = self.norm.process(raw, learn);
+        self.env.update(v)
+    }
+}
 
 /// Turns audio into a [`MusicState`] per hop plus discrete [`Event`]s.
 ///
-/// **Phase 1 stub.** It computes only the time base, a rough loudness, stereo width and silence detection
-/// (with `Silence`/`Resume` events). Every other `MusicState` field stays at its default until Phases 2–4.
+/// Computes the Phase 2 front end (energy, tone, sub pitch, onsets) plus silence detection.
+/// Rhythm (tempo, phase) and character fields stay at their defaults until Phases 3–4.
 pub struct Analyzer {
     sample_rate: u32,
     hop: usize,
+    hop_s: f64,
     /// Pending stereo-interleaved samples of the current, incomplete hop. Capacity `2 * hop`.
     pending: Vec<f32>,
     state: MusicState,
+    raw: RawFeatures,
     events: Vec<Event>,
+    onsets: Vec<onset::Onset>,
     waveform: Box<Waveform>,
-    loudness_env: EnvelopeFollower,
-    width_env: EnvelopeFollower,
+
+    mid: Ring,
+    loudness: loudness::Loudness,
+    spectrum: spectrum::Spectrum,
+    pitch: pitch::SubPitch,
+    pitch_every: usize,
+    onset: onset::OnsetDetector,
+    /// How far each stream's flux peak lags the musical onset (kick, snare, hat, other). Seconds.
+    onset_delay_s: [f64; 4],
+    onset_reference_lufs: f32,
+    /// `normalisation.span_db`: bands this far below the loudest band read as empty. dB.
+    span_db: f32,
+    onset_max_gain_db: f32,
+    /// Per-hop mid and side energy over the main FFT window, for stereo width.
+    ms_energy: Vec<(f64, f64)>,
+
+    bands: [Feature; NUM_BANDS],
+    loud: Feature,
+    centroid: Feature,
+    rolloff: Feature,
+    flatness: Feature,
+    width: Feature,
+
     silence_threshold_db: f32,
     silence_hold_s: f64,
     /// Stream time at which the input last went below the silence threshold, while it stays below.
     quiet_since: Option<f64>,
 }
-
-/// Floor for `loudness_lufs`. dB.
-const LUFS_FLOOR: f32 = -70.0;
 
 impl Analyzer {
     /// Create an analyser for `sample_rate` Hz input. `config` should already have passed
@@ -42,20 +114,96 @@ impl Analyzer {
     pub fn new(sample_rate: u32, config: &Config) -> Analyzer {
         assert!(sample_rate > 0, "sample rate must be positive");
         let a = &config.analysis;
+        let n = &a.normalisation;
         let hop = a.hop_size.max(1);
-        let hop_dt = hop as f32 / sample_rate as f32;
+        let hop_s = hop as f64 / f64::from(sample_rate);
+        let hops_per_s = (1.0 / hop_s) as f32;
+        let window_hops = (n.window_s * hops_per_s).round() as usize;
+        let feature = |min_range: f32, scale: Scale| Feature {
+            norm: Normaliser::new(
+                window_hops,
+                n.low_percentile,
+                n.high_percentile,
+                min_range,
+                scale,
+                n.update_every_hops,
+            ),
+            env: EnvelopeFollower::new(&a.envelope, hop_s as f32),
+        };
+        let level = || {
+            feature(
+                n.min_range_db,
+                Scale::Top {
+                    floor: n.floor_db,
+                    span: n.span_db,
+                },
+            )
+        };
+        // Frequencies are normalised in octaves (log2 Hz); 0 Hz (silence) falls below the floor.
+        let freq = || {
+            feature(
+                n.min_range_octaves,
+                Scale::Top {
+                    floor: 0.0,
+                    span: f32::INFINITY,
+                },
+            )
+        };
+        let ratio = || feature(n.min_range_ratio, Scale::Zero);
+
+        let mut planner = realfft::RealFftPlanner::new();
+        let spectrum = spectrum::Spectrum::new(
+            &mut planner,
+            a.fft_size,
+            sample_rate,
+            &a.band_edges_hz,
+            a.onset.compression,
+        );
+        let pitch = pitch::SubPitch::new(
+            &mut planner,
+            a.bass_fft_size,
+            sample_rate,
+            &a.sub_pitch,
+            n.floor_db,
+        );
+        let fft_hops = (a.fft_size / hop).max(1);
         Analyzer {
             sample_rate,
             hop,
+            hop_s,
             pending: Vec::with_capacity(2 * hop),
             state: MusicState::default(),
+            raw: RawFeatures::default(),
             events: Vec::new(),
+            onsets: Vec::new(),
             waveform: Box::new(Waveform {
                 sample_rate: sample_rate as f32,
                 ..Waveform::default()
             }),
-            loudness_env: EnvelopeFollower::new(&a.envelope, hop_dt),
-            width_env: EnvelopeFollower::new(&a.envelope, hop_dt),
+            mid: Ring::new(a.fft_size.max(a.bass_fft_size)),
+            loudness: loudness::Loudness::new(sample_rate, hop, a.loudness_window_s),
+            onset: onset::OnsetDetector::new(&spectrum, hop_s, &a.onset, n),
+            onset_reference_lufs: a.onset.reference_lufs,
+            span_db: n.span_db,
+            onset_max_gain_db: a.onset.max_gain_db,
+            onset_delay_s: ONSET_DELAY_FRACTION
+                .map(|f| f * a.fft_size as f64 / f64::from(sample_rate)),
+            spectrum,
+            pitch,
+            pitch_every: a.bass_fft_every.max(1),
+            ms_energy: vec![(0.0, 0.0); fft_hops],
+            bands: std::array::from_fn(|_| level()),
+            loud: feature(
+                n.min_range_db,
+                Scale::Top {
+                    floor: loudness::LUFS_FLOOR + 0.5,
+                    span: n.span_db,
+                },
+            ),
+            centroid: freq(),
+            rolloff: freq(),
+            flatness: ratio(),
+            width: ratio(),
             silence_threshold_db: config.audio.silence_threshold_db,
             silence_hold_s: f64::from(config.audio.silence_hold_s),
             quiet_since: None,
@@ -77,13 +225,26 @@ impl Analyzer {
         &self.waveform
     }
 
+    /// Raw front-end features of the latest hop.
+    pub fn raw(&self) -> &RawFeatures {
+        &self.raw
+    }
+
+    /// How far the sub-pitch estimate lags `MusicState::time`. Seconds.
+    pub fn sub_pitch_latency_s(&self) -> f64 {
+        self.pitch.latency_s()
+    }
+
     /// Feed stereo-interleaved samples (`[l0, r0, l1, r1, …]`; an odd trailing sample is ignored).
     ///
     /// Returns the state after the **last completed hop** (unchanged if this block completed none)
     /// and every event detected while processing this block, in time order.
     pub fn process(&mut self, samples: &[f32]) -> (MusicState, Vec<Event>) {
         for frame in samples.chunks_exact(2) {
+            let (l, r) = (frame[0], frame[1]);
             self.pending.extend_from_slice(frame);
+            self.mid.push(0.5 * (l + r));
+            self.loudness.push(l, r);
             if self.pending.len() == 2 * self.hop {
                 self.run_hop();
                 self.pending.clear();
@@ -94,44 +255,120 @@ impl Analyzer {
 
     fn run_hop(&mut self) {
         let hop = self.hop;
-        let start_time = self.state.frame as f64 * hop as f64 / f64::from(self.sample_rate);
         let frame = self.state.frame + 1;
-        let time = frame as f64 * hop as f64 / f64::from(self.sample_rate);
+        let start_time = self.state.frame as f64 * self.hop_s;
+        let time = frame as f64 * self.hop_s;
 
-        // Mid/side mean squares.
+        // ---- hop energies: silence detection and stereo width
         let (mut mid, mut side) = (0.0f64, 0.0f64);
         for lr in self.pending.chunks_exact(2) {
             let (l, r) = (f64::from(lr[0]), f64::from(lr[1]));
             mid += (0.5 * (l + r)).powi(2);
             side += (0.5 * (l - r)).powi(2);
         }
-        mid /= hop as f64;
-        side /= hop as f64;
-        let total = mid + side;
+        let total = (mid + side) / hop as f64;
+        let slot = frame as usize % self.ms_energy.len();
+        self.ms_energy[slot] = (mid, side);
+        let silent = self.detect_silence(total, start_time, time);
+        let learn = !silent;
 
-        // Stub loudness: unweighted mean-square level of the mid signal, mapped linearly from
-        // −70..0 dB to 0..1. Phase 2 replaces this with K-weighting and adaptive normalisation.
-        let lufs = if mid > 0.0 {
-            ((10.0 * mid.log10()) as f32 - 0.691).clamp(LUFS_FLOOR, 0.0)
+        // ---- main spectrum
+        let size = self.spectrum.size();
+        self.mid.latest(&mut self.spectrum.input_mut()[..size]);
+        let gain_db = if self.loud.norm.learned() {
+            (self.onset_reference_lufs - self.loud.norm.hi())
+                .clamp(-self.onset_max_gain_db, self.onset_max_gain_db)
         } else {
-            LUFS_FLOOR
+            0.0
         };
-        let loud01 = (lufs - LUFS_FLOOR) / -LUFS_FLOOR;
-        let width01 = if total > 1e-12 {
-            (side / total) as f32
+        self.spectrum.set_gain(10f32.powf(gain_db / 20.0));
+        let spec = self.spectrum.analyse();
+        let lufs = self.loudness.end_hop();
+        let (wm, ws) = self
+            .ms_energy
+            .iter()
+            .fold((0.0, 0.0), |(a, b), &(m, s)| (a + m, b + s));
+        let width = if wm + ws > 1e-12 {
+            (ws / (wm + ws)) as f32
         } else {
             0.0
         };
 
-        // Silence detection on the RMS of both channels.
-        let level_db = if total > 0.0 {
-            (10.0 * (2.0 * total).log10()) as f32
+        // ---- sub pitch, every few hops
+        if frame as usize % self.pitch_every == 0 {
+            let n = self.pitch.size();
+            self.mid.latest(&mut self.pitch.input_mut()[..n]);
+            let p = self.pitch.analyse();
+            self.raw.sub_pitch_hz = p.hz;
+            self.raw.sub_pitch_conf = p.conf;
+        }
+
+        // ---- onsets
+        let strengths =
+            self.onset
+                .process(&self.spectrum, time, self.hop_s, learn, &mut self.onsets);
+        for o in self.onsets.drain(..) {
+            self.events.push(Event {
+                kind: o.kind,
+                strength: o.strength,
+                time: (o.frame_time - self.onset_delay_s[onset::stream_index(o.kind)]).max(0.0),
+            });
+        }
+
+        self.raw.onset_odf = self.onset.last_odf;
+        self.raw.onset_threshold = self.onset.last_thr;
+        self.raw.onset_share = self.onset.last_share;
+        self.raw.spectral = spec;
+        self.raw.loudness_lufs = lufs;
+        self.raw.onset_gain_db = gain_db;
+        self.raw.width = width;
+        let octaves = |hz: f32| {
+            if hz > 0.0 {
+                hz.log2()
+            } else {
+                f32::NEG_INFINITY
+            }
+        };
+
+        let s = &mut self.state;
+        // A band more than `span_db` below the loudest band's usual level is empty (window leakage,
+        // noise floor), however loud the music is mastered.
+        let top = self
+            .bands
+            .iter()
+            .filter(|f| f.norm.learned())
+            .map(|f| f.norm.hi())
+            .fold(f32::NEG_INFINITY, f32::max);
+        for (i, f) in self.bands.iter_mut().enumerate() {
+            f.norm.set_floor_extra(top - self.span_db);
+            s.bands[i] = f.update(spec.band_db[i], learn);
+        }
+        s.loudness = self.loud.update(lufs, learn);
+        s.loudness_lufs = lufs;
+        s.centroid = self.centroid.update(octaves(spec.centroid_hz), learn);
+        s.rolloff = self.rolloff.update(octaves(spec.rolloff_hz), learn);
+        s.flatness = self.flatness.update(spec.flatness, learn);
+        s.stereo_width = self.width.update(width, learn);
+        s.sub_pitch_hz = self.raw.sub_pitch_hz;
+        s.sub_pitch_conf = self.raw.sub_pitch_conf;
+        s.onsets = strengths;
+        s.time = time;
+        s.frame = frame;
+        s.silent = silent;
+        s.section_time = time as f32;
+
+        self.update_waveform(time);
+    }
+
+    /// Silence detection on the RMS of both channels; pushes `Silence`/`Resume` events.
+    fn detect_silence(&mut self, mean_square: f64, start_time: f64, time: f64) -> bool {
+        let level_db = if mean_square > 0.0 {
+            (10.0 * (2.0 * mean_square).log10()) as f32
         } else {
             f32::NEG_INFINITY
         };
-        let quiet = level_db < self.silence_threshold_db;
         let mut silent = self.state.silent;
-        if quiet {
+        if level_db < self.silence_threshold_db {
             let since = *self.quiet_since.get_or_insert(start_time);
             if !silent && time - since >= self.silence_hold_s {
                 silent = true;
@@ -152,17 +389,7 @@ impl Analyzer {
                 });
             }
         }
-
-        self.update_waveform(time);
-
-        let s = &mut self.state;
-        s.time = time;
-        s.frame = frame;
-        s.silent = silent;
-        s.loudness_lufs = lufs;
-        s.loudness = self.loudness_env.update(loud01);
-        s.stereo_width = self.width_env.update(width01);
-        s.section_time = time as f32;
+        silent
     }
 
     fn update_waveform(&mut self, time: f64) {
@@ -178,6 +405,12 @@ impl Analyzer {
         w.time = time;
     }
 }
+
+/// Each stream's flux peaks when the attack has travelled this fraction of the FFT window into it
+/// (kick, snare, hat, other). Measured as the mean detection offset on the synthetic fixtures (2048-point
+/// window at 48 kHz: 10.8, 15.7, 17.9 and 11.7 ms) and checked by `tests/fixtures.rs`. Event times
+/// subtract it, so they mark the musical onset. This is a calibration of the detector, not a feel knob.
+const ONSET_DELAY_FRACTION: [f64; 4] = [0.253, 0.368, 0.419, 0.274];
 
 #[cfg(test)]
 mod tests {
@@ -232,7 +465,9 @@ mod tests {
     #[test]
     fn silence_and_resume_fire_at_the_right_times() {
         let fx = fixtures::silence_drop(48_000);
-        let (_, events) = run(&fx.samples, 512);
+        let (_, mut events) = run(&fx.samples, 512);
+        // Drum onsets are tested in tests/fixtures.rs; here only the structural events.
+        events.retain(|e| !e.kind.is_percussive());
         let kinds: Vec<_> = events.iter().map(|e| e.kind).collect();
         assert_eq!(kinds, [EventKind::Silence, EventKind::Resume]);
         let truth_silence = fx.truth.event_time(EventKind::Silence).unwrap();

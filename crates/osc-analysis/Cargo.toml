@@ -13,6 +13,12 @@ workspace = true
 
 [dependencies]
 osc-core.workspace = true
+realfft.workspace = true
 
 [dev-dependencies]
 toml.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "process"
+harness = false

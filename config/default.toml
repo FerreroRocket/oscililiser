@@ -17,6 +17,7 @@ fft_size = 2048                # samples
 hop_size = 256                 # samples; one MusicState per hop (≈5.3 ms at 48 kHz)
 bass_fft_size = 8192           # samples, for sub-pitch resolution
 bass_fft_every = 4             # hops
+loudness_window_s = 0.4        # short-term loudness integration (BS.1770 momentary = 0.4)
 # 8 edges = 7 bands: sub, bass, lowmid, mid, highmid, presence, air. Hz.
 band_edges_hz = [20.0, 60.0, 150.0, 400.0, 2000.0, 6000.0, 12000.0, 20000.0]
 
@@ -29,17 +30,36 @@ slow_ms = 1000.0
 window_s = 30.0                # running-percentile window
 low_percentile = 0.05          # maps to 0
 high_percentile = 0.95         # maps to 1
+update_every_hops = 16         # recompute percentiles every N hops (~85 ms)
+floor_db = -120.0              # below this a band is digital silence: maps to 0, not learned
+span_db = 50.0                 # more than this below a feature's learned top is "empty" too (gain-independent)
+min_range_db = 12.0            # steady levels are not stretched to more than this range
+min_range_octaves = 1.0        # same for centroid / rolloff
+min_range_ratio = 0.25         # same for flatness / stereo width (these keep 0 = "none")
 
 [analysis.onset]
 threshold_window_s = 0.5       # median + k·MAD window
 threshold_k = 1.5
-min_interval_ms = 50.0         # per-stream refractory period
+threshold_rel = 1.0            # …and at least median·(1 + rel), so steady noise can't trigger
+min_interval_ms = 30.0         # per-stream refractory period (32nds at 174 BPM are 43 ms)
+compression = 30.0            # λ in ln(1 + λ|X|)
+reference_lufs = -12.5        # |X| is scaled as if the music's loud parts sat at this loudness
+max_gain_db = 30.0            # limit on that scaling (boost or cut)
+flux_floor = 0.05              # absolute minimum threshold (≈0.4 dB mean rise across groups)
+strength_percentile = 0.99     # flux percentile that maps to strength 1
+min_peak_ratio = 0.1           # threshold ≥ this × that percentile
+mask_ratio = 0.5               # a peak masks its own tail: threshold ≥ ratio × recent peak…
+mask_decay_ms = 40.0           # …decaying with this time constant
+coincidence_ms = 25.0          # stream onsets closer than this are one hit…
+priority_weights = [2.0, 1.5, 1.0, 0.7]   # …owned by the stream with the highest weight × relative flux
+                               # [kick, snare, hat, other]
 
 [analysis.sub_pitch]
 min_hz = 25.0
 max_hz = 200.0
 harmonics = 5
-min_conf = 0.3
+min_conf = 0.55
+lowpass_hz = 300.0             # spectral low-pass before autocorrelation
 
 [analysis.tempo]
 min_bpm = 70.0

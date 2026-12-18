@@ -64,6 +64,8 @@ plotters = { version = "0.3.7", default-features = false, features = [
     "line_series",
     "ttf",
 ] }
+# bench
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 
 [workspace.lints.cargo]
 # Every crate CLAUDE.md lists is pinned above from day one; most get used from Phase 1 on.

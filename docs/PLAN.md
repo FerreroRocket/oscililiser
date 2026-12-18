@@ -41,6 +41,11 @@ and `delta = fast − slow`, which flags "something new happening". This one pat
 - Log-frequency bands (frequencies in Hz):
   `sub 20–60`, `bass 60–150`, `lowmid 150–400`, `mid 400–2k`, `highmid 2k–6k`, `presence 6k–12k`, `air 12k+`.
 - Adaptive normalisation per feature: running 5th/95th percentile over ~30 s (P² estimator or a decimated histogram).
+  *As built (Phase 2):* exact percentiles of a ring of the last ~30 s, recomputed every 16 hops
+  (`select_nth_unstable`, 0.7 % of a core in total for the whole front end). Levels are anchored at the top
+  (95th percentile ↦ 1, a steady signal reads ≈1); values below an absolute digital-silence floor
+  or more than `span_db` below the learned top read 0 and are not learned, so a quieter master gives the
+  same output. Ratios (flatness, width) keep 0 ↦ 0. Nothing is learned while silent.
 
 ### 2.3 Feature catalogue (the `MusicState` contract)
 
@@ -56,6 +61,17 @@ and `delta = fast − slow`, which flags "something new happening". This one pat
 - Onsets per stream using spectral flux with an adaptive threshold (median + k·MAD over ~0.5 s):
   `kick` (sub+bass, sharp attack), `snare` (lowmid body + highmid noise), `hat` (presence/air), `broadband`.
   Each produces an `Event { kind, strength, time }`.
+  *As built (Phase 2):* flux is computed on ⅓-octave groups of `ln(1 + λ·g·|X|)`, where `g` scales the
+  music's adaptive loudness top to `reference_lufs`, so detection doesn't depend on mastering level.
+  Kick = bass-band level rise × sub+bass share of the new power; snare = √(lowmid·highmid flux) ×
+  their share; hat = presence+air flux × √share; broadband = mean band flux. Threshold = max(median +
+  k·MAD, rel·median, floor, fraction of the stream's p99, decaying mask of recent peaks). One hit lifts
+  several streams, so each candidate waits `coincidence_ms` and is kept only if its stream owns the
+  largest share of new power in that window. Event times are corrected per stream for the window lag
+  (measured on fixtures) and land within one hop of the truth. Known limits: 32nd-note snare rolls are
+  partly missed, and a kick tail beating against a sustained sub gives extra kicks (see `tests/fixtures.rs`).
+  `sub_pitch_hz` reports the lowest periodic component. With no bassline that can be a drum body (a kick
+  sweep or snare tone), which is still the right period for the scope trigger.
 - `tempo_bpm`, `tempo_conf`: autocorrelation of the onset envelope, then a comb-filter bank with **genre priors**.
   Prefer 160–180 for DnB and jungle, 125–150 for rave and hardcore. Resolve 85↔170 halving and doubling explicitly; jungle is often *felt* at half time.
 - `beat_phase` (0..1) and `bar_phase` (0..1) from a PLL that locks to kick and snare onsets. It keeps running through breakdowns (flywheel) with decaying confidence.
