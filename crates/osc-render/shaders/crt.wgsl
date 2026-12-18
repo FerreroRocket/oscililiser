@@ -75,8 +75,9 @@ fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
 
     // --- aperture grille: vertical RGB stripes in output pixels.
     let stripe = u32(in.pos.x) % 3u;
-    var m = vec3(1.0 - F.mask);
-    m[stripe] = 1.0;
+    // Select the lit channel without a dynamically indexed write (FXC/DX12 can't compile those).
+    let lit = vec3<f32>(vec3<u32>(0u, 1u, 2u) == vec3(stripe));
+    let m = mix(vec3(1.0 - F.mask), vec3(1.0), lit);
     c *= m * (1.0 + F.mask * 0.66);
 
     // --- unlit glass, vignette, grain.
