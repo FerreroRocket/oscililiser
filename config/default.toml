@@ -1,2 +1,180 @@
 # oscililiser default configuration.
-# Every tunable number lives here (CLAUDE.md rule 5). The schema is defined in Phase 1 (osc-core).
+#
+# Every tunable number lives here (CLAUDE.md rule 5). The schema is `osc_core::config::Config`;
+# every key below is required and unknown keys are rejected, so typos fail loudly.
+# Units are in the key name or the comment. Ranges of 0..1 are unitless fractions.
+# The schema is additive: new keys may be added, existing ones keep their meaning.
+
+[audio]
+device = ""                    # output device to loop back; "" = system default
+latency_offset_ms = 0.0        # delay visuals to match speakers (Bluetooth: try 150–250)
+silence_threshold_db = -60.0   # RMS dBFS below which input counts as silent
+silence_hold_s = 0.5           # stay below the threshold this long before Silence fires
+
+# --------------------------------------------------------------------------------------- analysis
+[analysis]
+fft_size = 2048                # samples
+hop_size = 256                 # samples; one MusicState per hop (≈5.3 ms at 48 kHz)
+bass_fft_size = 8192           # samples, for sub-pitch resolution
+bass_fft_every = 4             # hops
+# 8 edges = 7 bands: sub, bass, lowmid, mid, highmid, presence, air. Hz.
+band_edges_hz = [20.0, 60.0, 150.0, 400.0, 2000.0, 6000.0, 12000.0, 20000.0]
+
+[analysis.envelope]
+fast_attack_ms = 5.0
+fast_release_ms = 60.0
+slow_ms = 1000.0
+
+[analysis.normalisation]
+window_s = 30.0                # running-percentile window
+low_percentile = 0.05          # maps to 0
+high_percentile = 0.95         # maps to 1
+
+[analysis.onset]
+threshold_window_s = 0.5       # median + k·MAD window
+threshold_k = 1.5
+min_interval_ms = 50.0         # per-stream refractory period
+
+[analysis.sub_pitch]
+min_hz = 25.0
+max_hz = 200.0
+harmonics = 5
+min_conf = 0.3
+
+[analysis.tempo]
+min_bpm = 70.0
+max_bpm = 200.0
+window_s = 8.0                 # onset-envelope history for autocorrelation
+octave_switch_ratio = 1.3      # a ×2/÷2 hypothesis must score this much better to win
+
+[[analysis.tempo.priors]]
+name = "dnb_jungle"
+min_bpm = 160.0
+max_bpm = 180.0
+weight = 1.0
+
+[[analysis.tempo.priors]]
+name = "rave_hardcore"
+min_bpm = 125.0
+max_bpm = 150.0
+weight = 0.8
+
+[analysis.pll]
+phase_gain = 0.15
+freq_gain = 0.02
+capture_window = 0.25          # fraction of a beat
+flywheel_decay_s = 8.0         # confidence decay while no onsets lock
+beats_per_bar = 4
+
+[analysis.character]
+window_s = 4.0
+repetition_bars = 32
+phrase_bars = 8
+
+[analysis.sections]
+sub_return_min_bars = 2.0
+buildup_tension = 0.6
+min_section_s = 4.0
+
+# --------------------------------------------------------------------------------------- director
+[director]
+palette = "phosphor_green"     # phosphor_green | amber | prodigy | mono_white
+mood_crossfade_s = 1.5
+beat_lock_min_conf = 0.4
+calm_master = 0.45
+
+[director.springs]             # critically damped stiffness, 1/s (higher = snappier)
+lasers = 60.0
+zigzag = 40.0
+trace = 25.0
+bass_body = 30.0
+glow = 4.0
+color = 2.0
+
+# --------------------------------------------------------------------------------------- flash
+# Photosensitivity safety (CLAUDE.md rule 6). Every strobe goes through the FlashLimiter.
+[flash]
+strobe_enabled = true
+max_per_second = 3.0           # WCAG general flash threshold; do not raise lightly
+max_luminance_change = 0.5     # max frame-to-frame mean-luminance jump from a flash
+large_area_fraction = 0.25     # flashes larger than this share of the screen are capped
+max_level = 0.85
+
+# --------------------------------------------------------------------------------------- palettes
+# Linear RGB. Values above 1 are HDR emission.
+[palettes.phosphor_green]
+beam       = [0.25, 1.00, 0.35]
+flash_tint = [0.55, 0.85, 1.00]
+accent     = [0.80, 1.00, 0.40]
+strobe     = [0.85, 1.00, 0.85]
+background = [0.004, 0.010, 0.006]
+
+[palettes.amber]
+beam       = [1.00, 0.55, 0.08]
+flash_tint = [1.00, 0.85, 0.55]
+accent     = [1.00, 0.30, 0.05]
+strobe     = [1.00, 0.85, 0.60]
+background = [0.010, 0.006, 0.002]
+
+[palettes.prodigy]
+beam       = [0.45, 1.00, 0.10]
+flash_tint = [0.55, 0.20, 1.00]
+accent     = [1.00, 0.05, 0.10]
+strobe     = [1.00, 1.00, 1.00]
+background = [0.006, 0.002, 0.012]
+
+[palettes.mono_white]
+beam       = [0.90, 0.95, 1.00]
+flash_tint = [0.70, 0.80, 1.00]
+accent     = [1.00, 1.00, 1.00]
+strobe     = [1.00, 1.00, 1.00]
+background = [0.006, 0.006, 0.007]
+
+# --------------------------------------------------------------------------------------- render
+[render]
+beam_width_px = 1.6            # Gaussian 1σ at 1080p
+beam_k = 1.0
+beam_min_seg_len = 0.002       # fraction of screen height
+phosphor_tau_fast = 0.03       # s
+phosphor_tau_slow_min = 0.12   # s, when flow = 0 (crisp)
+phosphor_tau_slow_max = 1.2    # s, when flow = 1 (long trails)
+phosphor_slow_mix = 0.35
+bloom_levels = 7
+hot_reload_shaders = true      # debug builds only
+
+[render.post]                  # base strengths; the Director modulates around these
+exposure = 1.0
+bloom = 0.6
+bloom_radius = 0.6
+curvature = 0.08
+scanlines = 0.25
+mask = 0.15
+halation = 0.3
+vignette = 0.35
+grain = 0.04
+chroma_aberration = 0.6        # px at 1080p
+haze = 0.2
+
+# --------------------------------------------------------------------------------------- display
+[display]
+mode = "windowed"              # fullscreen | edge | windowed
+monitor = 0
+debug_overlay = false
+idle_after_s = 5.0
+idle_fps = 10.0
+idle_dim = 0.4
+
+[display.edge]
+thickness_px = 24
+edges = ["top", "bottom", "left", "right"]
+intensity_cap = 0.6
+pause_when_fullscreen_app = true
+
+# --------------------------------------------------------------------------------------- hotkeys
+[hotkeys]
+cycle_mode = "Ctrl+Alt+M"
+toggle_strobe = "Ctrl+Alt+S"
+toggle_debug = "Ctrl+Alt+D"
+next_palette = "Ctrl+Alt+P"
+tempo_double = "Ctrl+Alt+Up"
+tempo_half = "Ctrl+Alt+Down"

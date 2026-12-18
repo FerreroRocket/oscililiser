@@ -1,0 +1,100 @@
+# Annotation format for reference tracks (PLAN §2.5).
+#
+# One file per track: testdata/annotations/<name>.toml annotates testdata/tracks/<name>.wav
+# (audio is gitignored and never committed; annotations are committed).
+# `osc-lab analyze` finds the annotation by file stem and draws it as a "truth" lane in plots.png;
+# `osc-lab eval` (Phase 3+) scores the analyser against it.
+#
+# All times are seconds from the start of the file. Use a DAW or Audacity to read them off.
+# Only `file` and `genre` are required; leave out anything you haven't annotated.
+# Unknown keys are rejected, so a typo is an error rather than silently ignored.
+# This example describes an imaginary track; it exists to document and test the format.
+
+file = "example.wav"                  # relative to testdata/tracks/
+title = "Artist – Imaginary Roller"   # free text
+genre = "jungle"                      # dnb | jungle | rave | hardcore | breakbeat | techno | other | synthetic
+
+# Tempo of the beat a DJ would count (the tactus the beat clock should lock to). BPM.
+bpm = 174.0
+# true if the groove is *felt* at half of `bpm` (e.g. a half-time jungle section counted at 87).
+half_time = false
+# Any downbeat (beat 1 of a bar). With `bpm` this defines the whole beat grid for beat F-measure.
+first_downbeat_s = 0.42
+
+# The moment each drop lands (usually the sub coming back on a downbeat).
+drops = [44.55, 143.86]
+
+# Breakdown ranges (drums and/or sub stripped back).
+[[breakdowns]]
+start_s = 88.28
+end_s = 121.38
+
+# Sections cover the track in order. `kind` is one of:
+#   intro | groove | breakdown | build_up | drop | outro
+# Rate how each section *feels* from 1 (not at all) to 5 (extremely). Ratings are optional.
+#   jitter:    chopped, twitchy, busy breaks, ghost notes
+#   flow:      smooth, rolling, sustained pads or reese drones
+#   harshness: distorted, hoovers, acid squelch, noisy highs
+[[sections]]
+start_s = 0.0
+end_s = 22.48
+kind = "intro"
+jitter = 2
+flow = 4
+harshness = 1
+note = "pads and a filtered amen"
+
+[[sections]]
+start_s = 22.48
+end_s = 44.55
+kind = "build_up"
+jitter = 3
+flow = 3
+harshness = 2
+note = "snare roll and noise riser"
+
+[[sections]]
+start_s = 44.55
+end_s = 88.28
+kind = "drop"
+jitter = 5
+flow = 2
+harshness = 4
+
+[[sections]]
+start_s = 88.28
+end_s = 121.38
+kind = "breakdown"
+jitter = 1
+flow = 5
+harshness = 1
+
+[[sections]]
+start_s = 121.38
+end_s = 143.86
+kind = "build_up"
+jitter = 3
+flow = 3
+harshness = 3
+
+[[sections]]
+start_s = 143.86
+end_s = 187.0
+kind = "drop"
+jitter = 5
+flow = 3
+harshness = 5
+note = "hoover lead over a chopped break"
+
+# Optional exact ground truth. Real tracks normally leave this out; `osc-lab gen-fixtures` fills it
+# in for the synthetic fixtures.
+[truth]
+kicks = [0.42, 0.85]           # onset times
+snares = [0.77]
+hats = []
+onsets = []                    # other percussive onsets (clicks, stabs)
+sub_pitch = [[44.55, 43.6], [46.0, 43.6]]   # [time s, Hz] keypoints, linearly interpolated
+events = [                     # structural events; kind is an EventKind name
+  { time_s = 44.55, kind = "sub_return" },
+  { time_s = 44.55, kind = "drop_start" },
+]

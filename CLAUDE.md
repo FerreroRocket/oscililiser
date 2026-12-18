@@ -32,7 +32,9 @@ tools/
 ## Commands
 - `cargo check --workspace` / `cargo clippy --workspace -- -D warnings`
 - `cargo test --workspace` (analysis + director tests run on any OS)
-- `cargo run -p osc-lab -- analyze <file.wav> --out target/lab/<name>` writes features.csv and plots.png
+- `cargo run -p osc-lab -- gen-fixtures` writes the synthetic fixtures (WAV + truth TOML) to target/lab/fixtures/
+- `cargo run -p osc-lab -- analyze <file.wav> --out target/lab/<name>` writes features.csv, events.csv and plots.png
+  (draws `<stem>.toml` beside the WAV or in testdata/annotations/ as a truth lane)
 - `cargo run -p osc-lab -- render <file.wav> --at 62.5 --out frame.png` (offline frame render)
 - `cargo run -p osc-app --release` (live, Windows only)
 

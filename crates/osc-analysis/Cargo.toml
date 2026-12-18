@@ -11,3 +11,8 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+osc-core.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
