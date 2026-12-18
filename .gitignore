@@ -1,0 +1,20 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# Lab outputs (also under target/, listed explicitly per CLAUDE.md)
+target/lab/
+
+# Reference audio: never commit (CLAUDE.md rule 7)
+testdata/tracks/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
+
+# Local Claude settings
+.claude/settings.local.json

@@ -1,0 +1,187 @@
+# oscililiser — Master Plan
+
+## 1. The core idea in one paragraph
+Three decoupled loops. **Capture** grabs whatever Windows is playing (WASAPI loopback).
+**Analysis** turns sound into an understanding of the music: a `MusicState` at about 190 updates per second,
+covering continuous parameters plus discrete events across five time scales.
+**Render** runs at monitor refresh. A *Director* maps that understanding onto visual intent, and a physically
+inspired beam/phosphor renderer draws it so it looks like light on glass, not flat 2D vectors.
+Analysis and Director are pure functions, so Claude can test them offline against WAV files without hearing anything.
+
+```
+ WASAPI loopback ─► [rtrb ring] ─► Analysis thread ─► [triple buffer] ─► Render thread @ vsync
+  (cpal, 48k f32)                  hop 256 @ 48k       MusicState          Director → SceneParams
+                                   ≈5.3 ms / frame     + Event queue       Beam/phosphor → bloom → CRT
+```
+
+Latency budget (audio to photon): capture ≤10 ms, analysis ≤6 ms, render ≤1 frame.
+The beat-phase predictor lets kick- and drop-locked visuals fire *on* the beat despite the remaining latency.
+A user "latency offset" slider covers Bluetooth headphones etc.
+
+---
+
+## 2. The analysis backbone (the "understanding")
+
+### 2.1 Time scales
+Every feature exists on several time scales. "Understanding the music" mostly means relating them:
+
+| Scale | Window | Used for |
+|---|---|---|
+| Instant | 5–20 ms | transients, laser flicks, beam jitter |
+| Beat | ~0.35 s (170 BPM) | kick/snare pulses, zigzag triggers |
+| Bar | ~1.4 s | repetition, groove pattern |
+| Phrase | 8–16 bars | build-ups, tension, breakdowns |
+| Section | 30 s + | adaptive normalisation, "is this a drop?" baseline |
+
+Each continuous feature gets `value`, `fast` env (attack ~5 ms / release ~60 ms), `slow` env (~1 s),
+and `delta = fast − slow`, which flags "something new happening". This one pattern gives a lot of musical awareness for free.
+
+### 2.2 Front end
+- Mono mix plus Mid/Side. 2048-point FFT, Hann window, hop 256 (at 48 kHz). A second 8192-point FFT every 4th hop for bass pitch resolution.
+- Log-frequency bands (frequencies in Hz):
+  `sub 20–60`, `bass 60–150`, `lowmid 150–400`, `mid 400–2k`, `highmid 2k–6k`, `presence 6k–12k`, `air 12k+`.
+- Adaptive normalisation per feature: running 5th/95th percentile over ~30 s (P² estimator or a decimated histogram).
+
+### 2.3 Feature catalogue (the `MusicState` contract)
+
+**Energy and tone**
+- `bands[7]`: normalised energy with fast/slow/delta.
+- `loudness`: short-term, roughly LUFS-weighted.
+- `sub_pitch_hz`, `sub_pitch_conf`: bass fundamental from the 8192 FFT (harmonic-sum) plus low-passed autocorrelation.
+  This tracks reese and 808 glides, which bend the scope trace.
+- `centroid`, `rolloff`, `flatness`: brightness, and noise versus tone.
+- `stereo_width`: Side/Mid energy ratio; spreads visuals horizontally.
+
+**Rhythm**
+- Onsets per stream using spectral flux with an adaptive threshold (median + k·MAD over ~0.5 s):
+  `kick` (sub+bass, sharp attack), `snare` (lowmid body + highmid noise), `hat` (presence/air), `broadband`.
+  Each produces an `Event { kind, strength, time }`.
+- `tempo_bpm`, `tempo_conf`: autocorrelation of the onset envelope, then a comb-filter bank with **genre priors**.
+  Prefer 160–180 for DnB and jungle, 125–150 for rave and hardcore. Resolve 85↔170 halving and doubling explicitly; jungle is often *felt* at half time.
+- `beat_phase` (0..1) and `bar_phase` (0..1) from a PLL that locks to kick and snare onsets. It keeps running through breakdowns (flywheel) with decaying confidence.
+- `downbeat_conf`: kick-on-1 plus snare-on-2/4 template (also the half-time jungle template).
+
+**Character (the user-specified "feel" parameters)**
+- `jitter` (0..1), "it feels jittery". Combines:
+  inter-onset-interval entropy, onset density per beat, the fraction of onsets off the 16th grid (chopped breaks, ghost notes),
+  and short-term flux variance. Amen-break edits score high.
+- `flow` (0..1), "it flows". Combines:
+  spectral stability (low frame-to-frame cosine distance), high sustained-energy ratio (pads, reese drones), low onset density, smooth sub-pitch glides.
+  `flow` and `jitter` are computed independently and are *not* forced to sum to 1; music can be both (a rolling bassline under chopped drums).
+- `harshness` (0..1): flatness in highmid and presence, a sensory-roughness proxy (beating between strong partials 20–150 Hz apart),
+  crest-factor collapse (heavy distortion or limiting), and presence/mid energy ratio. Hoover synths and distorted 303s score high.
+- `repetition` (0..1) and `novelty` (0..1): a beat-synchronous feature vector (band energies, chroma-lite, onset pattern) compared
+  against a ring buffer of the last 32 bars. High similarity to bar N−1, N−2, N−4 means a loop is repeating.
+  A Foote-style checkerboard novelty on the self-similarity matrix gives `novelty` spikes at section changes.
+- `tension` (0..1): rising slope of energy and high-band centroid over a phrase (filter sweeps, risers), snare-roll density increase,
+  and sub energy *absent* while everything else rises.
+- `section`: enum {Intro, Groove, Breakdown, BuildUp, Drop, Outro} from a small state machine over tension, sub presence and novelty.
+
+**Events** (queued, timestamped, with strength): `Kick, Snare, Hat, Crash, DropStart, BreakdownStart, BuildUpStart, SectionChange,
+SubReturn` (sub comes back after ≥2 bars away; usually *the* moment), and `Silence/Resume`.
+
+### 2.4 Interpolation and anticipation
+- The render side holds the two most recent analysis states and interpolates by timestamp, so motion is smooth at 144 Hz+.
+- A per-parameter critically damped spring (mass-spring smoothing) replaces naive lerp. Each visual parameter gets its own stiffness from config: lasers snappy, glow slow.
+- Beat-locked visuals use the **predicted** beat time from the PLL (`next_beat_at`), not the onset. Strobes therefore land on the beat even with latency.
+- A confidence-gating rule applies everywhere: when `tempo_conf` is low, beat-locked behaviour fades into purely reactive behaviour, instead of confidently doing the wrong thing.
+
+### 2.5 Validation data
+- **Synthetic fixtures** (generated in tests): a 174 BPM click track, a kick+snare jungle pattern, an amen-like chopped pattern with known IOIs,
+  a sine sub gliding 40→80 Hz, a white-noise riser, and a 2-bar silence followed by a sub drop. Each has exact expected outputs.
+- **Reference tracks** (the user supplies 10–20 WAV or FLAC files in `testdata/tracks/`, gitignored) with hand annotations in
+  `testdata/annotations/<name>.toml`: BPM, drop timestamps, breakdown ranges, and a subjective 1–5 for jitter, flow and harshness per section.
+  `osc-lab eval` prints the error table. This is the regression suite for "does it understand the music".
+
+---
+
+## 3. The visual system (the "feel")
+
+### 3.1 Rendering philosophy: light, not shapes
+Everything is drawn into an **HDR float accumulation buffer as emitted light**, then tone-mapped. This is what makes it look real.
+- **Beam model:** traces are line segments drawn as Gaussian-profile quads. A real scope beam's brightness is inversely proportional
+  to its speed, so fast swings are faint and turning points blaze. Per-segment intensity is `k / max(seg_len, ε)`, with additive blending.
+- **Phosphor persistence:** the accumulation buffer decays each frame (`exp(−dt/τ)`), with τ driven by `flow`:
+  long trails when flowing, crisp short ones when jittery. Optional two-component decay (fast blue flash plus slow green tail, like P7 phosphor).
+- **Bloom:** a 6–8 level mip-chain downsample/upsample bloom; a wide, soft halo is the "soft glow".
+- **CRT post:** barrel curvature, scanlines, faint shadow mask or aperture grille, halation (glass-scattered glow), vignette,
+  temporal grain, slight chromatic aberration that grows with bass hits. Every element has a strength in config.
+- **Haze/volumetrics** for lasers: a screen-space fake fog with beams as light sources, plus light streaks and flares on high-intensity hits.
+
+### 3.2 Visual elements (the "instruments")
+| Element | Driven by | Behaviour |
+|---|---|---|
+| **Scope trace** | raw waveform, sub pitch | Time-domain trace triggered on the sub's zero-crossings so it stands still on steady bass and *bends* on glides. Thickness from `bands.sub`. |
+| **Lissajous / XY** | L vs R channels | Phosphor XY figure; shape from stereo content. Dominant during high `flow`. |
+| **Zigzags** | snare/hat events, `jitter` | Sharp sawtooth or square bursts that spawn on hits, ride the beam and decay; amplitude and density follow `jitter`, edge sharpness follows `harshness`. |
+| **Lasers** | hat events, `presence/air`, small transients | Thin, very bright beams with haze, fanning from edges. Delicate for small noises, wider fans as density rises. |
+| **Strobe / flash** | `DropStart`, `SubReturn`, big kicks when `tension` high | Full-screen white or colour flash, beat-predicted. **Always through FlashLimiter.** In edge mode, flashes only the frame. |
+| **Bass body** | `bands.sub/bass`, kicks | Whole-scene "breathing": scale pulse, camera micro-shake, CRT bulge, chromatic-aberration kick. |
+| **Harsh mode** | `harshness` | Beam splits into noisy multi-traces, colour shifts toward acid red/UV, grain up. |
+| **Repetition echo** | `repetition` | When a loop repeats, ghost copies of the previous bar's trace overlay faintly, so the visuals visibly "recognise" the pattern. On `novelty` spikes the ghosts shatter. |
+
+### 3.3 The Director
+A pure function `fn direct(state: &MusicState, mem: &mut DirectorMemory, dt) -> SceneParams`.
+- Holds **"moods"** (FlowScope, JitterZigzag, HarshAcid, Breakdown/Calm, DROP). It crossfades between them using `flow`, `jitter`, `harshness` and `section`.
+- Enforces **dynamics budgeting**: big moments need contrast, so the director deliberately *calms* visuals in breakdowns and build-ups
+  (raising tension through subtle shimmer) so the drop's strobe hits hard. A visualiser that is always at 100% feels dead.
+- Holds palettes: Phosphor Green (P31), Amber, Prodigy (acid green, red, UV), Mono White.
+- Emits `SceneParams` as plain data, so it can be unit-tested ("on DropStart with tension>0.7, strobe fires within 1 frame of predicted beat").
+
+### 3.4 Display modes
+- **Fullscreen:** borderless fullscreen on a chosen monitor.
+- **Edge / ambient mode** (work in Word while it plays). Primary design: **four separate thin, opaque, borderless windows** (top, bottom, left, right strips).
+  They are always-on-top, click-through (`WS_EX_TRANSPARENT | WS_EX_LAYERED`), don't steal focus (`WS_EX_NOACTIVATE`) and stay off the taskbar (`WS_EX_TOOLWINDOW`).
+  This avoids needing a transparent swapchain, which is **unreliable with wgpu on Windows**: many GPUs and drivers only report `Opaque`.
+  Transparency needs the DX12 backend's composition-visual swapchain (`Dx12BackendOptions.presentation_system = DxgiFromVisual`).
+  The scene renders once into a virtual "perimeter" canvas whose coordinate runs around the screen, so beams and zigzags travel continuously around the edges.
+  Each strip window samples its part of that canvas.
+  Stretch goal: a single DirectComposition transparent overlay (spike it in Phase 0; adopt it only if it works on the user's GPU).
+  Options: strip thickness, which edges, intensity cap, and "pause when a fullscreen app is focused".
+- **Windowed** for debugging, with an egui debug overlay showing every MusicState feature as live meters plus event ticks.
+- Tray icon and global hotkeys: cycle mode, toggle strobe, toggle debug overlay, palette next.
+
+### 3.5 Performance targets
+Below 3% CPU for analysis. GPU frame ≤4 ms at 1440p on a mid-range card. When silent for more than 5 s, drop to 10 fps and dim (laptop battery).
+
+---
+
+## 4. Build phases
+Each phase is one branch and one PR. Prompts are in `PROMPTS.md`. Start every phase in **plan mode**.
+
+| # | Phase | Deliverable / exit criteria | Can parallelise? |
+|---|---|---|---|
+| 0 | **Repo, skeleton, spikes** | Workspace compiles, CI (windows-latest) green. Spikes: (a) loopback capture prints live band levels; (b) wgpu window clears + draws a line; (c) 4 click-through always-on-top strip windows; (d) try a DComp transparent overlay and record the result. | — |
+| 1 | **Contracts + lab** | `osc-core` types frozen (MusicState, Event, SceneParams, config). `osc-lab analyze` writes CSV+plots with stub analysis. Synthetic fixture generator. | — |
+| 2 | Analysis: front end | FFT, bands, envelopes, normalisation, onset streams. Fixture tests pass. | Track A |
+| 3 | Analysis: rhythm | Tempo with priors, half-time handling, PLL beat/bar phase, downbeat. BPM within ±1 on the reference set. | Track A |
+| 4 | Analysis: character | jitter, flow, harshness, repetition/novelty, tension, section machine, drop events. Eval table vs annotations. | Track A |
+| 5 | Renderer core | HDR accumulation, beam model, phosphor decay, bloom, CRT post, hot-reload shaders. Driven by **recorded feature CSVs**, so it needs no live audio. | Track B (parallel with 2–4) |
+| 6 | Director + elements | Moods, scope, lissajous, zigzags, lasers, strobe + FlashLimiter, bass body, repetition echoes. | needs A+B |
+| 7 | Display modes + app shell | Fullscreen, edge strips, multi-monitor, tray, hotkeys, settings UI, device-change handling. | can start after 0 |
+| 8 | Tuning + release | Tuning sessions with the user, presets, perf pass, latency calibration, idle mode, release workflow producing a signed-or-zipped exe. | — |
+
+### How Claude should run this
+- **Claude Code runs natively on Windows** (not WSL): WASAPI loopback and Win32 overlay windows can't be tested from WSL.
+  Install the Rust MSVC toolchain, the GitHub CLI, and ffmpeg (for clip renders).
+- **Plan mode at the start of every phase**, approve the plan, then execute.
+- **Parallel tracks** after Phase 1: use git worktrees with separate Claude Code sessions (or subagents) for Track A (analysis 2→4) and Track B (renderer 5).
+  This only works because Phase 1 froze the contracts in `osc-core`. Changes to osc-core after that need a note in the PR and both tracks rebased.
+- **Closed feedback loops** are what let Claude work unsupervised: synthetic fixtures (exact), the reference eval table (numbers),
+  PNG plots and frames (Claude reads images), and mp4 clips (for the human). Every PR description includes before/after numbers or images.
+- **Human checkpoints** (feel can't be automated): end of Phase 0 (the spikes work on your PC), Phase 4 (do the jitter/flow/harshness
+  curves match what you hear on your tracks?), Phase 6 (first full visual pass), and Phase 8 (tuning sessions).
+  Tuning happens live with the debug overlay and the hot-reloaded `config/default.toml` and `.wgsl` files, with no recompile.
+- **Custom slash commands** worth adding in `.claude/commands/`: `/eval` (run the lab eval and summarise regressions),
+  `/frames <track> <times>` (render and inspect frames), `/phase <n>` (load the phase prompt and enter plan mode).
+
+## 5. Risks and mitigations
+| Risk | Mitigation |
+|---|---|
+| WASAPI loopback delivers **no packets during silence** | Treat a gap as silence, emit `Silence`, keep the PLL flywheeling. |
+| Default output device changes (headphones plugged in) | Listen for device-change notifications and rebuild the stream within 500 ms. |
+| Sample-rate mismatch (44.1 vs 48 k) | Analysis is parameterised by sample rate; band edges are in Hz, never bins. |
+| Transparent overlays flaky | Opaque strip windows are the primary design (see 3.4). |
+| Tempo octave errors on jungle | Genre priors plus explicit half/double-time hypothesis tracking; expose a manual "×2 / ÷2" hotkey. |
+| Photosensitive users | FlashLimiter, a first-run warning, and "strobe off" in the tray. |
+| Over-reactive, "always busy" visuals | Director dynamics budgeting and confidence gating. |
