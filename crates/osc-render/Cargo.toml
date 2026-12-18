@@ -1,0 +1,13 @@
+[package]
+name = "osc-render"
+description = "wgpu beam/phosphor renderer, bloom and CRT post."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
