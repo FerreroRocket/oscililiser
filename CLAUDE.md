@@ -40,7 +40,11 @@ tools/
   (draws `<stem>.toml` beside the WAV or in testdata/annotations/ as a truth lane)
 - `cargo run --release -p osc-lab -- eval [--detail] [--only name]` prints BPM error, beat F-measure and
   downbeat accuracy per reference track (`testdata/tracks/` + `testdata/annotations/`) and fixture
-- `cargo run -p osc-lab -- render <file.wav> --at 62.5 --out frame.png` (offline frame render)
+- `cargo run -p osc-lab -- render <file.wav|flac> --at 62.5 --out frame.png` (offline frame render through the real Director;
+  `--clip a..b --out clip.mp4` for video with audio; uses `<stem>.toml` for sections/character until Phase 4. Without a GPU,
+  set `WGPU_BACKEND=gl` for the software renderer)
+- `cargo run --release -p osc-lab -- direct [--audio testdata/tracks]` drives the Director from the annotations
+  (hybrid with real analysis when audio is given): scene.csv, director.png, summary.md in target/lab/direct/
 - `cargo run -p osc-app --release` (live, Windows only)
 
 ## Hard rules
