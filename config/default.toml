@@ -188,6 +188,21 @@ split_gap_beats_idle = 1.0     # min gap between hat split lasers (beats), just 
 split_gap_beats_busy = 0.5     # ... fully busy
 split_max_per_s = 4.0          # hard cap on split lasers (hats + motifs)
 motif_gap_beats = 0.5          # min gap between split lasers of the same motif
+# Phase 9 sweeps: OFF unless a sweeping sound (SweepStart..SweepEnd) plays; then they flash on, whip fast
+# in the sound's direction and snap off (see docs/PHASE9B.md). *_min at strength 0, *_max at strength 1.
+sweep_intensity_min = 0.6
+sweep_intensity_max = 1.0
+sweep_count_min = 2.0          # beams
+sweep_count_max = 6.0
+sweep_speed_min = 1.0          # cycles per bar (sign = direction: rising sound swings up, falling down)
+sweep_speed_max = 3.5
+sweep_spread_min = 0.6         # radians each beam travels per cycle
+sweep_spread_max = 1.4
+sweep_build = 0.25             # intensity and speed grow by this share while the sound holds ...
+sweep_build_s = 1.0            # ... over this many seconds
+sweep_max_s = 3.0              # safety net: auto-off this long after a start without an end
+sweep_min_on_s = 0.05          # shortest flash (an end arriving sooner waits)
+sweep_calm_gain = 0.75         # intensity multiplier in breakdowns (dynamics budget)
 
 # --------------------------------------------------------------------------------------- flash
 # Photosensitivity safety (CLAUDE.md rule 6). Every strobe goes through the FlashLimiter.

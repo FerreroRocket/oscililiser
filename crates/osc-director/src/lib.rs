@@ -21,11 +21,12 @@ mod accents;
 pub mod beat;
 pub mod flash;
 pub mod spring;
+mod sweeps;
 
 use osc_core::config::{DirectorConfig, FlashConfig, Palettes, RenderConfig};
 use osc_core::scene::{
     BassBody, Beam, Echo, Harsh, Lasers, Lissajous, MoodWeights, Phosphor, Post, Scope, Spawn,
-    SpawnKind, Spotlights, Strobe, Sweeps, Zigzag,
+    SpawnKind, Spotlights, Strobe, Zigzag,
 };
 use osc_core::{
     Band, Config, Event, EventKind, MusicState, Palette, PaletteColors, SceneParams, Section,
@@ -34,6 +35,7 @@ use osc_core::{
 use accents::{Accents, SeedTag, gap_s, pattern_seed};
 pub use flash::{FlashLimiter, FlashRequest};
 use spring::SpringBank;
+use sweeps::SweepState;
 
 /// Runtime switches the app changes without touching the config (hotkeys, tray, display mode).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,6 +86,8 @@ pub struct Director {
     started: bool,
     /// Phase 8: busyness, spotlight / split-laser rate limits.
     accents: Accents,
+    /// Phase 9: the sweeping sound currently driving the sweep beams.
+    sweeps: SweepState,
 }
 
 /// Free-function form of [`Director::direct`] (the `osc_director::direct` the core docs refer to).
@@ -143,6 +147,7 @@ impl Director {
             last_section: Section::Intro,
             started: false,
             accents: Accents::default(),
+            sweeps: SweepState::default(),
         }
     }
 
@@ -208,6 +213,7 @@ impl Director {
             last_section: Section::Intro,
             started: false,
             accents: Accents::default(),
+            sweeps: SweepState::default(),
         };
         std::mem::swap(self, &mut fresh);
     }
@@ -489,8 +495,11 @@ impl Director {
                 | EventKind::BuildUpStart
                 | EventKind::Silence
                 | EventKind::Resume => {}
-                // Phase 9: sweep sounds drive `sweeps` (director agent).
-                EventKind::SweepStart { .. } | EventKind::SweepEnd => {}
+                // Phase 9: sweeping sounds switch the sweep beams on and off (no spring).
+                EventKind::SweepStart { rising } => {
+                    self.sweeps.start(e.time, time, strength, rising);
+                }
+                EventKind::SweepEnd => self.sweeps.end(a, time),
             }
         }
 
@@ -773,41 +782,12 @@ impl Director {
                 .clamp(0.0, 1.0),
         };
 
-        // ------------------------------------------------------------------ sweeps + spotlights (Phase 8)
-        // Sustained energy: the slow mid / low-mid envelopes (pads, stabs, held chords).
-        let sustain = (0.5 * (s.band(Band::Mid).slow + s.band(Band::LowMid).slow)).clamp(0.0, 1.0);
-        let sweeps = Sweeps {
-            // Strong in flowing / sustained sections, subtler elsewhere, faint in breakdowns.
-            intensity: b
-                .go(
-                    ((0.2 + 0.45 * flow_w + 0.35 * sustain + 0.15 * busy) * (1.0 - 0.65 * calm_w)
-                        + 0.1 * drop_w)
-                        .clamp(0.0, 1.0),
-                    sp.trace,
-                )
-                .clamp(0.0, 1.0),
-            count: b
-                .go(
-                    2.0 + 4.0 * (0.5 * busy + 0.3 * drop_w + 0.2 * flow_w) * (1.0 - 0.5 * calm_w),
-                    sp.glow,
-                )
-                .clamp(2.0, 6.0),
-            // Cycles per bar: slow when flowing, faster when jittery / busy.
-            speed: b
-                .go(
-                    0.25 + 0.75 * (jitter_w + 0.5 * busy - 0.5 * flow_w).clamp(0.0, 1.0),
-                    sp.glow,
-                )
-                .clamp(0.25, 1.0),
-            spread: b
-                .go(
-                    0.3 + 0.9
-                        * (0.4 * flow_w + 0.3 * drop_w + 0.2 * sustain + 0.2 * busy)
-                            .clamp(0.0, 1.0),
-                    sp.glow,
-                )
-                .clamp(0.3, 1.2),
-        };
+        // ------------------------------------------------------------------ sweeps (Phase 9) + spotlights (Phase 8)
+        // Sweeps follow sweeping sounds only: on at SweepStart, off at SweepEnd (see sweeps.rs).
+        if s.silent {
+            self.sweeps.stop();
+        }
+        let sweeps = self.sweeps.frame(&c.accents, time, calm_w);
         let spotlights = Spotlights {
             intensity: b
                 .go(

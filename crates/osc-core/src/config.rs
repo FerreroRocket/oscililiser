@@ -416,7 +416,7 @@ pub struct DirectorConfig {
     pub shatter_novelty: f32,
     /// Spring stiffness per visual parameter (critically damped). 1/s; higher = snappier.
     pub springs: SpringConfig,
-    /// Phase 8: small-drum spotlights, split lasers, sweeps and busyness.
+    /// Phase 8: small-drum spotlights, split lasers and busyness; Phase 9: sound-driven sweeps.
     pub accents: AccentConfig,
 }
 
@@ -451,6 +451,32 @@ pub struct AccentConfig {
     pub split_max_per_s: f32,
     /// Minimum gap between split lasers of the same motif. Beats.
     pub motif_gap_beats: f32,
+    /// Phase 9 sweeps (driven by `SweepStart` / `SweepEnd`): brightness at strength 0 / 1. 0..1.
+    pub sweep_intensity_min: f32,
+    /// See `sweep_intensity_min`. 0..1.
+    pub sweep_intensity_max: f32,
+    /// Beam count at strength 0 / 1. 0..8.
+    pub sweep_count_min: f32,
+    /// See `sweep_count_min`. 0..8.
+    pub sweep_count_max: f32,
+    /// Swing rate at strength 0 / 1 (sign from the sweep's direction). Cycles per bar, > 0.
+    pub sweep_speed_min: f32,
+    /// See `sweep_speed_min`. Cycles per bar.
+    pub sweep_speed_max: f32,
+    /// Angular range of each beam at strength 0 / 1. Radians, 0..π.
+    pub sweep_spread_min: f32,
+    /// See `sweep_spread_min`. Radians.
+    pub sweep_spread_max: f32,
+    /// How much intensity and speed build while a sweep holds (× (1 + build) after `sweep_build_s`). ≥ 0.
+    pub sweep_build: f32,
+    /// Time to reach the full build. Seconds, > 0.
+    pub sweep_build_s: f32,
+    /// Safety net: a sweep with no `SweepEnd` switches off this long after it started. Seconds, > 0.
+    pub sweep_max_s: f32,
+    /// Shortest flash: a `SweepEnd` that arrives sooner after the switch-on waits until this. Seconds, ≥ 0.
+    pub sweep_min_on_s: f32,
+    /// Intensity multiplier in fully calm sections (breakdowns are a bit gentler). 0..1.
+    pub sweep_calm_gain: f32,
 }
 
 /// `[director.springs]`: critically damped spring stiffness (angular frequency), 1/s.
@@ -749,6 +775,71 @@ impl Config {
         ] {
             if !(x >= 0.0 && x.is_finite()) {
                 errs.push(format!("{name} must be ≥ 0, is {x}"));
+            }
+        }
+        for (name, lo, hi, min, max) in [
+            (
+                "director.accents.sweep_intensity",
+                a.sweep_intensity_min,
+                a.sweep_intensity_max,
+                0.0,
+                1.0,
+            ),
+            (
+                "director.accents.sweep_count",
+                a.sweep_count_min,
+                a.sweep_count_max,
+                0.0,
+                8.0,
+            ),
+            (
+                "director.accents.sweep_speed",
+                a.sweep_speed_min,
+                a.sweep_speed_max,
+                0.0,
+                16.0,
+            ),
+            (
+                "director.accents.sweep_spread",
+                a.sweep_spread_min,
+                a.sweep_spread_max,
+                0.0,
+                std::f32::consts::PI,
+            ),
+        ] {
+            if !(lo >= min && lo <= hi && hi <= max) {
+                errs.push(format!(
+                    "{name}_min / _max must satisfy {min} ≤ min ≤ max ≤ {max}, are {lo} / {hi}"
+                ));
+            }
+        }
+        if a.sweep_speed_min.is_nan() || a.sweep_speed_min <= 0.0 {
+            errs.push("director.accents.sweep_speed_min must be > 0".into());
+        }
+        for (name, x, lo, hi) in [
+            ("director.accents.sweep_build", a.sweep_build, 0.0, 2.0),
+            (
+                "director.accents.sweep_build_s",
+                a.sweep_build_s,
+                1e-3,
+                60.0,
+            ),
+            ("director.accents.sweep_max_s", a.sweep_max_s, 1e-3, 60.0),
+            (
+                "director.accents.sweep_min_on_s",
+                a.sweep_min_on_s,
+                0.0,
+                1.0,
+            ),
+            (
+                "director.accents.sweep_calm_gain",
+                a.sweep_calm_gain,
+                0.0,
+                1.0,
+            ),
+        ] {
+            if !(x >= lo && x <= hi) {
+                errs.push(format!("{name} must be in {lo}..={hi}, is {x}"));
             }
         }
         let post = &self.render.post;
