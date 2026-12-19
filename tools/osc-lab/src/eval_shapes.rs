@@ -208,6 +208,10 @@ pub fn eval_shapes(
     strips: Option<&Path>,
     verbose: bool,
 ) -> Result<()> {
+    // Shapes are off by default in the product; the eval always measures them.
+    let mut config = config.clone();
+    config.analysis.shapes.enabled = true;
+    let config = &config;
     let mut paths: Vec<_> = std::fs::read_dir(annotations)
         .with_context(|| format!("reading {}", annotations.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))

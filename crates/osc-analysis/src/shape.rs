@@ -1267,7 +1267,9 @@ mod signal_tests {
     const BPM: f64 = 172.0;
 
     fn config() -> Config {
-        toml::from_str(osc_core::config::DEFAULT_TOML).unwrap()
+        let mut c: Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
+        c.analysis.shapes.enabled = true; // off by default in the product
+        c
     }
 
     struct Mix(Vec<f32>);
