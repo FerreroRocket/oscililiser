@@ -1,7 +1,8 @@
 //! Phase 6b elements (PLAN §3.2), CPU side: zigzag bursts, laser fans, flares, harsh beam split and
 //! repetition ghosts, all turned into beam [`Segment`]s so they share the phosphor, bloom and CRT look.
 //! Phase 8c adds spotlight pools (beam-shader pool mode, [`Segment::pool`]), split lasers that fork
-//! into a fan as they live, and continuous beat-locked sweep beams from a bottom-edge rig.
+//! into a fan as they live, and sweep beams from a bottom-edge rig. Phase 9b: the sweeps flash on and off
+//! with sweeping sounds and whip fast in the sound's direction (rising = tips travel up, falling = down).
 //!
 //! The Director decides *what* happens (`SceneParams` levels plus one-shot [`Spawn`]s); this module owns
 //! the lifetimes and animation of what was spawned. It is deterministic: shapes come from each spawn's
@@ -9,7 +10,7 @@
 
 use crate::trace::Segment;
 use osc_core::SceneParams;
-use osc_core::scene::{Spawn, SpawnKind};
+use osc_core::scene::{Spawn, SpawnKind, Sweeps};
 use std::collections::VecDeque;
 
 /// Most live spawns kept; the oldest are dropped first.
@@ -26,10 +27,39 @@ const LASER_GAIN: f32 = 2.2;
 const FLARE_GAIN: f32 = 1.5;
 /// Zigzag teeth brightness relative to the scope.
 const ZIGZAG_GAIN: f32 = 1.4;
-/// Spotlight pool peak brightness relative to a scope beam (pools are large: keep below beams).
-const SPOT_GAIN: f32 = 0.4;
-/// Spotlight haze shaft brightness relative to the pool.
-const SPOT_SHAFT_GAIN: f32 = 0.05;
+/// Spotlight ("looking into a lamp"): peak of the blinding hot core relative to a scope beam. Far above 1
+/// so it clips to white and drives bloom / halation; the core is tiny, so the area stays small.
+const SPOT_CORE_GAIN: f32 = 12.0;
+/// Spotlight inner disc (the lens) peak, and its radius as a share of `spotlights.size · height`.
+const SPOT_DISC_GAIN: f32 = 1.2;
+const SPOT_DISC_R: f32 = 0.18;
+/// Hot core radius as a share of the disc radius.
+const SPOT_CORE_R: f32 = 0.5;
+/// Lens glare: anamorphic horizontal streak (half-length × height) and its brightness relative to the core.
+const SPOT_STREAK_LEN: f32 = 0.22;
+const SPOT_STREAK_GAIN: f32 = 0.7;
+/// Starburst spikes: count, length (× height) and brightness relative to the core.
+const SPOT_SPIKES: usize = 6;
+const SPOT_SPIKE_LEN: f32 = 0.1;
+const SPOT_SPIKE_GAIN: f32 = 0.45;
+/// Faint lens ring: radius (× disc radius) and brightness relative to the core.
+const SPOT_RING_R: f32 = 4.0;
+const SPOT_RING_GAIN: f32 = 0.025;
+/// Spotlight decay: the core dies faster than the glare (env^SPOT_CORE_POW).
+const SPOT_CORE_POW: f32 = 1.5;
+/// Spot beams: hold time at strength 0 / 1, then a fade with this time constant (kept 4×). Seconds.
+const BEAM_HOLD_MIN: f32 = 0.15;
+const BEAM_HOLD_MAX: f32 = 0.4;
+const BEAM_FADE: f32 = 0.07;
+/// Spot beam brightness of the cone near its source, relative to a scope beam (spread over its width).
+const BEAM_GAIN: f32 = 0.35;
+/// Spot beam cone half-angle range (radians) and the most it pans over its life (radians per second).
+const BEAM_HALF_MIN: f32 = 0.06;
+const BEAM_HALF_MAX: f32 = 0.14;
+const BEAM_PAN: f32 = 0.12;
+/// Rays across a spot beam's cone and pieces along each ray.
+const BEAM_RAYS: usize = 7;
+const BEAM_PIECES: usize = 12;
 /// Split laser lifetime as a multiple of `lasers.decay` (clamped to SPLIT_LIFE_MIN..MAX seconds).
 const SPLIT_LIFE_MUL: f32 = 5.0;
 const SPLIT_LIFE_MIN: f32 = 0.4;
@@ -41,29 +71,99 @@ const SPLIT_HOLD: f32 = 0.55;
 /// Split laser brightness relative to a scope beam (total; branches share it).
 const SPLIT_GAIN: f32 = 2.4;
 /// Sweep motion blur: one sub-frame beam per this many px of tip travel per frame, at most SWEEP_MAX_SUBS.
-const SWEEP_BLUR_PX: f32 = 3.0;
-const SWEEP_MAX_SUBS: usize = 8;
+/// Each sub-beam also widens (towards the tip) to cover its share of the gap, so very fast whips smear
+/// into a continuous fan instead of strobing stripes.
+const SWEEP_BLUR_PX: f32 = 4.0;
+const SWEEP_MAX_SUBS: usize = 16;
+/// Share of a moving beam's light in its crisp head (the current position); the rest goes to the smear
+/// trail behind it, ramping from 0 at the previous frame's position up to the head.
+const SWEEP_HEAD: f32 = 0.35;
 /// Most sweep beams.
 const MAX_SWEEPS: usize = 8;
 /// Sweep beam core brightness relative to a scope beam.
-const SWEEP_GAIN: f32 = 1.1;
-/// Time constant of the sweep level/count fades. Seconds.
-const SWEEP_SMOOTH: f32 = 0.35;
+const SWEEP_GAIN: f32 = 1.2;
+/// Switch-on / switch-off ramps of the sweep level (a flash, not a fade). Seconds.
+const SWEEP_ATTACK_S: f32 = 0.012;
+const SWEEP_RELEASE_S: f32 = 0.025;
+/// Hot "strike" at switch-on: extra brightness (× the sustained level) decaying with this time constant.
+const SWEEP_STRIKE: f32 = 1.2;
+const SWEEP_STRIKE_TAU: f32 = 0.06;
+/// Share of each swing cycle at each end where the beam blanks (it whips across, vanishes, and
+/// re-enters at the start, like a scanning laser), so the direction of travel is unambiguous.
+const SWEEP_BLANK: f32 = 0.1;
+/// Lowest elevation of a sweep beam above the floor. Radians.
+const SWEEP_FLOOR: f32 = 0.04;
 /// Laser/sweep volumetric sheath: width (× beam σ) and brightness relative to the core.
 const SHEATH_WIDTH: f32 = 9.0;
 const SHEATH_GAIN: f32 = 0.05;
-/// Sweep rig slots, in the order beams are added: (x as a fraction of the width, swing phase offset).
-/// Sources sit on the bottom edge; mirrored pairs swing mirrored (scissor), like a stage rig.
-const SWEEP_SLOTS: [(f32, f32); MAX_SWEEPS] = [
-    (0.0, 0.0),
-    (1.0, 0.0),
-    (0.5, 0.25),
-    (0.5, 0.75),
-    (0.3, 0.125),
-    (0.7, 0.125),
-    (0.15, 0.375),
-    (0.85, 0.375),
+/// One sweep fixture on the bottom edge.
+#[derive(Debug, Clone, Copy)]
+struct SweepSlot {
+    /// x as a fraction of the width.
+    x: f32,
+    /// +1 = the beam leans right, −1 = left (elevation is measured from the floor on that side).
+    lean: f32,
+    /// Centre of the elevation range. Radians above the floor.
+    mid: f32,
+    /// Swing phase lag in cycles (a slight chase between fixtures).
+    lag: f32,
+}
+
+/// Sweep rig slots, in the order beams are added: corners, a centre pair leaning out, then pairs moving
+/// inwards that cross. Rising sounds lift every beam from the floor towards (and past) vertical; falling
+/// sounds bring them down.
+const SWEEP_SLOTS: [SweepSlot; MAX_SWEEPS] = [
+    SweepSlot {
+        x: 0.0,
+        lean: 1.0,
+        mid: 0.55,
+        lag: 0.0,
+    },
+    SweepSlot {
+        x: 1.0,
+        lean: -1.0,
+        mid: 0.55,
+        lag: 0.0,
+    },
+    SweepSlot {
+        x: 0.5,
+        lean: -1.0,
+        mid: 0.95,
+        lag: 0.04,
+    },
+    SweepSlot {
+        x: 0.5,
+        lean: 1.0,
+        mid: 0.95,
+        lag: 0.04,
+    },
+    SweepSlot {
+        x: 0.3,
+        lean: 1.0,
+        mid: 0.8,
+        lag: 0.08,
+    },
+    SweepSlot {
+        x: 0.7,
+        lean: -1.0,
+        mid: 0.8,
+        lag: 0.08,
+    },
+    SweepSlot {
+        x: 0.15,
+        lean: 1.0,
+        mid: 1.0,
+        lag: 0.12,
+    },
+    SweepSlot {
+        x: 0.85,
+        lean: -1.0,
+        mid: 1.0,
+        lag: 0.12,
+    },
 ];
+/// Largest `lag` in SWEEP_SLOTS.
+const SWEEP_MAX_LAG: f64 = 0.12;
 
 /// One spawned element in flight.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,13 +181,18 @@ pub struct Elements {
     ghosts: VecDeque<Vec<[f32; 2]>>,
     last_bar_phase: f32,
     last_time: Option<f64>,
-    /// Continuous sweep phase in cycles (never wraps with the bar).
+    /// Continuous signed sweep phase in cycles: runs forward for speed > 0, backward for < 0.
     sweep_phase: f64,
     /// Sweep phase at the previous frame (sub-frame motion blur between the two).
     sweep_prev: f64,
-    /// Smoothed sweep brightness and beam count (fades).
+    /// Sweep envelope 0..1 (×intensity): snaps on in SWEEP_ATTACK_S, off in SWEEP_RELEASE_S.
     sweep_level: f32,
-    sweep_count: f32,
+    /// Seconds since the sweep last struck (switched on or retriggered).
+    sweep_age: f32,
+    /// True while the Director asks for sweeps.
+    sweep_on: bool,
+    /// The last sweep the Director asked for (sanitised); kept through the switch-off ramp.
+    sweep: Sweeps,
 }
 
 /// Finite and ≥ 0, else 0.
@@ -216,6 +321,7 @@ impl Elements {
             SpawnKind::ShatterGhosts => 0.0,
             SpawnKind::Spotlight => sane(scene.spotlights.decay).max(0.02),
             SpawnKind::SplitLaser => Elements::split_life(scene),
+            SpawnKind::SpotBeam => BEAM_FADE,
         }
     }
 
@@ -228,6 +334,7 @@ impl Elements {
     fn ttl(kind: SpawnKind, scene: &SceneParams) -> f32 {
         match kind {
             SpawnKind::SplitLaser => Elements::split_life(scene),
+            SpawnKind::SpotBeam => BEAM_HOLD_MAX + 4.0 * BEAM_FADE,
             _ => 4.0 * Elements::life(kind, scene),
         }
     }
@@ -235,6 +342,89 @@ impl Elements {
     /// Continuous sweep phase in cycles (for tests and debugging).
     pub fn sweep_phase(&self) -> f64 {
         self.sweep_phase
+    }
+
+    /// Current sweep envelope 0..1 including the switch-on strike (for tests and debugging).
+    pub fn sweep_level(&self) -> f32 {
+        self.sweep_level * self.sweep_strike()
+    }
+
+    fn sweep_strike(&self) -> f32 {
+        1.0 + SWEEP_STRIKE * (-self.sweep_age / SWEEP_STRIKE_TAU).exp()
+    }
+
+    /// Sweeps: switch on/off within a frame or two, strike on (re)trigger, and advance the signed phase
+    /// by the wrap-corrected bar-phase step × speed (continuous: never jumps while visible).
+    fn update_sweeps(&mut self, scene: &SceneParams) {
+        let dt = sane(scene.dt).min(0.5);
+        let w = scene.sweeps;
+        let want = Sweeps {
+            intensity: sane(w.intensity).min(1.0),
+            count: sane(w.count).min(MAX_SWEEPS as f32),
+            speed: if w.speed.is_finite() {
+                w.speed.clamp(-16.0, 16.0)
+            } else {
+                0.0
+            },
+            spread: sane(w.spread).min(std::f32::consts::PI),
+        };
+        let on = want.intensity > 0.0 && want.count > 0.0;
+        if on {
+            let flipped = want.speed * self.sweep.speed < 0.0;
+            let jumped = want.intensity > self.sweep.intensity + 0.1;
+            if !self.sweep_on || flipped || jumped {
+                self.sweep_age = 0.0;
+            }
+            if !self.sweep_on && self.sweep_level <= 0.0 {
+                // From dark: start the scan at its beginning (bottom for rising, top for falling) so the
+                // first whip reads in the sound's direction. Invisible, so not a jump.
+                self.sweep_phase = if want.speed >= 0.0 {
+                    f64::from(SWEEP_BLANK) + SWEEP_MAX_LAG
+                } else {
+                    1.0 - f64::from(SWEEP_BLANK)
+                };
+                self.sweep_prev = self.sweep_phase;
+            }
+            self.sweep = want;
+        }
+        self.sweep_on = on;
+        let target = if on { self.sweep.intensity } else { 0.0 };
+        let up = dt / SWEEP_ATTACK_S;
+        let down = dt / SWEEP_RELEASE_S;
+        self.sweep_level += (target - self.sweep_level).clamp(-down, up);
+        self.sweep_age += dt;
+        // Phase step: the bar-phase step when the clock runs forward, else dt over a 4-beat bar.
+        let bar = scene.beat.bar_phase;
+        let mut d = if bar.is_finite() && self.last_bar_phase.is_finite() {
+            let mut d = bar - self.last_bar_phase;
+            if d < -0.5 {
+                d += 1.0;
+            } else if d > 0.5 {
+                d -= 1.0;
+            }
+            d
+        } else {
+            0.0
+        };
+        if d <= 0.0 {
+            let period = scene.beat.beat_period;
+            let bar_s = if period.is_finite() && period > 0.05 {
+                4.0 * period.min(2.0)
+            } else {
+                2.0
+            };
+            d = dt / bar_s;
+        }
+        self.sweep_prev = self.sweep_phase;
+        if self.sweep_level > 0.0 {
+            let step = f64::from((d * self.sweep.speed).clamp(-0.25, 0.25));
+            self.sweep_phase += step;
+            if self.sweep_phase.abs() > 1.0e6 {
+                let f = self.sweep_phase.fract();
+                self.sweep_phase = f;
+                self.sweep_prev = f - step;
+            }
+        }
     }
 
     /// Advance to this frame: take new spawns, retire finished ones, capture a ghost at each bar.
@@ -250,30 +440,13 @@ impl Elements {
         let t = scene.time;
         self.live
             .retain(|l| ((t - l.born) as f32) < Elements::ttl(l.kind, scene));
-        // Sweeps: advance a continuous phase by the bar-phase step (wrap-corrected, never backwards),
-        // and fade level and count smoothly.
-        let bar = scene.beat.bar_phase;
-        if bar.is_finite() && self.last_bar_phase.is_finite() {
-            let mut d = bar - self.last_bar_phase;
-            if d < -0.5 {
-                d += 1.0;
-            } else if d > 0.5 {
-                d -= 1.0;
-            }
-            let speed = sane(scene.sweeps.speed).min(16.0);
-            self.sweep_prev = self.sweep_phase;
-            self.sweep_phase = (self.sweep_phase + f64::from(d.max(0.0) * speed)) % 1.0e6;
-        }
-        let a = 1.0 - (-sane(scene.dt) / SWEEP_SMOOTH).exp();
-        let want_level = sane(scene.sweeps.intensity).min(1.0);
-        let want_count = sane(scene.sweeps.count).min(MAX_SWEEPS as f32);
-        self.sweep_level += (want_level - self.sweep_level) * a;
-        self.sweep_count += (want_count - self.sweep_count) * a;
+        self.update_sweeps(scene);
         if self.live.len() > MAX_LIVE {
             let extra = self.live.len() - MAX_LIVE;
             self.live.drain(..extra);
         }
         // A new bar: remember this bar's trace as a ghost.
+        let bar = scene.beat.bar_phase;
         let wrapped = self.last_bar_phase > 0.75 && scene.beat.bar_phase < 0.25;
         self.last_bar_phase = if bar.is_finite() { bar } else { 0.0 };
         if wrapped && scope.len() >= 2 {
@@ -487,6 +660,7 @@ impl Elements {
                 SpawnKind::SplitLaser => {
                     Elements::build_split_laser(scene, l, age, width, height, out)
                 }
+                SpawnKind::SpotBeam => Elements::build_spot_beam(scene, l, age, width, height, out),
                 SpawnKind::ShatterGhosts => {}
             }
         }
@@ -500,8 +674,9 @@ impl Elements {
         ]
     }
 
-    /// A soft pool of stage light: flat core with a lens rim, a hot centre, a wide halo, and a faint
-    /// haze shaft from a fixture above the screen.
+    /// Looking into a lamp: a tiny blinding core that clips to white (bloom and halation make the big
+    /// glow), a tight bright lens disc, an anamorphic horizontal streak, starburst spikes and a faint ring.
+    /// Instant attack, quick exponential decay; the core dies fastest.
     fn build_spotlight(
         scene: &SceneParams,
         l: &Live,
@@ -512,60 +687,186 @@ impl Elements {
     ) {
         let sp = &scene.spotlights;
         let decay = sane(sp.decay).max(0.02);
-        let attack = 1.0 - (-age / 0.008).exp();
-        let env = attack * (-age / decay).exp();
-        let peak = sane(scene.beam.k)
-            * sane(sp.intensity).min(1.0)
-            * l.strength.powf(0.7)
-            * env
-            * SPOT_GAIN;
+        let env = (-age / decay).exp();
+        let peak = sane(scene.beam.k) * sane(sp.intensity).min(1.0) * l.strength.powf(0.7) * env;
         if peak <= 0.002 {
             return;
         }
         let c = Elements::spotlight_centre(l.seed, width, height);
-        let pick = h01(l.seed ^ 0x5107_0003);
+        let col = Elements::seed_color(scene, l.seed ^ 0x5107_0003);
+        let white = mix3(col, [1.0; 3], 0.75);
+        let size = sane(sp.size).clamp(0.005, 0.5);
+        let disc = SPOT_DISC_R * size * height * (0.8 + 0.4 * l.strength);
+        let core = SPOT_CORE_R * disc;
+        let core_peak = peak * env.powf(SPOT_CORE_POW - 1.0) * SPOT_CORE_GAIN;
+        // lens disc, then the blinding core on top
+        out.push(Segment::pool(
+            c,
+            disc,
+            1.0,
+            scale3(col, peak * SPOT_DISC_GAIN),
+        ));
+        out.push(Segment::pool(c, core, 1.0, scale3(white, core_peak)));
+        let sigma = (sane(scene.beam.width_px) * height / 1080.0).max(0.3);
+        // Glare elements taper: each is drawn as pieces that dim away from the centre.
+        let ray =
+            |out: &mut Vec<Segment>, dir: [f32; 2], len: f32, b: f32, w: f32, col: [f32; 3]| {
+                const N: usize = 4;
+                for p in 0..N {
+                    let t0 = p as f32 / N as f32;
+                    let t1 = (p + 1) as f32 / N as f32;
+                    let fall = (1.0 - 0.5 * (t0 + t1)).powi(2);
+                    let a = [c[0] + dir[0] * len * t0, c[1] + dir[1] * len * t0];
+                    let b2 = [c[0] + dir[0] * len * t1, c[1] + dir[1] * len * t1];
+                    line(out, a, b2, col, b * fall, w);
+                }
+            };
+        let glare = peak * SPOT_CORE_GAIN;
+        // anamorphic streak: a thin hot line and a softer wide one, both ways
+        let streak = SPOT_STREAK_LEN * height * (0.6 + 0.4 * l.strength) * (0.7 + 0.3 * env);
+        let tint = unit3(mix3(col, unit3(scene.colors.flash_tint), 0.5));
+        for dx in [1.0f32, -1.0] {
+            ray(out, [dx, 0.0], streak, glare * SPOT_STREAK_GAIN, 1.0, white);
+            ray(
+                out,
+                [dx, 0.0],
+                streak * 0.7,
+                glare * SPOT_STREAK_GAIN * 0.25,
+                (core * 0.5 / sigma).max(2.0),
+                tint,
+            );
+        }
+        // starburst spikes, rotated by the seed
+        let rot = h01(l.seed ^ 0x5107_0006) * std::f32::consts::PI / SPOT_SPIKES as f32;
+        let spike = SPOT_SPIKE_LEN * height * (0.6 + 0.4 * l.strength) * (0.6 + 0.4 * env);
+        for i in 0..SPOT_SPIKES {
+            let a = rot + std::f32::consts::TAU * i as f32 / SPOT_SPIKES as f32;
+            ray(
+                out,
+                [a.cos(), a.sin()],
+                spike,
+                glare * SPOT_SPIKE_GAIN,
+                0.9,
+                white,
+            );
+        }
+        // faint lens ring
+        let rr = SPOT_RING_R * disc;
+        const RING: usize = 24;
+        let pts: Vec<[f32; 2]> = (0..=RING)
+            .map(|i| {
+                let a = std::f32::consts::TAU * i as f32 / RING as f32;
+                [c[0] + rr * a.cos(), c[1] + rr * a.sin()]
+            })
+            .collect();
+        for w2 in pts.windows(2) {
+            line(out, w2[0], w2[1], tint, glare * SPOT_RING_GAIN, 1.5);
+        }
+    }
+
+    /// A colour from the palette chosen by `seed`: accent 45 %, flash tint 30 %, beam 25 % (unit peak).
+    fn seed_color(scene: &SceneParams, seed: u32) -> [f32; 3] {
+        let pick = h01(seed);
         let colors = &scene.colors;
-        let col = unit3(if pick < 0.45 {
+        unit3(if pick < 0.45 {
             colors.accent
         } else if pick < 0.75 {
             colors.flash_tint
         } else {
             colors.beam
-        });
-        // the pool spreads a little as it fades (light diffusing in the haze)
-        let size = sane(sp.size).clamp(0.005, 0.5);
-        let r = size * height * (0.75 + 0.5 * l.strength) * (1.0 + 0.06 * (1.0 - env));
-        let squash = 0.88 + 0.24 * h01(l.seed ^ 0x5107_0004);
-        out.push(Segment::pool(c, r, squash, scale3(col, peak)));
-        // hot, whiter centre that dies faster
-        let white = mix3(col, [1.0, 1.0, 1.0], 0.55);
-        out.push(Segment::pool(
-            c,
-            r * 0.32,
-            1.0,
-            scale3(white, peak * 0.5 * env),
-        ));
-        // haze shaft: a few wide faint rays from a fixture above the screen down onto the pool
-        let shaft = peak * SPOT_SHAFT_GAIN * (0.3 + sane(scene.post.haze).min(1.0));
-        if shaft > 0.001 {
-            let src = [
-                c[0] + h11(l.seed ^ 0x5107_0005) * 0.35 * width,
-                -0.08 * height,
-            ];
-            let sigma = (sane(scene.beam.width_px) * height / 1080.0).max(0.3);
-            for (i, off) in [-0.7f32, 0.0, 0.7].iter().enumerate() {
-                let tip = [c[0] + off * r, c[1]];
-                let w = (r * 0.45 / sigma).clamp(1.0, 200.0);
-                line(
-                    out,
-                    src,
-                    tip,
-                    col,
-                    shaft * if i == 1 { 1.0 } else { 0.6 },
-                    w,
-                );
+        })
+    }
+
+    /// Origin (px), aim (radians, screen space with y down) and cone half-angle of a spot beam, from its
+    /// seed: top edge 60 %, left / right edge 20 % each, aimed into the lower-middle of the screen.
+    pub fn spot_beam_geometry(seed: u32, width: f32, height: f32) -> ([f32; 2], f32, f32) {
+        let edge = h01(seed ^ 0xB3A0_0001);
+        let u = h01(seed ^ 0xB3A0_0002);
+        // just inside the edge, so the source glint shows
+        let o = if edge < 0.6 {
+            [(0.08 + 0.84 * u) * width, 0.015 * height]
+        } else if edge < 0.8 {
+            [0.01 * width, (0.05 + 0.4 * u) * height]
+        } else {
+            [0.99 * width, (0.05 + 0.4 * u) * height]
+        };
+        let target = [
+            (0.2 + 0.6 * h01(seed ^ 0xB3A0_0003)) * width,
+            (0.55 + 0.4 * h01(seed ^ 0xB3A0_0004)) * height,
+        ];
+        let aim = (target[1] - o[1]).atan2(target[0] - o[0]);
+        let half = BEAM_HALF_MIN + (BEAM_HALF_MAX - BEAM_HALF_MIN) * h01(seed ^ 0xB3A0_0005);
+        (o, aim, half)
+    }
+
+    /// Hold time of a spot beam of this strength. Seconds.
+    fn spot_beam_hold(strength: f32) -> f32 {
+        BEAM_HOLD_MIN + (BEAM_HOLD_MAX - BEAM_HOLD_MIN) * strength.clamp(0.0, 1.0)
+    }
+
+    /// A wide stationary stage beam: a soft cone of rays (Gaussian across the cone, widening and dimming
+    /// along it) with a haze sheath and a bright glint at the source. On at once, holds, fades fast, and
+    /// pans slightly.
+    fn build_spot_beam(
+        scene: &SceneParams,
+        l: &Live,
+        age: f32,
+        width: f32,
+        height: f32,
+        out: &mut Vec<Segment>,
+    ) {
+        let hold = Elements::spot_beam_hold(l.strength);
+        let env = if age <= hold {
+            1.0 - 0.15 * age / hold // a slight sag while it holds
+        } else {
+            0.85 * (-(age - hold) / BEAM_FADE).exp()
+        };
+        // a short hot "strike" at the hit
+        let strike = 1.0 + 0.8 * (-age / 0.04).exp();
+        let b = sane(scene.beam.k)
+            * (0.4 + 0.6 * sane(scene.spotlights.intensity).min(1.0))
+            * (0.5 + 0.5 * l.strength)
+            * env
+            * strike
+            * BEAM_GAIN;
+        if b <= 0.002 {
+            return;
+        }
+        let (o, aim0, half) = Elements::spot_beam_geometry(l.seed, width, height);
+        let aim = aim0 + h11(l.seed ^ 0xB3A0_0006) * BEAM_PAN * age;
+        let col = Elements::seed_color(scene, l.seed ^ 0xB3A0_0007);
+        let len = (width * width + height * height).sqrt() * 0.95;
+        let sigma = (sane(scene.beam.width_px) * height / 1080.0).max(0.3);
+        let haze = 0.5 + sane(scene.post.haze).min(1.0) + 0.5 * sane(scene.lasers.haze).min(1.0);
+        for r in 0..BEAM_RAYS {
+            // -1..1 across the cone, Gaussian weight (soft edges)
+            let x = 2.0 * r as f32 / (BEAM_RAYS - 1) as f32 - 1.0;
+            let wgt = (-2.0 * x * x).exp();
+            let a = aim + x * half;
+            let dir = [a.cos(), a.sin()];
+            // spacing between rays at distance d: 2·half/(rays−1)·d; each ray widens to fill it
+            let gap = 2.0 * half / (BEAM_RAYS - 1) as f32 * len;
+            for p in 0..BEAM_PIECES {
+                let t0 = p as f32 / BEAM_PIECES as f32;
+                let t1 = (p + 1) as f32 / BEAM_PIECES as f32;
+                let tm = 0.5 * (t0 + t1);
+                let pa = [o[0] + dir[0] * len * t0, o[1] + dir[1] * len * t0];
+                let pb = [o[0] + dir[0] * len * t1, o[1] + dir[1] * len * t1];
+                let wide = (0.6 * gap * tm / sigma).max(1.2);
+                // brighter near the source, extinction along the beam
+                let fall = (-2.0 * tm).exp() * (1.0 + 1.5 * (-tm / 0.08).exp());
+                line(out, pa, pb, col, b * wgt * fall * haze / wide.sqrt(), wide);
             }
         }
+        // source glint: a hot white point with a small coloured halo
+        let g = b * 6.0;
+        out.push(Segment::pool(o, 0.02 * height, 1.0, scale3(col, 1.2 * b)));
+        out.push(Segment::pool(
+            o,
+            0.008 * height,
+            1.0,
+            scale3(mix3(col, [1.0; 3], 0.7), g),
+        ));
     }
 
     /// Edge origin and aim of a split laser, from its seed.
@@ -657,53 +958,68 @@ impl Elements {
         ));
     }
 
-    /// Continuous beat-locked sweep beams from bottom-edge fixtures (corners first, then inward).
+    /// Sweep beams from bottom-edge fixtures (corners first, then inward). Each beam scans its elevation
+    /// range once per cycle in the phase's direction and blanks at the ends; sub-frame copies between the
+    /// previous and current phase (widened towards the tip) give the motion blur.
     fn build_sweeps(&self, scene: &SceneParams, width: f32, height: f32, out: &mut Vec<Segment>) {
         let level = self.sweep_level;
-        let count = self.sweep_count;
+        let count = self.sweep.count;
         if level <= 0.002 || count <= 0.002 {
             return;
         }
+        let strike = self.sweep_strike();
+        // Many beams share the light a little, so a 6-beam whip doesn't wash the screen out.
+        let share = (count / 3.0).max(1.0).powf(-0.35);
+        let hot = (strike - 1.0) / SWEEP_STRIKE; // 1 at the strike, → 0
         let k = sane(scene.beam.k);
-        let spread = sane(scene.sweeps.spread).min(std::f32::consts::PI);
+        let spread = self.sweep.spread;
         let haze =
             SHEATH_GAIN * (0.4 + sane(scene.lasers.haze).min(1.0) + sane(scene.post.haze).min(1.0));
         let len = (width * width + height * height).sqrt() * 1.1;
+        let sigma = (sane(scene.beam.width_px) * height / 1080.0).max(0.3);
         let accent = unit3(scene.colors.accent);
         let tint = unit3(scene.colors.flash_tint);
-        // Phase step this frame (≥ 0, wrap-safe), drawn as sub-frame beams so fast swings
-        // smear into a continuous fan in the phosphor instead of discrete copies.
         let p1 = self.sweep_phase;
-        let step = ((p1 - self.sweep_prev).max(0.0) as f32).min(0.25);
-        let gap_px = std::f32::consts::PI * spread * step * len * 0.5;
-        let subs = ((gap_px / SWEEP_BLUR_PX).ceil() as usize).clamp(1, SWEEP_MAX_SUBS);
+        let step = (p1 - self.sweep_prev).clamp(-0.25, 0.25);
+        // Tip travel this frame (the scan covers `spread` per cycle).
+        let tip_px = spread * step.abs() as f32 * len;
+        let subs = ((tip_px / SWEEP_BLUR_PX).ceil() as usize).clamp(1, SWEEP_MAX_SUBS);
+        let sub_arc = spread * step.abs() as f32 / subs as f32; // radians between sub-beams
         const PIECES: usize = 6;
-        for (j, &(fx, off)) in SWEEP_SLOTS.iter().enumerate() {
+        for (j, slot) in SWEEP_SLOTS.iter().enumerate() {
             let w = (count - j as f32).clamp(0.0, 1.0);
-            let b = k * level * w * SWEEP_GAIN;
+            let b = k * level * strike * w * SWEEP_GAIN * share;
             if b <= 0.002 {
                 break;
             }
-            // mirrored pairs swing mirrored; the two centre beams swing against each other
-            let side = if fx < 0.5 || (fx == 0.5 && off >= 0.5) {
-                -1.0
-            } else {
-                1.0
-            };
-            let o = [fx * width, height + 2.0];
-            let base = -std::f32::consts::FRAC_PI_2 - (fx - 0.5) * 1.1;
-            let color = if j % 2 == 0 || fx == 0.5 {
-                accent
-            } else {
-                mix3(accent, tint, 0.5)
-            };
-            let bs = b / subs as f32;
+            let o = [slot.x * width, height + 2.0];
+            let lo = (slot.mid - 0.5 * spread).max(SWEEP_FLOOR);
+            let base = mix3(accent, tint, if j % 2 == 0 { 0.0 } else { 0.35 });
+            let color = mix3(base, [1.0; 3], 0.5 * hot);
+            // trail weights 1..subs-1 (linear ramp), normalised to (1 − head)
+            let trail_n = (subs - 1) as f32;
+            let trail_sum = 0.5 * trail_n * (trail_n + 1.0);
+            let mut lit = 0.0f32;
             for sub in 0..subs {
-                let ph = (p1 - f64::from(step) * (subs - 1 - sub) as f64 / subs as f64) % 1.0;
-                let swing = (std::f32::consts::TAU * (ph as f32 + off)).sin();
-                let a = base + side * 0.5 * spread * swing;
-                let dir = [a.cos(), a.sin()];
-                // Cut the beam into pieces that dim with distance (haze extinction) and widen (cone).
+                // Oldest sub first: from the previous frame's phase to this one's.
+                let back = step * (subs - 1 - sub) as f64 / subs as f64;
+                let x = (p1 - back - f64::from(slot.lag)).rem_euclid(1.0) as f32;
+                let env = smoothstep01(x / SWEEP_BLANK) * smoothstep01((1.0 - x) / SWEEP_BLANK);
+                if env <= 0.002 {
+                    continue;
+                }
+                lit = lit.max(env);
+                let head = sub + 1 == subs;
+                let bs = if head {
+                    b * if subs > 1 { SWEEP_HEAD } else { 1.0 }
+                } else {
+                    b * (1.0 - SWEEP_HEAD) * (sub + 1) as f32 / trail_sum
+                };
+                let elev = lo + spread * x;
+                // elevation above the floor on the lean side; y grows downwards
+                let dir = [slot.lean * elev.cos(), -elev.sin()];
+                // Cut the beam into pieces that dim with distance (haze extinction) and widen (cone);
+                // fast subs also widen to fill the arc gap to the next sub (energy kept: brightness / width).
                 for p in 0..PIECES {
                     let t0 = p as f32 / PIECES as f32;
                     let t1 = (p + 1) as f32 / PIECES as f32;
@@ -711,23 +1027,34 @@ impl Elements {
                     let pa = [o[0] + dir[0] * len * t0, o[1] + dir[1] * len * t0];
                     let pb = [o[0] + dir[0] * len * t1, o[1] + dir[1] * len * t1];
                     let fall = (-2.2 * tm).exp();
-                    line(out, pa, pb, color, bs * fall, 0.9);
-                    line(
-                        out,
-                        pa,
-                        pb,
-                        color,
-                        bs * fall * haze,
-                        SHEATH_WIDTH * (1.0 + 2.5 * tm),
-                    );
+                    let gap = sub_arc * len * tm; // px between neighbouring subs here
+                    let wide = if head {
+                        0.9
+                    } else {
+                        (0.45 * gap / sigma).max(0.9)
+                    };
+                    line(out, pa, pb, color, bs * env * fall * 0.9 / wide, wide);
+                    if head {
+                        // the haze sheath only around the head: a smeared sheath turns into a wash
+                        line(
+                            out,
+                            pa,
+                            pb,
+                            color,
+                            b * env * fall * haze / (1.0 + 0.15 * trail_n),
+                            SHEATH_WIDTH * (1.0 + 2.5 * tm),
+                        );
+                    }
                 }
             }
-            out.push(Segment::pool(
-                o,
-                0.018 * height,
-                0.7,
-                scale3(mix3(color, [1.0; 3], 0.35), b * 0.35),
-            ));
+            if lit > 0.0 {
+                out.push(Segment::pool(
+                    o,
+                    0.018 * height * (1.0 + 0.5 * hot),
+                    0.7,
+                    scale3(mix3(color, [1.0; 3], 0.35), b * 0.35 * lit),
+                ));
+            }
         }
     }
 }
@@ -961,12 +1288,10 @@ mod tests {
         let c = Elements::spotlight_centre(42, 1280.0, 720.0);
         assert_eq!(p[0].a, c);
         assert!(c[0] > 0.0 && c[0] < 1280.0 && c[1] > 0.0 && c[1] < 720.0);
-        // radius follows spotlights.size (fraction of height), within the strength range
+        // the lens disc radius follows spotlights.size (fraction of height), within the strength range
         let r = p[0].b[0];
-        assert!(
-            r > 0.08 * 720.0 * 0.7 && r < 0.08 * 720.0 * 1.4,
-            "radius {r}"
-        );
+        let unit = SPOT_DISC_R * 0.08 * 720.0;
+        assert!(r > unit * 0.8 && r < unit * 1.2, "radius {r}");
         // same seed, same spot, every time; another seed elsewhere
         assert_eq!(Elements::spotlight_centre(42, 1280.0, 720.0), c);
         assert_ne!(Elements::spotlight_centre(43, 1280.0, 720.0), c);
@@ -1032,78 +1357,237 @@ mod tests {
         s.beat.bar_phase = ((t / bar_s) % 1.0) as f32;
         s.sweeps = Sweeps {
             intensity: 0.8,
-            count: 3.5,
-            speed: 0.5,
-            spread: 0.9,
+            count: 4.0,
+            speed: 3.0,
+            spread: 1.0,
         };
         s
     }
 
+    /// Core (thin) sweep segment end points, excluding pools.
+    fn sweep_tips(e: &Elements, s: &SceneParams) -> Vec<[f32; 2]> {
+        let mut o = Vec::new();
+        e.build(s, &[], 1280.0, 720.0, &mut o);
+        o.iter()
+            .filter(|g| !g.is_pool() && g.width < SHEATH_WIDTH)
+            .map(|g| g.b)
+            .collect()
+    }
+
     #[test]
-    fn sweeps_are_continuous_across_bar_wraps() {
-        let mut e = Elements::default();
-        let mut last = 0.0;
-        for i in 0..600 {
-            let t = i as f64 / 60.0;
-            e.update(&sweep_scene(t, 1.5), &[]);
-            let p = e.sweep_phase();
-            let d = p - last;
-            assert!((0.0..0.01).contains(&d), "phase step {d} at {t}");
-            last = p;
-        }
-        // 10 s at 1.5 s per bar and 0.5 cycles per bar
-        assert!((last - 10.0 / 1.5 * 0.5).abs() < 0.02, "{last}");
-        // beams near-identical between consecutive frames across a wrap
-        let tips = |e: &Elements, t: f64| {
-            let mut o = Vec::new();
-            e.build(&sweep_scene(t, 1.5), &[], 1280.0, 720.0, &mut o);
-            o.iter()
-                .filter(|g| !g.is_pool())
-                .map(|g| g.b)
-                .collect::<Vec<_>>()
-        };
-        let mut e = Elements::default();
-        let mut prev: Option<Vec<[f32; 2]>> = None;
-        for i in 0..200 {
-            let t = 1.0 + i as f64 / 60.0;
-            e.update(&sweep_scene(t, 1.5), &[]);
-            let now = tips(&e, t);
-            if let Some(p) = &prev {
-                if p.len() == now.len() {
-                    let worst = p
-                        .iter()
-                        .zip(&now)
-                        .map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]))
-                        .fold(0.0f32, f32::max);
-                    assert!(worst < 40.0, "jump of {worst}px at {t}");
-                }
+    fn sweep_phase_is_continuous_both_ways() {
+        for (speed, sign) in [(3.0f32, 1.0f64), (-3.0, -1.0)] {
+            let mut e = Elements::default();
+            let mut s = sweep_scene(0.0, 1.5);
+            s.sweeps.speed = speed;
+            e.update(&s, &[]);
+            let first = e.sweep_phase();
+            let mut last = first;
+            for i in 1..600 {
+                let t = i as f64 / 60.0;
+                let mut s = sweep_scene(t, 1.5);
+                s.sweeps.speed = speed;
+                e.update(&s, &[]);
+                let d = (e.sweep_phase() - last) * sign;
+                // 3 cycles per 1.5 s bar = 2 cycles/s = 1/30 cycle per frame, across bar wraps too
+                assert!((d - 1.0 / 30.0).abs() < 1e-3, "step {d} at {t} ({speed})");
+                last = e.sweep_phase();
             }
-            prev = Some(now);
+            assert!(
+                ((last - first) * sign - 599.0 / 30.0).abs() < 0.02,
+                "{last}"
+            );
+        }
+        // a direction flip mid-sweep turns the phase around without a jump
+        let mut e = Elements::default();
+        let mut last = None;
+        for i in 0..120 {
+            let t = i as f64 / 60.0;
+            let mut s = sweep_scene(t, 1.5);
+            if i >= 60 {
+                s.sweeps.speed = -3.0;
+            }
+            e.update(&s, &[]);
+            if let Some(l) = last {
+                let d: f64 = e.sweep_phase() - l;
+                assert!(d.abs() < 0.04, "jump {d} at {i}");
+                assert_eq!(d > 0.0, i < 60, "direction at {i}");
+            }
+            last = Some(e.sweep_phase());
         }
     }
 
     #[test]
-    fn sweeps_fade_in_and_out_smoothly() {
-        let mut e = Elements::default();
-        let count_beams = |e: &Elements, s: &SceneParams| {
-            let mut o = Vec::new();
-            e.build(s, &[], 1280.0, 720.0, &mut o);
-            o.iter().filter(|g| g.is_pool()).count()
+    fn rising_sweeps_lift_and_falling_sweeps_drop() {
+        // The corner beam (slot 0, from the bottom-left) tip height over a quarter second.
+        let tip_y = |speed: f32| {
+            let mut e = Elements::default();
+            let mut ys = Vec::new();
+            for i in 0..8 {
+                let t = i as f64 / 60.0;
+                let mut s = sweep_scene(t, 2.0);
+                s.sweeps.speed = speed;
+                s.sweeps.count = 1.0;
+                e.update(&s, &[]);
+                // last core piece of the newest sub-beam: the far end of the beam
+                let tips = sweep_tips(&e, &s);
+                ys.push(tips[tips.len() - 1][1]);
+            }
+            ys
         };
-        let mut s = sweep_scene(0.0, 2.0);
+        let up = tip_y(2.0);
+        let down = tip_y(-2.0);
+        assert!(
+            up.windows(2).all(|w| w[1] < w[0]),
+            "rising: tip y falls {up:?}"
+        );
+        assert!(
+            down.windows(2).all(|w| w[1] > w[0]),
+            "falling: tip y grows {down:?}"
+        );
+    }
+
+    #[test]
+    fn sweeps_flash_on_and_off_crisply() {
+        let mut e = Elements::default();
+        let off = |t: f64| {
+            let mut s = sweep_scene(t, 2.0);
+            s.sweeps = Sweeps::default();
+            s
+        };
+        for i in 0..30 {
+            e.update(&off(i as f64 / 60.0), &[]);
+        }
+        assert_eq!(e.sweep_level(), 0.0);
+        // on: full within the first frame, with a strike above the sustained level
+        let s = sweep_scene(0.5, 2.0);
         e.update(&s, &[]);
-        assert!(e.sweep_level < 0.1, "fades in, not on at once");
-        for i in 1..180 {
-            s = sweep_scene(i as f64 / 60.0, 2.0);
+        assert!(e.sweep_level() > 0.8 * 1.5, "strike {}", e.sweep_level());
+        let mut o = Vec::new();
+        e.build(&s, &[], 1280.0, 720.0, &mut o);
+        assert!(!o.is_empty());
+        // strike settles to the sustained level within ~0.2 s
+        for i in 31..48 {
+            e.update(&sweep_scene(i as f64 / 60.0, 2.0), &[]);
+        }
+        assert!((e.sweep_level() - 0.8).abs() < 0.05, "{}", e.sweep_level());
+        // off: gone within 2 frames (25 ms ramp)
+        e.update(&off(48.0 / 60.0), &[]);
+        assert!(e.sweep_level() < 0.4, "dims at once: {}", e.sweep_level());
+        e.update(&off(49.0 / 60.0), &[]);
+        assert_eq!(e.sweep_level(), 0.0);
+        let mut o = Vec::new();
+        e.build(&off(49.0 / 60.0), &[], 1280.0, 720.0, &mut o);
+        assert!(o.is_empty(), "nothing drawn when off");
+    }
+
+    #[test]
+    fn fast_sweeps_smear_into_a_fan() {
+        // 6 cycles per 1 s bar: neighbouring sub-beams must touch at the tip.
+        let mut e = Elements::default();
+        let mut s = sweep_scene(0.0, 1.0);
+        for i in 0..20 {
+            s = sweep_scene(i as f64 / 60.0, 1.0);
+            s.sweeps.speed = 6.0;
+            s.sweeps.count = 1.0;
             e.update(&s, &[]);
         }
-        assert_eq!(count_beams(&e, &s), 4, "3.5 beams = 3 full + 1 fading");
-        for i in 180..600 {
-            s = sweep_scene(i as f64 / 60.0, 2.0);
-            s.sweeps.intensity = 0.0;
-            e.update(&s, &[]);
+        let mut o = Vec::new();
+        e.build(&s, &[], 1280.0, 720.0, &mut o);
+        let cores: Vec<&Segment> = o
+            .iter()
+            .filter(|g| !g.is_pool() && g.width < SHEATH_WIDTH)
+            .collect();
+        let subs = cores.len() / 6;
+        assert!(subs >= 8, "{subs} sub-beams");
+        // far pieces are wide enough to cover the gap between subs
+        let far: Vec<&&Segment> = cores.iter().skip(5).step_by(6).collect();
+        let gap = far
+            .windows(2)
+            .map(|w| (w[0].b[0] - w[1].b[0]).hypot(w[0].b[1] - w[1].b[1]))
+            .fold(0.0f32, f32::max);
+        let sigma = 1.5 * 720.0 / 1080.0;
+        assert!(
+            far[0].width * sigma * 2.5 >= gap * 0.6,
+            "width {} gap {gap}",
+            far[0].width
+        );
+    }
+
+    fn spawn_at(kind: SpawnKind, at: f64, seed: u32, strength: f32) -> Spawn {
+        Spawn {
+            kind,
+            strength,
+            at,
+            seed,
         }
-        assert_eq!(count_beams(&e, &s), 0);
+    }
+
+    #[test]
+    fn spot_beam_holds_then_fades_and_keeps_its_seed() {
+        let build_at = |seed: u32, strength: f32, age: f64| {
+            let mut e = Elements::default();
+            let mut s = phase8_scene(1.0);
+            s.spawns = vec![spawn_at(SpawnKind::SpotBeam, 1.0, seed, strength)];
+            e.update(&s, &[]);
+            let mut s2 = phase8_scene(1.0 + age);
+            s2.spawns.clear();
+            e.update(&s2, &[]);
+            let mut o = Vec::new();
+            e.build(&s2, &[], 1280.0, 720.0, &mut o);
+            (o, e.live_count())
+        };
+        let energy = |o: &[Segment]| o.iter().map(|g| max3(g.color)).sum::<f32>();
+        // on at once, holds (little sag), then gone
+        let hold = Elements::spot_beam_hold(1.0) as f64;
+        let (on, _) = build_at(7, 1.0, 0.0);
+        let (mid, _) = build_at(7, 1.0, hold * 0.9);
+        let (late, _) = build_at(7, 1.0, hold + 3.0 * f64::from(BEAM_FADE));
+        assert!(!on.is_empty() && energy(&mid) > 0.4 * energy(&on), "holds");
+        assert!(energy(&late) < 0.1 * energy(&mid), "fades fast");
+        let (_, n) = build_at(7, 1.0, f64::from(BEAM_HOLD_MAX + 4.0 * BEAM_FADE) + 0.01);
+        assert_eq!(n, 0, "retired");
+        // weaker hits hold shorter
+        assert!(f64::from(Elements::spot_beam_hold(0.0)) < hold);
+        // same seed → same beam; different seed → different beam; source on screen
+        let (a, _) = build_at(42, 0.7, 0.1);
+        let (b, _) = build_at(42, 0.7, 0.1);
+        let (c, _) = build_at(43, 0.7, 0.1);
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        for seed in 0..64 {
+            let (o, aim, half) = Elements::spot_beam_geometry(seed, 1280.0, 720.0);
+            assert!((0.0..=1280.0).contains(&o[0]) && (0.0..=720.0).contains(&o[1]));
+            assert!(aim.sin() > 0.0, "aims down into the screen: {aim}");
+            assert!((BEAM_HALF_MIN..=BEAM_HALF_MAX).contains(&half));
+        }
+    }
+
+    #[test]
+    fn spotlight_core_is_blinding_but_small() {
+        let mut e = Elements::default();
+        let mut s = phase8_scene(1.0);
+        s.spawns = vec![spawn_at(SpawnKind::Spotlight, 1.0, 9, 1.0)];
+        e.update(&s, &[]);
+        let mut o = Vec::new();
+        e.build(&s, &[], 1280.0, 720.0, &mut o);
+        let pools: Vec<&Segment> = o.iter().filter(|g| g.is_pool()).collect();
+        let core = pools
+            .iter()
+            .max_by(|a, b| max3(a.color).total_cmp(&max3(b.color)))
+            .unwrap();
+        // instant attack: full brightness in the hit frame, well above the bloom range
+        assert!(max3(core.color) > 4.0, "{core:?}");
+        // small: the core and disc are a few percent of the height
+        assert!(pools.iter().all(|p| p.b[0] < 0.05 * 720.0), "{pools:?}");
+        // quick decay
+        let mut s2 = phase8_scene(1.0 + 4.0 * f64::from(s.spotlights.decay));
+        s2.spawns.clear();
+        e.update(&s2, &[]);
+        let mut o2 = Vec::new();
+        e.build(&s2, &[], 1280.0, 720.0, &mut o2);
+        let late = o2.iter().map(|g| max3(g.color)).fold(0.0, f32::max);
+        assert!(late < 0.05 * max3(core.color), "{late}");
     }
 
     #[test]
@@ -1128,11 +1612,12 @@ mod tests {
             s.dt = if i % 5 == 0 { f32::NAN } else { 1.0 / 60.0 };
             s.spawns = (0..4)
                 .map(|j| Spawn {
-                    kind: if j % 2 == 0 {
-                        SpawnKind::Spotlight
-                    } else {
-                        SpawnKind::SplitLaser
-                    },
+                    kind: [
+                        SpawnKind::Spotlight,
+                        SpawnKind::SplitLaser,
+                        SpawnKind::SpotBeam,
+                        SpawnKind::Spotlight,
+                    ][j as usize],
                     strength: [1.0, 0.0, f32::NAN, 5.0][j as usize],
                     at: t,
                     seed: i * 4 + j,
@@ -1165,11 +1650,11 @@ mod tests {
                 let mut s = sweep_scene(t, 1.6);
                 s.spawns = (0..3)
                     .map(|j| Spawn {
-                        kind: if j == 0 {
-                            SpawnKind::SplitLaser
-                        } else {
-                            SpawnKind::Spotlight
-                        },
+                        kind: [
+                            SpawnKind::SplitLaser,
+                            SpawnKind::Spotlight,
+                            SpawnKind::SpotBeam,
+                        ][j as usize],
                         strength: 0.9,
                         at: t,
                         seed: i * 3 + j,

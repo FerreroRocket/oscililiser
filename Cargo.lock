@@ -1807,6 +1807,7 @@ version = "0.0.1"
 dependencies = [
  "bytemuck",
  "osc-core",
+ "osc-director",
  "png 0.18.1",
  "pollster",
  "serde",

@@ -2,6 +2,7 @@
 
 use super::*;
 use osc_core::Envelope;
+use osc_core::scene::Sweeps;
 
 fn config() -> Config {
     toml::from_str(osc_core::config::DEFAULT_TOML).expect("default config parses")
@@ -91,6 +92,9 @@ fn random_events(rng: &mut Rng, t: f64) -> Vec<Event> {
                 },
                 13 => EventKind::Motif {
                     id: (rng.next() % 40) as u8,
+                },
+                14 => EventKind::SweepStart {
+                    rising: rng.next() % 2 == 0,
                 },
                 _ => EventKind::parse(EventKind::NAMES[lane], "").unwrap(),
             };
@@ -196,11 +200,32 @@ fn check_ranges(p: &SceneParams, cfg: &Config) {
     ] {
         f(n, x, 0.0, hi);
     }
-    // Phase 8
-    f("sweeps intensity", p.sweeps.intensity, 0.0, 1.0);
-    f("sweeps count", p.sweeps.count, 2.0, 6.0);
-    f("sweeps speed", p.sweeps.speed, 0.25, 1.0);
-    f("sweeps spread", p.sweeps.spread, 0.3, 1.2);
+    // Phase 9 sweeps: all zero when off; otherwise the configured ranges (speed signed, up to the build).
+    let a = &cfg.director.accents;
+    let w = &p.sweeps;
+    f("sweeps intensity", w.intensity, 0.0, 1.0);
+    if w.intensity == 0.0 {
+        assert_eq!(*w, Sweeps::default(), "sweeps off must be all zero");
+    } else {
+        f(
+            "sweeps count",
+            w.count,
+            a.sweep_count_min.round(),
+            a.sweep_count_max.round(),
+        );
+        f(
+            "sweeps |speed|",
+            w.speed.abs(),
+            a.sweep_speed_min,
+            a.sweep_speed_max * (1.0 + a.sweep_build),
+        );
+        f(
+            "sweeps spread",
+            w.spread,
+            a.sweep_spread_min,
+            a.sweep_spread_max,
+        );
+    }
     f("spot intensity", p.spotlights.intensity, 0.0, 1.0);
     f("spot size", p.spotlights.size, 0.05, 0.12);
     f("spot decay", p.spotlights.decay, 0.12, 0.25);
@@ -914,7 +939,6 @@ fn busier_music_spawns_more() {
     };
     assert!(mean(busy, |p| p.lasers.count) > mean(sparse, |p| p.lasers.count) + 0.5);
     assert!(mean(busy, |p| p.spotlights.intensity) > mean(sparse, |p| p.spotlights.intensity));
-    assert!(mean(busy, |p| p.sweeps.count) > mean(sparse, |p| p.sweeps.count));
     // Rates in a busy groove stay sane (per second).
     let secs = busy.len() as f32 / 120.0;
     let spot_rate = spots.1 as f32 / secs;
@@ -949,21 +973,19 @@ fn breakdowns_are_calmer_than_drops_for_accents() {
         (
             strength,
             count(f, SpawnKind::Spotlight),
-            mean(|p| p.sweeps.intensity),
             mean(|p| p.spotlights.intensity),
             mean(|p| p.spotlights.size),
             f.iter().all(|p| p.strobe.level == 0.0),
+            f.iter().all(|p| p.sweeps.intensity == 0.0),
         )
     };
     let bd = measure(Section::Breakdown);
     let dr = measure(Section::Drop);
     assert!(bd.0 < 0.6 * dr.0, "spawn strength {bd:?} vs {dr:?}");
     assert!(bd.1 < dr.1, "spotlights {bd:?} vs {dr:?}");
-    assert!(
-        bd.2 < dr.2 && bd.3 < dr.3 && bd.4 < dr.4,
-        "{bd:?} vs {dr:?}"
-    );
-    assert!(bd.5, "accents never strobe in a breakdown");
+    assert!(bd.2 < dr.2 && bd.3 < dr.3, "{bd:?} vs {dr:?}");
+    assert!(bd.4, "accents never strobe in a breakdown");
+    assert!(bd.5 && dr.5, "no sweeps without sweep sounds");
 }
 
 #[test]
@@ -992,33 +1014,276 @@ fn accents_never_touch_the_strobe() {
     }
 }
 
+// ---------------------------------------------------------------------------------------- Phase 9
+
+/// Drive `frames` frames at 60 fps from `t0` in `section`; `events(i, t)` gives frame i's events.
+fn run_sweeps(
+    d: &mut Director,
+    section: Section,
+    t0: f64,
+    frames: usize,
+    mut events: impl FnMut(usize, f64) -> Vec<Event>,
+) -> Vec<SceneParams> {
+    let dt = 1.0 / 60.0;
+    (0..frames)
+        .map(|i| {
+            let t = t0 + i as f64 * dt;
+            d.direct(&locked(t, section), &events(i, t), t, dt as f32)
+        })
+        .collect()
+}
+
 #[test]
-fn sweeps_follow_flow_and_calm() {
+fn no_sweeps_without_sweep_events() {
     let cfg = config();
-    let mean_sweep = |section: Section, flow: f32, jitter: f32| {
+    for (section, flow, jitter) in [
+        (Section::Groove, 1.0, 0.0),
+        (Section::Drop, 0.0, 1.0),
+        (Section::Breakdown, 1.0, 0.0),
+    ] {
         let mut d = Director::new(&cfg);
         let dt = 1.0 / 60.0;
-        let mut acc = (0.0, 0.0);
         for i in 0..600 {
             let t = i as f64 * dt;
             let mut s = locked(t, section);
             s.flow = env(flow);
             s.jitter = env(jitter);
-            let p = d.direct(&s, &[], t, dt as f32);
-            if i >= 300 {
-                acc.0 += p.sweeps.intensity / 300.0;
-                acc.1 += p.sweeps.speed / 300.0;
-            }
+            s.tension = env(1.0);
+            let e = vec![ev(EventKind::Hat, 1.0, t), ev(EventKind::Snare, 0.9, t)];
+            let p = d.direct(&s, &e, t, dt as f32);
+            assert_eq!(p.sweeps, Sweeps::default(), "{section:?} at {t}");
         }
-        acc
-    };
-    let flowing = mean_sweep(Section::Groove, 1.0, 0.0);
-    let jittery = mean_sweep(Section::Groove, 0.0, 1.0);
-    let breakdown = mean_sweep(Section::Breakdown, 1.0, 0.0);
-    assert!(flowing.0 > jittery.0, "{flowing:?} vs {jittery:?}");
-    assert!(flowing.1 < jittery.1, "flowing sweeps are slower");
+    }
+}
+
+#[test]
+fn sweep_snaps_on_and_off_with_the_sound() {
+    let cfg = config();
+    let mut d = Director::new(&cfg);
+    // start at frame 60 (reported 0.08 s late), end at frame 120
+    let frames = run_sweeps(&mut d, Section::Groove, 0.0, 200, |i, t| match i {
+        60 => vec![ev(EventKind::SweepStart { rising: true }, 0.8, t - 0.08)],
+        120 => vec![ev(EventKind::SweepEnd, 1.0, t)],
+        _ => vec![],
+    });
+    assert_eq!(frames[59].sweeps.intensity, 0.0);
+    let on = frames[60].sweeps;
+    assert!(on.intensity >= 0.6, "snaps on in the start frame: {on:?}");
+    assert!(on.speed > 0.0, "rising swings up");
+    assert!((on.count - 5.0).abs() < 1e-6, "{on:?}"); // 2 + 4·0.8 = 5.2 → 5
+    assert!(on.speed >= 1.5 && on.spread >= 0.6);
+    // holds (and builds a little) while the sound plays
+    for p in &frames[60..120] {
+        assert!(p.sweeps.intensity >= on.intensity && p.sweeps.speed >= on.speed);
+        check_ranges(p, &cfg);
+    }
+    assert!(frames[119].sweeps.speed > on.speed, "builds");
+    // off in the end frame, and stays off
+    for p in &frames[120..] {
+        assert_eq!(p.sweeps, Sweeps::default());
+    }
+}
+
+#[test]
+fn sweep_direction_follows_rising_and_retriggers() {
+    let cfg = config();
+    let mut d = Director::new(&cfg);
+    let frames = run_sweeps(&mut d, Section::Drop, 0.0, 120, |i, t| match i {
+        10 => vec![ev(EventKind::SweepStart { rising: false }, 0.3, t)],
+        40 => vec![ev(EventKind::SweepStart { rising: true }, 1.0, t)],
+        _ => vec![],
+    });
+    let falling = frames[10].sweeps;
     assert!(
-        breakdown.0 < 0.6 * flowing.0 && breakdown.0 > 0.0,
-        "{breakdown:?}"
+        falling.speed < 0.0 && falling.intensity > 0.0,
+        "{falling:?}"
     );
+    assert!(frames[39].sweeps.speed < 0.0);
+    let rising = frames[40].sweeps;
+    assert!(rising.speed > 0.0, "a new start flips the direction");
+    assert!(
+        rising.speed.abs() > falling.speed.abs(),
+        "stronger = faster"
+    );
+    assert!(rising.count > falling.count && rising.spread > falling.spread);
+    assert!(rising.intensity > falling.intensity);
+    for p in &frames {
+        check_ranges(p, &cfg);
+    }
+}
+
+#[test]
+fn sweep_without_an_end_switches_off() {
+    let cfg = config();
+    let max = cfg.director.accents.sweep_max_s as f64;
+    let mut d = Director::new(&cfg);
+    let frames = run_sweeps(&mut d, Section::Groove, 0.0, 400, |i, t| {
+        if i == 30 {
+            vec![ev(EventKind::SweepStart { rising: true }, 0.7, t)]
+        } else {
+            vec![]
+        }
+    });
+    let start = 30.0 / 60.0;
+    for (i, p) in frames.iter().enumerate() {
+        let t = i as f64 / 60.0;
+        if (t - start - max).abs() < 1e-6 {
+            continue;
+        }
+        let on = t >= start - 1e-9 && t <= start + max;
+        assert_eq!(p.sweeps.intensity > 0.0, on, "at {t}");
+    }
+    // an end with no active sweep is harmless
+    let p = d.direct(
+        &locked(10.0, Section::Groove),
+        &[ev(EventKind::SweepEnd, 1.0, 10.0)],
+        10.0,
+        1.0 / 60.0,
+    );
+    assert_eq!(p.sweeps, Sweeps::default());
+}
+
+#[test]
+fn very_short_sweep_still_flashes() {
+    let cfg = config();
+    let mut d = Director::new(&cfg);
+    // start and end arrive in the same frame (a whip reported late)
+    let frames = run_sweeps(&mut d, Section::Groove, 0.0, 30, |i, t| {
+        if i == 5 {
+            vec![
+                ev(EventKind::SweepStart { rising: false }, 0.9, t - 0.1),
+                ev(EventKind::SweepEnd, 1.0, t - 0.02),
+            ]
+        } else {
+            vec![]
+        }
+    });
+    let on: Vec<bool> = frames.iter().map(|p| p.sweeps.intensity > 0.0).collect();
+    let n = on.iter().filter(|&&x| x).count();
+    let min_frames = (cfg.director.accents.sweep_min_on_s * 60.0).round() as usize;
+    assert!(on[5], "on in the start frame");
+    assert!(n >= min_frames && n <= min_frames + 1, "{n} frames on");
+}
+
+#[test]
+fn breakdown_sweeps_are_gentler() {
+    let cfg = config();
+    let level = |section: Section| {
+        let mut d = Director::new(&cfg);
+        let frames = run_sweeps(&mut d, section, 0.0, 400, |i, t| {
+            if i == 360 {
+                vec![ev(EventKind::SweepStart { rising: true }, 0.8, t)]
+            } else {
+                vec![]
+            }
+        });
+        frames[360].sweeps.intensity
+    };
+    let (bd, dr) = (level(Section::Breakdown), level(Section::Drop));
+    assert!(bd < dr && bd > 0.6 * dr, "{bd} vs {dr}");
+}
+
+#[test]
+fn sweeps_are_deterministic_and_stop_on_silence() {
+    let cfg = config();
+    let script = |i: usize, t: f64| match i % 50 {
+        3 => vec![ev(
+            EventKind::SweepStart {
+                rising: i % 100 < 50,
+            },
+            0.6,
+            t - 0.05,
+        )],
+        30 => vec![ev(EventKind::SweepEnd, 1.0, t)],
+        _ => vec![],
+    };
+    let a = run_sweeps(&mut Director::new(&cfg), Section::Groove, 0.0, 500, script);
+    let b = run_sweeps(&mut Director::new(&cfg), Section::Groove, 0.0, 500, script);
+    assert_eq!(a, b);
+    let mut d = Director::new(&cfg);
+    run_sweeps(&mut d, Section::Groove, 0.0, 10, |i, t| {
+        if i == 0 {
+            vec![ev(EventKind::SweepStart { rising: true }, 1.0, t)]
+        } else {
+            vec![]
+        }
+    });
+    let mut s = locked(0.2, Section::Groove);
+    s.silent = true;
+    assert_eq!(d.direct(&s, &[], 0.2, 1.0 / 60.0).sweeps, Sweeps::default());
+}
+
+#[test]
+fn strong_snares_and_motifs_fire_spot_beams() {
+    let cfg = config();
+    let a = &cfg.director.accents;
+    // Busy drop: strong snares on 2 and 4 → spot beams, rate-limited, fewer than spotlights.
+    let mut d = Director::new(&cfg);
+    let drop = run_groove(&mut d, Section::Drop, 0.0, 12.0, true);
+    let f = &drop[240..];
+    let beams = count(f, SpawnKind::SpotBeam);
+    let spots = count(f, SpawnKind::Spotlight);
+    let secs = f.len() as f32 / 120.0;
+    assert!(beams > 5, "{beams} spot beams");
+    assert!(beams < spots, "beams {beams} vs spots {spots}");
+    assert!(
+        beams as f32 / secs <= a.beam_max_per_s,
+        "{beams} in {secs} s"
+    );
+    // gaps respect the busy gap (1 beat) at least
+    let times: Vec<f64> = f
+        .iter()
+        .flat_map(|p| spawns_of(p, SpawnKind::SpotBeam))
+        .map(|s| s.at)
+        .collect();
+    for w in times.windows(2) {
+        assert!(
+            w[1] - w[0] >= a.beam_gap_beats_busy as f64 * PERIOD - 2e-3,
+            "{w:?}"
+        );
+    }
+    for p in f {
+        check_ranges(p, &cfg);
+        assert!(p.strobe.level == 0.0 || p.moods.drop > 0.5);
+    }
+    // Breakdown: snares don't fire beams.
+    let mut d = Director::new(&cfg);
+    let bd = run_groove(&mut d, Section::Breakdown, 0.0, 12.0, true);
+    assert_eq!(count(&bd[600..], SpawnKind::SpotBeam), 0);
+}
+
+#[test]
+fn spot_beam_seeds_are_stable() {
+    let cfg = config();
+    // the same motif always gets the same beam
+    let mut d = Director::new(&cfg);
+    let mut seeds = Vec::new();
+    for k in 0..8 {
+        let t = 1.0 + k as f64 * 2.0;
+        let p = d.direct(
+            &locked(t, Section::Groove),
+            &[ev(EventKind::Motif { id: 5 }, 0.8, t)],
+            t,
+            1.0 / 60.0,
+        );
+        seeds.extend(spawns_of(&p, SpawnKind::SpotBeam).iter().map(|s| s.seed));
+    }
+    assert_eq!(seeds.len(), 8);
+    assert!(seeds.iter().all(|&s| s == seeds[0]));
+    // a backbeat snare pattern hit in successive bars gets the same beam
+    let mut d = Director::new(&cfg);
+    let bar = 4.0 * PERIOD;
+    let mut seeds = Vec::new();
+    for k in 0..4 {
+        let t = 10.0 * bar + k as f64 * bar + PERIOD; // beat 2
+        let p = d.direct(
+            &locked(t, Section::Drop),
+            &[ev(EventKind::PatternHit { stream: 1 }, 0.9, t)],
+            t,
+            1.0 / 60.0,
+        );
+        seeds.extend(spawns_of(&p, SpawnKind::SpotBeam).iter().map(|s| s.seed));
+    }
+    assert_eq!(seeds.len(), 4, "{seeds:?}");
+    assert!(seeds.iter().all(|&s| s == seeds[0]));
 }

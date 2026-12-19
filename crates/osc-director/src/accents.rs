@@ -23,6 +23,7 @@ pub(crate) struct Accents {
     rate: f32,
     last_spot: f64,
     last_split: f64,
+    last_beam: f64,
     last_motif: [f64; MOTIFS],
 }
 
@@ -32,6 +33,7 @@ impl Default for Accents {
             rate: 0.0,
             last_spot: f64::NEG_INFINITY,
             last_split: f64::NEG_INFINITY,
+            last_beam: f64::NEG_INFINITY,
             last_motif: [f64::NEG_INFINITY; MOTIFS],
         }
     }
@@ -65,6 +67,11 @@ impl Accents {
     /// May a split laser appear at `at`? Records it if so.
     pub fn take_split(&mut self, at: f64, gap: f64) -> bool {
         take(&mut self.last_split, at, gap)
+    }
+
+    /// May a spot beam appear at `at`? Records it if so.
+    pub fn take_beam(&mut self, at: f64, gap: f64) -> bool {
+        take(&mut self.last_beam, at, gap)
     }
 
     /// May motif `id` fire a split laser at `at`? Per-motif gap `gap`, then the shared split-laser cap
@@ -132,6 +139,7 @@ pub(crate) enum SeedTag {
     Spot = 0x51,
     Split = 0x5a,
     Motif = 0x3c,
+    Beam = 0xbe,
 }
 
 /// Seed from a tag, a stream / id and a slot: identical inputs give identical seeds.
