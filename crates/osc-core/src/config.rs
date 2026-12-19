@@ -89,6 +89,8 @@ pub struct AnalysisConfig {
     pub sections: SectionConfig,
     /// Beat-grid pattern memory (`PatternHit`) and recurring-sound recognition (`Motif`), Phase 8.
     pub patterns: PatternConfig,
+    /// Pitch glides and filter sweeps (`SweepStart`/`SweepEnd`), Phase 9.
+    pub sweeps: SweepConfig,
 }
 
 /// `[analysis.envelope]`
@@ -367,6 +369,85 @@ pub struct MotifConfig {
     pub holdoff_ms: f32,
     /// Candidate clusters kept (only 16 of them can hold a motif id).
     pub candidates: usize,
+}
+
+/// `[analysis.sweeps]` (Phase 9): tonal peaks are tracked across hops in log frequency; a track that moves
+/// steadily and far enough is a pitch sweep. A second path tracks the frequency of the spectral bump that
+/// stands out above the running average spectrum, for noise/filter sweeps.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SweepConfig {
+    /// Emit `SweepStart`/`SweepEnd` at all.
+    pub enabled: bool,
+    /// Tonal peaks are searched in this range. Hz.
+    pub min_hz: f32,
+    /// Hz.
+    pub max_hz: f32,
+    /// At most this many peaks per frame (most prominent first).
+    pub max_peaks: usize,
+    /// A peak must stand this far above the median of its ±¼-octave neighbourhood. dB.
+    pub min_prominence_db: f32,
+    /// …and lie at most this far below the frame's strongest bin in range. dB.
+    pub max_below_top_db: f32,
+    /// A track continues to a peak within this distance of its predicted position. Octaves per hop.
+    pub max_jump_oct: f32,
+    /// A track dies after this long without a peak. Milliseconds.
+    pub max_gap_ms: f32,
+    /// A sweep's straight segment must last at least this long. Milliseconds.
+    pub min_dur_ms: f32,
+    /// …travel at least this far. Octaves.
+    pub min_travel_oct: f32,
+    /// …at least this fast. Octaves per second.
+    pub min_slope_oct_s: f32,
+    /// …and fit a line in log frequency with at most this RMS residual. Octaves.
+    pub max_resid_oct: f32,
+    /// Segments are fitted over at most this much track history. Seconds.
+    pub fit_max_s: f32,
+    /// Share of the segment's hops that must have a peak (tracks bridging gaps are less certain). 0..1.
+    pub min_density: f32,
+    /// Mean peak prominence over the segment must reach this. dB.
+    pub min_mean_prominence_db: f32,
+    /// A falling segment that ends below this frequency must have started above `kick_start_hz`
+    /// (kick drums' pitch drops end low). Hz.
+    pub kick_end_hz: f32,
+    /// Hz.
+    pub kick_start_hz: f32,
+    /// Motion has stopped when the slope over the last `end_window_ms` falls below this × `min_slope_oct_s`.
+    pub end_slope_ratio: f32,
+    /// Milliseconds.
+    pub end_window_ms: f32,
+    /// A sweep ends after this long at the latest. Seconds.
+    pub max_dur_s: f32,
+    /// No new sweep starts within this of the previous end. Milliseconds.
+    pub min_gap_ms: f32,
+    /// Track noise/filter sweeps (the bump of the spectrum above its running average).
+    pub noise_enabled: bool,
+    /// Noise-path bands: from this frequency… Hz.
+    pub noise_min_hz: f32,
+    /// …to this frequency… Hz.
+    pub noise_max_hz: f32,
+    /// …this wide. Octaves.
+    pub noise_band_oct: f32,
+    /// Fast smoothing of the band powers. Milliseconds.
+    pub noise_fast_ms: f32,
+    /// Running average the bump is measured against. Seconds.
+    pub noise_slow_s: f32,
+    /// The bump must stand this far above the running average… dB.
+    pub noise_min_excess_db: f32,
+    /// …and this far above the median band's excess. dB.
+    pub noise_min_contrast_db: f32,
+    /// Noise sweeps: shortest straight segment. Milliseconds.
+    pub noise_min_dur_ms: f32,
+    /// Octaves.
+    pub noise_min_travel_oct: f32,
+    /// Octaves per second.
+    pub noise_min_slope_oct_s: f32,
+    /// Octaves.
+    pub noise_max_resid_oct: f32,
+    /// Octaves per hop.
+    pub noise_max_jump_oct: f32,
+    /// Like `end_window_ms`, for noise sweeps (the bump position is coarser). Milliseconds.
+    pub noise_end_window_ms: f32,
 }
 
 /// `[analysis.sections]`
@@ -691,6 +772,19 @@ impl Config {
                 "analysis.patterns.motif: need 0 < min_hz < max_hz, slice_ms > 0, candidates ≥ 1"
                     .into(),
             );
+        }
+        let w = &a.sweeps;
+        if !(0.0 < w.min_hz && w.min_hz < w.max_hz)
+            || !(0.0 < w.noise_min_hz && w.noise_min_hz < w.noise_max_hz)
+            || w.max_peaks == 0
+            || w.noise_band_oct <= 0.0
+            || w.fit_max_s <= 0.0
+            || w.min_dur_ms <= 0.0
+            || w.noise_min_dur_ms <= 0.0
+            || w.noise_fast_ms <= 0.0
+            || w.noise_slow_s <= 0.0
+        {
+            errs.push("analysis.sweeps: need 0 < min_hz < max_hz, 0 < noise_min_hz < noise_max_hz, max_peaks ≥ 1 and positive durations".into());
         }
         if a.pll.beats_per_bar != 4 {
             errs.push(

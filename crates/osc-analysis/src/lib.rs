@@ -23,6 +23,7 @@ mod pitch;
 mod rhythm;
 mod ring;
 mod spectrum;
+mod sweep;
 
 pub use envelope::EnvelopeFollower;
 pub use spectrum::SpectralFrame;
@@ -98,6 +99,7 @@ pub struct Analyzer {
     character: character::CharacterTracker,
     pattern: pattern::PatternMemory,
     motif: motif::MotifTracker,
+    sweep: sweep::SweepTracker,
     /// Scratch for this hop's PatternHit/Motif events (appended after the structural ones).
     phase8_events: Vec<Event>,
     /// Envelopes for jitter, flow, harshness, repetition, novelty, tension.
@@ -221,6 +223,13 @@ impl Analyzer {
             motif: motif::MotifTracker::new(
                 &a.patterns.motif,
                 spectrum.bin_hz(),
+                spectrum.power.len(),
+            ),
+            sweep: sweep::SweepTracker::new(
+                &a.sweeps,
+                hop_s,
+                fft_size,
+                sample_rate,
                 spectrum.power.len(),
             ),
             phase8_events: Vec::with_capacity(32),
@@ -381,6 +390,8 @@ impl Analyzer {
                 &mut self.phase8_events,
             );
         }
+        self.sweep
+            .update(time, &self.spectrum.power, silent, &mut self.phase8_events);
 
         self.raw.onset_odf = self.onset.last_odf;
         self.raw.onset_envelope = env;

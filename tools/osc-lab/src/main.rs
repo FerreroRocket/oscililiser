@@ -12,6 +12,7 @@ mod direct;
 mod eval;
 mod eval_character;
 mod eval_patterns;
+mod eval_sweeps;
 mod labels;
 mod plot;
 mod render;
@@ -130,6 +131,19 @@ enum Cmd {
         /// Only tracks whose file name contains this.
         #[arg(long)]
         only: Option<String>,
+    },
+    /// Phase 9 sweeps: recall on the sweep-like original labels, sweeps per minute, durations, latency.
+    EvalSweeps {
+        #[arg(long, default_value = "testdata/annotations")]
+        annotations: PathBuf,
+        #[arg(long, default_value = "testdata/tracks")]
+        tracks: PathBuf,
+        /// Only tracks whose file name contains this.
+        #[arg(long)]
+        only: Option<String>,
+        /// Print every detected sweep.
+        #[arg(long)]
+        list: bool,
     },
     /// Score Phase 4 (sections, drops, jitter/flow/harshness) against the annotations.
     EvalCharacter {
@@ -281,6 +295,15 @@ fn main() -> Result<()> {
         } => {
             let config = load_config(cli.config.as_deref())?;
             eval_patterns::eval_patterns(&config, &annotations, &tracks, only.as_deref())
+        }
+        Cmd::EvalSweeps {
+            annotations,
+            tracks,
+            only,
+            list,
+        } => {
+            let config = load_config(cli.config.as_deref())?;
+            eval_sweeps::eval_sweeps(&config, &annotations, &tracks, only.as_deref(), list)
         }
         Cmd::EvalCharacter {
             annotations,
