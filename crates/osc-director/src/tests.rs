@@ -1503,3 +1503,213 @@ fn a_seek_back_drops_queued_events() {
     let frames = run_scheduled(&mut d, 1.0, 6.0, |_| vec![]);
     assert_eq!(count(&frames, SpawnKind::Zigzag), 0);
 }
+
+// ------------------------------------------------------------------ Phase 10D: density gate, prediction
+
+/// The default config with the Phase 10D density gate off (pre-10D accents).
+fn ungated() -> Config {
+    let mut c = config();
+    let a = &mut c.director.accents;
+    a.gate_percentile = 0.0;
+    a.offgrid_percentile = 0.0;
+    a.max_active_sparse = 99;
+    a.max_active_dense = 99;
+    c
+}
+
+const ACCENTS: [SpawnKind; 4] = [
+    SpawnKind::Flare,
+    SpawnKind::Spotlight,
+    SpawnKind::SpotBeam,
+    SpawnKind::SplitLaser,
+];
+
+fn accents(frames: &[SceneParams]) -> Vec<Spawn> {
+    frames
+        .iter()
+        .flat_map(|p| p.spawns.iter().copied())
+        .filter(|s| ACCENTS.contains(&s.kind))
+        .collect()
+}
+
+/// Share of `spawns` within 30 ms of an 8th of the 174 BPM grid of [`locked`].
+fn on_grid_share(spawns: &[Spawn]) -> f64 {
+    let eighth = PERIOD / 2.0;
+    let on = spawns
+        .iter()
+        .filter(|s| {
+            let x = (s.at / eighth).rem_euclid(1.0);
+            x.min(1.0 - x) * eighth <= 0.030
+        })
+        .count();
+    on as f64 / spawns.len().max(1) as f64
+}
+
+/// The busy groove plus scattered off-grid hits (a cluttered mix), delivered at their time.
+fn run_cluttered(d: &mut Director, secs: f64) -> Vec<SceneParams> {
+    let mut rng = Rng(0x10d);
+    let mut hits: Vec<Event> = Vec::new();
+    let mut k = 0u64;
+    while k as f64 * SIXTEENTH < secs {
+        let at = k as f64 * SIXTEENTH;
+        for (kind, st) in groove_events(k, true) {
+            // (only the accented hats: the clutter, not the hat line, is what makes it dense here)
+            if kind != EventKind::Hat || st > 0.8 {
+                hits.push(ev(kind, st, at));
+            }
+        }
+        // Scattered hits: on ~80 % of the 16ths, 25–60 ms after it (off the 8th grid), any strength.
+        if rng.f() < 0.8 {
+            let off = 0.025 + 0.035 * f64::from(rng.f());
+            let kind = if rng.f() < 0.5 {
+                EventKind::Onset
+            } else {
+                EventKind::Snare
+            };
+            hits.push(ev(kind, 0.2 + 0.7 * rng.f(), at + off));
+        }
+        k += 1;
+    }
+    hits.sort_by(|a, b| a.time.total_cmp(&b.time));
+    let mut next = 0;
+    run_scheduled(d, 0.0, secs, |t| {
+        let mut out = Vec::new();
+        while next < hits.len() && hits[next].time <= t {
+            out.push(hits[next]);
+            next += 1;
+        }
+        out
+    })
+}
+
+#[test]
+fn dense_cluttered_music_fires_fewer_on_grid_accents() {
+    // The synthetic clutter is uniform-ish, so its scatter (≈0.35) is below the default band tuned on
+    // the reference tracks; this test checks the mechanism with a band that counts it as dense.
+    let mut cfg = config();
+    cfg.director.accents.scatter_min = 0.15;
+    cfg.director.accents.scatter_max = 0.3;
+    let mut dg = Director::new(&cfg);
+    let gated = accents(&run_cluttered(&mut dg, 20.0));
+    assert!(dg.accent_density() > 0.9, "density {}", dg.accent_density());
+    let free = accents(&run_cluttered(&mut Director::new(&ungated()), 20.0));
+    let (g, f) = (on_grid_share(&gated), on_grid_share(&free));
+    assert!(
+        gated.len() * 10 <= free.len() * 7,
+        "gated {} accents vs {} ungated",
+        gated.len(),
+        free.len()
+    );
+    assert!(
+        g >= f + 0.12,
+        "on-grid share {g:.2} gated vs {f:.2} ungated"
+    );
+    // At most the cap of accents on screen at once (accents count `active_s` each).
+    let life = f64::from(cfg.director.accents.active_s);
+    let max_sim = gated
+        .iter()
+        .map(|s| {
+            gated
+                .iter()
+                .filter(|o| o.at <= s.at && s.at - o.at < life)
+                .count()
+        })
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_sim <= cfg.director.accents.max_active_sparse as usize,
+        "{max_sim}"
+    );
+}
+
+#[test]
+fn sparse_regular_groove_is_not_gated() {
+    let mut a = Director::new(&config());
+    let mut b = Director::new(&ungated());
+    let ga = accents(&run_groove(&mut a, Section::Groove, 0.0, 20.0, false));
+    let gb = accents(&run_groove(&mut b, Section::Groove, 0.0, 20.0, false));
+    assert!(!gb.is_empty());
+    assert_eq!(ga, gb);
+    assert!(a.accent_density() < 0.05, "density {}", a.accent_density());
+}
+
+#[test]
+fn backbeat_snare_gets_the_same_beam_every_bar_when_dense() {
+    // The cluttered mix still lights the groove's backbeat (slots 4 and 12) with its spot beam.
+    let frames = run_cluttered(&mut Director::new(&config()), 20.0);
+    let beams: Vec<Spawn> = frames
+        .iter()
+        .flat_map(|p| spawns_of(p, SpawnKind::SpotBeam))
+        .filter(|s| s.at > 4.0)
+        .collect();
+    let backbeats = beams
+        .iter()
+        .filter(|s| {
+            let k = (s.at / SIXTEENTH).round() as u64 % 16;
+            (s.at / SIXTEENTH - (s.at / SIXTEENTH).round()).abs() < 1e-6 && (k == 4 || k == 12)
+        })
+        .count();
+    let bars = (20.0 - 4.0) / (16.0 * SIXTEENTH);
+    assert!(
+        backbeats as f64 >= 1.5 * bars,
+        "{backbeats} backbeat beams in {bars:.0} bars"
+    );
+    // Same slot, same beam.
+    let seeds: std::collections::BTreeSet<u32> = beams
+        .iter()
+        .filter(|s| ((s.at / SIXTEENTH).round() as u64 % 16) == 4)
+        .map(|s| s.seed)
+        .collect();
+    assert_eq!(seeds.len(), 1, "{seeds:?}");
+}
+
+#[test]
+fn predicted_hit_fires_on_the_slot_and_merges_with_the_real_onset() {
+    let slot = 9.0 * PERIOD; // a backbeat
+    let run = |predict: bool| {
+        let mut d = Director::new(&config());
+        let (mut sent_p, mut sent_r) = (!predict, false);
+        run_scheduled(&mut d, 0.0, 3.5, |t| {
+            let mut out = Vec::new();
+            if !sent_p && t >= slot - 0.03 {
+                sent_p = true; // reported 30 ms ahead
+                out.push(ev(EventKind::PatternHit { stream: 1 }, 0.7, slot));
+            }
+            if !sent_r && t >= slot + 0.045 {
+                sent_r = true; // the real snare, 5 ms after the slot, reported 40 ms later
+                out.push(ev(EventKind::Snare, 0.9, slot + 0.005));
+            }
+            out
+        })
+    };
+    let with = run(true);
+    let beams: Vec<Spawn> = with
+        .iter()
+        .flat_map(|p| spawns_of(p, SpawnKind::SpotBeam))
+        .collect();
+    assert_eq!(beams.len(), 1, "one visual, not two: {beams:?}");
+    assert_eq!(beams[0].at, slot, "fires at the slot time");
+    assert_eq!(count(&with, SpawnKind::Spotlight), 0);
+    assert_eq!(
+        count(&with, SpawnKind::Zigzag),
+        1,
+        "the real snare keeps its zigzag"
+    );
+    // The real snare's impulse still lands (strength = max of both).
+    assert!(with.iter().any(|p| p.zigzag.intensity > 0.0));
+    // Without the prediction the beam comes from the late real snare.
+    let without = run(false);
+    let late: Vec<Spawn> = without
+        .iter()
+        .flat_map(|p| spawns_of(p, SpawnKind::SpotBeam))
+        .collect();
+    assert_eq!(late.len(), 1);
+    assert!(late[0].at > slot + 0.02, "late: {}", late[0].at);
+}
+
+#[test]
+fn gate_and_merge_are_deterministic() {
+    let a = run_cluttered(&mut Director::new(&config()), 8.0);
+    let b = run_cluttered(&mut Director::new(&config()), 8.0);
+    assert_eq!(a, b);
+}

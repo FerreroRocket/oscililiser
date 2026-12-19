@@ -368,16 +368,7 @@ pub fn hybrid(script: &Script, analysed: Vec<MusicState>, analysed_events: Vec<E
     }
     let mut events: Vec<Event> = analysed_events
         .into_iter()
-        .filter(|e| {
-            e.kind.is_percussive()
-                || matches!(
-                    e.kind,
-                    EventKind::Silence
-                        | EventKind::Resume
-                        | EventKind::PatternHit { .. }
-                        | EventKind::Motif { .. }
-                )
-        })
+        .filter(|e| hybrid_keeps(e.kind))
         .collect();
     events.extend(
         script
@@ -393,6 +384,20 @@ pub fn hybrid(script: &Script, analysed: Vec<MusicState>, analysed_events: Vec<E
         events,
         duration,
     }
+}
+
+/// Analysed event kinds a hybrid run keeps (the rest come from the annotation).
+pub fn hybrid_keeps(kind: EventKind) -> bool {
+    kind.is_percussive()
+        || matches!(
+            kind,
+            EventKind::Silence
+                | EventKind::Resume
+                | EventKind::PatternHit { .. }
+                | EventKind::Motif { .. }
+                | EventKind::SweepStart { .. }
+                | EventKind::SweepEnd
+        )
 }
 
 /// Overlay the annotation-derived fields (what Phase 4 will compute) onto a real state at time `t`.

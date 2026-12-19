@@ -24,6 +24,7 @@ pub(crate) struct Accents {
     last_spot: f64,
     last_split: f64,
     last_beam: f64,
+    last_anchor_beam: f64,
     last_motif: [f64; MOTIFS],
 }
 
@@ -34,6 +35,7 @@ impl Default for Accents {
             last_spot: f64::NEG_INFINITY,
             last_split: f64::NEG_INFINITY,
             last_beam: f64::NEG_INFINITY,
+            last_anchor_beam: f64::NEG_INFINITY,
             last_motif: [f64::NEG_INFINITY; MOTIFS],
         }
     }
@@ -72,6 +74,20 @@ impl Accents {
     /// May a spot beam appear at `at`? Records it if so.
     pub fn take_beam(&mut self, at: f64, gap: f64) -> bool {
         take(&mut self.last_beam, at, gap)
+    }
+
+    /// May the groove's anchor (a backbeat snare) fire its spot beam at `at`? Phase 10D: anchors have
+    /// their own rate limit, so a stray strong hit just before can't take the backbeat's beam; they still
+    /// count as the latest beam for everything else.
+    pub fn take_anchor_beam(&mut self, at: f64, gap: f64) -> bool {
+        if take(&mut self.last_anchor_beam, at, gap) {
+            if at.is_finite() {
+                self.last_beam = self.last_beam.max(at);
+            }
+            true
+        } else {
+            false
+        }
     }
 
     /// May motif `id` fire a split laser at `at`? Per-motif gap `gap`, then the shared split-laser cap

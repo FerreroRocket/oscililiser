@@ -17,6 +17,8 @@ pub struct Run {
     pub rows: Vec<Vec<f64>>,
     /// Every detected event.
     pub events: Vec<Event>,
+    /// Stream time of the hop that reported each event (same order as `events`). Seconds.
+    pub reported: Vec<f64>,
     /// Input length. Seconds.
     pub duration: f64,
     /// Unnormalised features per hop (same rows as `rows`), for raw.csv.
@@ -29,10 +31,12 @@ pub fn run(audio: &wav::Audio, config: &Config) -> Run {
     let block = analyzer.hop_size() * 2;
     let mut rows = Vec::with_capacity(audio.samples.len() / block + 1);
     let mut events = Vec::new();
+    let mut reported = Vec::new();
     let mut last_frame = 0;
     let mut raw = Vec::with_capacity(rows.capacity());
     for chunk in audio.samples.chunks(block) {
         let (state, ev) = analyzer.process(chunk);
+        reported.extend(std::iter::repeat_n(state.time, ev.len()));
         events.extend(ev);
         if state.frame != last_frame {
             last_frame = state.frame;
@@ -46,6 +50,7 @@ pub fn run(audio: &wav::Audio, config: &Config) -> Run {
         columns: MusicState::column_names(),
         rows,
         events,
+        reported,
         duration: audio.duration(),
         raw,
     }

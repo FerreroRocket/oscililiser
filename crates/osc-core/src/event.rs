@@ -41,6 +41,10 @@ pub enum EventKind {
     /// hit is too quiet to be detected as an onset (never within ±40 ms of a detected onset of any stream).
     /// Reported ~35 ms after its `time` (= the slot time on the beat clock). `strength` = pattern
     /// confidence × learned slot energy, 0..1 (typically 0.2..0.6).
+    /// Phase 10D: in a very regular groove (`analysis.patterns.lead_*`) a slot is instead *predicted*:
+    /// reported `lead_ms` (≈30 ms) *before* its `time`, whether or not the real hit then comes, so it may
+    /// lie next to a detected onset of the same stream. The Director holds it until `time` and merges a
+    /// real onset of the same stream within `director.accents.merge_ms` into it (one visual).
     PatternHit {
         /// 0 kick, 1 snare, 2 hat, 3 other (same order as `OnsetStrengths`).
         stream: u8,
