@@ -522,9 +522,7 @@ impl ShapeTracker {
                 *bg = bg.max(near);
             }
         }
-        for b in 0..n_bins {
-            total += self.segs[i].bg[b];
-        }
+        total += self.segs[i].bg[..n_bins].iter().sum::<f32>();
         let s = &mut self.segs[i];
         s.active = true;
         s.t0 = t0;
