@@ -6,6 +6,8 @@ members = [
     "crates/osc-analysis",
     "crates/osc-director",
     "crates/osc-render",
+    "crates/osc-settings",
+    "crates/osc-panel",
     "crates/osc-app",
     "tools/osc-lab",
 ]

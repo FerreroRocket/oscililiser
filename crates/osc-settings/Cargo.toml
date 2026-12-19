@@ -1,0 +1,12 @@
+[package]
+name = "osc-settings"
+description = "Layered user settings (defaults + user overrides), settings schema, visualiser host contract"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+osc-core = { path = "../osc-core" }
+toml.workspace = true

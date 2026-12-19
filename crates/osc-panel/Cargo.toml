@@ -1,0 +1,13 @@
+[package]
+name = "osc-panel"
+description = "The control panel: CRT-hacker x Windows 98 settings UI (egui)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+osc-core = { path = "../osc-core" }
+osc-settings = { path = "../osc-settings" }
+anyhow.workspace = true

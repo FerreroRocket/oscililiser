@@ -1807,6 +1807,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "osc-panel"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "osc-core",
+ "osc-settings",
+]
+
+[[package]]
 name = "osc-render"
 version = "0.0.1"
 dependencies = [
@@ -1818,6 +1827,14 @@ dependencies = [
  "serde",
  "toml",
  "wgpu",
+]
+
+[[package]]
+name = "osc-settings"
+version = "0.0.1"
+dependencies = [
+ "osc-core",
+ "toml",
 ]
 
 [[package]]
