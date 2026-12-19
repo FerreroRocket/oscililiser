@@ -99,4 +99,55 @@ mod tests {
         // (Premultiplication is exact only on a non-sRGB target, which the overlay uses; this offscreen
         // target is sRGB, so the hardware re-encodes colour after the shader. Not asserted here.)
     }
+
+    /// Spotlight pools (beam shader pool mode) light their seeded spot. Skips without a GPU.
+    #[test]
+    fn spotlight_pool_lights_its_spot() {
+        let cfg: Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
+        let (w, h) = (320u32, 180u32);
+        let mut off = match Offscreen::new(w, h, &cfg.render) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("skipping GPU test: {e}");
+                return;
+            }
+        };
+        let player = player::FakePlayer::new(cfg, player::FakePlayerConfig::embedded());
+        let state = osc_core::MusicState::default();
+        let mut scene = player.scene(&state, 1.0 / 60.0);
+        scene.scope.intensity = 0.0;
+        scene.lissajous.intensity = 0.0;
+        scene.spotlights = osc_core::scene::Spotlights {
+            intensity: 1.0,
+            size: 0.1,
+            decay: 0.5,
+        };
+        scene.spawns = vec![osc_core::scene::Spawn {
+            kind: osc_core::scene::SpawnKind::Spotlight,
+            strength: 1.0,
+            at: 0.0,
+            seed: 5,
+        }];
+        let wave = osc_core::Waveform::default();
+        let mut px = Vec::new();
+        for i in 0..4 {
+            scene.time = f64::from(i) / 60.0;
+            px = off.frame(&scene, &wave);
+            scene.spawns.clear();
+        }
+        let c = elements::Elements::spotlight_centre(5, w as f32, h as f32);
+        let lum = |x: f32, y: f32| {
+            let i = ((y as u32 * w + x as u32) * 4) as usize;
+            u32::from(px[i]) + u32::from(px[i + 1]) + u32::from(px[i + 2])
+        };
+        let centre = lum(c[0], c[1]);
+        let far = lum(
+            (c[0] + w as f32 * 0.5) % w as f32,
+            (c[1] + h as f32 * 0.5) % h as f32,
+        );
+        assert!(
+            centre > 150 && centre > far * 2,
+            "pool {centre} vs far {far}"
+        );
+    }
 }
