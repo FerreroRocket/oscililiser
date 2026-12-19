@@ -51,7 +51,7 @@ pub struct RenderArgs {
     /// Annotation whose sections/character/drops stand in for Phase 4 (default: found by file stem).
     #[arg(long)]
     annotation: Option<PathBuf>,
-        /// Don't look for an annotation: the Director gets the analyser's output only.
+    /// Don't look for an annotation: the Director gets the analyser's output only.
     #[arg(long)]
     no_annotation: bool,
     /// Edge mode: only a frame band around the screen, transparent inside (PNG alpha). For previews.
@@ -243,7 +243,7 @@ pub fn render(args: RenderArgs, config: Config) -> Result<()> {
         }
         None => None,
     };
-        let mut director = Director::new(&config);
+    let mut director = Director::new(&config);
     if args.edge {
         let mut c = director.controls();
         c.edge_mode = true;
