@@ -1212,3 +1212,78 @@ fn sweeps_are_deterministic_and_stop_on_silence() {
     s.silent = true;
     assert_eq!(d.direct(&s, &[], 0.2, 1.0 / 60.0).sweeps, Sweeps::default());
 }
+
+#[test]
+fn strong_snares_and_motifs_fire_spot_beams() {
+    let cfg = config();
+    let a = &cfg.director.accents;
+    // Busy drop: strong snares on 2 and 4 → spot beams, rate-limited, fewer than spotlights.
+    let mut d = Director::new(&cfg);
+    let drop = run_groove(&mut d, Section::Drop, 0.0, 12.0, true);
+    let f = &drop[240..];
+    let beams = count(f, SpawnKind::SpotBeam);
+    let spots = count(f, SpawnKind::Spotlight);
+    let secs = f.len() as f32 / 120.0;
+    assert!(beams > 5, "{beams} spot beams");
+    assert!(beams < spots, "beams {beams} vs spots {spots}");
+    assert!(
+        beams as f32 / secs <= a.beam_max_per_s,
+        "{beams} in {secs} s"
+    );
+    // gaps respect the busy gap (1 beat) at least
+    let times: Vec<f64> = f
+        .iter()
+        .flat_map(|p| spawns_of(p, SpawnKind::SpotBeam))
+        .map(|s| s.at)
+        .collect();
+    for w in times.windows(2) {
+        assert!(
+            w[1] - w[0] >= a.beam_gap_beats_busy as f64 * PERIOD - 2e-3,
+            "{w:?}"
+        );
+    }
+    for p in f {
+        check_ranges(p, &cfg);
+        assert!(p.strobe.level == 0.0 || p.moods.drop > 0.5);
+    }
+    // Breakdown: snares don't fire beams.
+    let mut d = Director::new(&cfg);
+    let bd = run_groove(&mut d, Section::Breakdown, 0.0, 12.0, true);
+    assert_eq!(count(&bd[600..], SpawnKind::SpotBeam), 0);
+}
+
+#[test]
+fn spot_beam_seeds_are_stable() {
+    let cfg = config();
+    // the same motif always gets the same beam
+    let mut d = Director::new(&cfg);
+    let mut seeds = Vec::new();
+    for k in 0..8 {
+        let t = 1.0 + k as f64 * 2.0;
+        let p = d.direct(
+            &locked(t, Section::Groove),
+            &[ev(EventKind::Motif { id: 5 }, 0.8, t)],
+            t,
+            1.0 / 60.0,
+        );
+        seeds.extend(spawns_of(&p, SpawnKind::SpotBeam).iter().map(|s| s.seed));
+    }
+    assert_eq!(seeds.len(), 8);
+    assert!(seeds.iter().all(|&s| s == seeds[0]));
+    // a backbeat snare pattern hit in successive bars gets the same beam
+    let mut d = Director::new(&cfg);
+    let bar = 4.0 * PERIOD;
+    let mut seeds = Vec::new();
+    for k in 0..4 {
+        let t = 10.0 * bar + k as f64 * bar + PERIOD; // beat 2
+        let p = d.direct(
+            &locked(t, Section::Drop),
+            &[ev(EventKind::PatternHit { stream: 1 }, 0.9, t)],
+            t,
+            1.0 / 60.0,
+        );
+        seeds.extend(spawns_of(&p, SpawnKind::SpotBeam).iter().map(|s| s.seed));
+    }
+    assert_eq!(seeds.len(), 4, "{seeds:?}");
+    assert!(seeds.iter().all(|&s| s == seeds[0]));
+}

@@ -477,6 +477,19 @@ pub struct AccentConfig {
     pub sweep_min_on_s: f32,
     /// Intensity multiplier in fully calm sections (breakdowns are a bit gentler). 0..1.
     pub sweep_calm_gain: f32,
+    /// Phase 9 spot beams (`SpawnKind::SpotBeam`): snares at least this strong fire one (outside calm
+    /// sections). 0..1 (> 1 disables).
+    pub beam_snare_strength: f32,
+    /// Snare pattern hits at least this strong on a backbeat slot fire one. 0..1 (> 1 disables).
+    pub beam_pattern_strength: f32,
+    /// Snares / pattern hits fire spot beams only while the calm mood weight is at most this. 0..1.
+    pub beam_calm_max: f32,
+    /// Minimum gap between spot beams when not busy / fully busy. Beats (stretched up to 3× in calm sections).
+    pub beam_gap_beats_idle: f32,
+    /// See `beam_gap_beats_idle`. Beats.
+    pub beam_gap_beats_busy: f32,
+    /// Hard cap on spot beams. Per second, > 0.
+    pub beam_max_per_s: f32,
 }
 
 /// `[director.springs]`: critically damped spring stiffness (angular frequency), 1/s.
@@ -749,6 +762,7 @@ impl Config {
             ("director.accents.busy_hits_per_beat", a.busy_hits_per_beat),
             ("director.accents.spot_max_per_s", a.spot_max_per_s),
             ("director.accents.split_max_per_s", a.split_max_per_s),
+            ("director.accents.beam_max_per_s", a.beam_max_per_s),
         ] {
             if !(x > 0.0 && x.is_finite()) {
                 errs.push(format!("{name} must be > 0, is {x}"));
@@ -772,6 +786,14 @@ impl Config {
                 a.split_gap_beats_busy,
             ),
             ("director.accents.motif_gap_beats", a.motif_gap_beats),
+            (
+                "director.accents.beam_gap_beats_idle",
+                a.beam_gap_beats_idle,
+            ),
+            (
+                "director.accents.beam_gap_beats_busy",
+                a.beam_gap_beats_busy,
+            ),
         ] {
             if !(x >= 0.0 && x.is_finite()) {
                 errs.push(format!("{name} must be ≥ 0, is {x}"));
@@ -837,6 +859,19 @@ impl Config {
                 0.0,
                 1.0,
             ),
+            (
+                "director.accents.beam_snare_strength",
+                a.beam_snare_strength,
+                0.0,
+                2.0,
+            ),
+            (
+                "director.accents.beam_pattern_strength",
+                a.beam_pattern_strength,
+                0.0,
+                2.0,
+            ),
+            ("director.accents.beam_calm_max", a.beam_calm_max, 0.0, 1.0),
         ] {
             if !(x >= lo && x <= hi) {
                 errs.push(format!("{name} must be in {lo}..={hi}, is {x}"));

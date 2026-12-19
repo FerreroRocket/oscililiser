@@ -292,6 +292,12 @@ pub enum SpawnKind {
     Spotlight,
     /// Phase 8: a single laser beam that forks into a fan as it lives (more forks for stronger hits).
     SplitLaser,
+    /// Phase 9: a wide, stationary stage spot beam (follow-spot / par can through haze): a soft cone of
+    /// light from the top or a side edge, brightest near its source with a glint at the origin. It flashes
+    /// on with the hit, holds ≈0.15–0.4 s (longer for stronger hits), then fades fast, panning only
+    /// slightly. Small-area relative to a strobe (no FlashLimiter). Origin, angle, width and colour come
+    /// from `seed`, so the same seed (groove slot, motif) always gets the same beam.
+    SpotBeam,
 }
 
 /// A one-shot visual created this frame. The renderer owns its lifetime and animation.

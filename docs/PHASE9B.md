@@ -79,3 +79,43 @@ the whole screen with phosphor at 174 BPM because each cycle is a full scan), `s
 
 What to look for: beams should appear exactly with the riser / dive / whip, travel in its direction, and vanish when it
 stops; on a 6-beam riser the screen should not wash out (lower `SWEEP_GAIN` or `sweep_count_max` if it does).
+
+## Spotlights → looking into a lamp; new SpotBeam
+
+User feedback: spotlights were too gentle ("snowflakes on a lens"); wanted brighter, more like looking into a spotlight,
+plus a wider, stationary version of the sweep beam.
+
+**Spotlight** (`build_spotlight`): no more large soft pool and haze shafts. Now a tiny **blinding core** (peak
+`SPOT_CORE_GAIN` = 12 × beam k, clips to white and drives bloom / halation), a tight lens disc (`SPOT_DISC_R` = 0.18 ×
+`spotlights.size` × height), an **anamorphic horizontal streak** (`SPOT_STREAK_*`), **6 starburst spikes** rotated by the
+seed (`SPOT_SPIKE_*`), and a faint lens ring (`SPOT_RING_*`). All glare elements taper outwards. Instant attack, then
+`exp(−age / spotlights.decay)`; the core dies fastest (`env^1.5`). Still small-area (< 5 % of the height); not a strobe.
+
+![closeup](img/phase9b/spotlight-closeup.jpg)
+![spotlights](img/phase9b/spotlights.jpg) (5 spotlights, strength 0.4–1, at 0.1, 0.15, 0.25, 0.4 s after the hits)
+
+**`SpawnKind::SpotBeam`** (new in osc-core; `build_spot_beam`): a wide stationary stage beam from the top (60 %) or a side
+edge (20 % each), aimed into the lower-middle of the screen, cone half-angle 0.06–0.14 rad, all from the seed
+(`Elements::spot_beam_geometry`; same seed → same beam). Drawn as 7 Gaussian-weighted rays × 12 pieces that widen and
+dim along the beam (soft edges, brighter near the source) plus a hot source glint. On at once with a short strike,
+holds `BEAM_HOLD_MIN..MAX` (0.15–0.4 s, by strength) with a slight sag, then fades with `BEAM_FADE` (70 ms). Pans at most
+`BEAM_PAN` (0.12 rad/s). Brightness: `BEAM_GAIN · beam.k · (0.4 + 0.6·spotlights.intensity) · (0.5 + 0.5·strength)`.
+
+![beams](img/phase9b/spot-beams.jpg) (six SpotBeams at 0.2, 0.45, 0.6 s)
+
+Everything together (spotlights, spot beams, a rising sweep):
+![all](img/phase9b/all-together.jpg)
+
+**Director** (`[director.accents]`, `beam_*`): SpotBeams fire for snares ≥ `beam_snare_strength` (0.8), snare
+PatternHits ≥ `beam_pattern_strength` (0.6) on a backbeat slot (beats 2 and 4, locked clock; instead of the spotlight),
+and Motifs (instead of the motif's spotlight; seed from the motif id). Snare / pattern beams only while the calm mood is
+≤ `beam_calm_max` (0.5), so not in breakdowns. Rate limit: one per `beam_gap_beats_idle` → `_busy` (2 → 1 beats) as it
+gets busier, stretched by `1 + 2·calm`, hard cap `beam_max_per_s` (2). Seeds: `hash(Beam, stream, 16th slot)` with a
+locked clock (same groove slot → same beam). Spotlights stay on the small drums. Strength
+`(0.4 + 0.6·s) · accent gain`.
+
+Tests: `strong_snares_and_motifs_fire_spot_beams`, `spot_beam_seeds_are_stable` (director);
+`spot_beam_holds_then_fades_and_keeps_its_seed`, `spotlight_core_is_blinding_but_small` (renderer); SpotBeams are also in
+the hostile-input and determinism tests.
+
+Integration: `osc-lab direct` doesn't count SpotBeams yet (its per-kind columns list the old kinds).

@@ -203,6 +203,13 @@ sweep_build_s = 1.0            # ... over this many seconds
 sweep_max_s = 3.0              # safety net: auto-off this long after a start without an end
 sweep_min_on_s = 0.05          # shortest flash (an end arriving sooner waits)
 sweep_calm_gain = 0.75         # intensity multiplier in breakdowns (dynamics budget)
+# Phase 9 spot beams: wide stationary stage beams for strong snares, backbeat snare pattern hits and motifs
+beam_snare_strength = 0.8      # snares at least this strong fire a spot beam (outside calm sections)
+beam_pattern_strength = 0.6    # snare pattern hits on a backbeat at least this strong fire one
+beam_calm_max = 0.5            # ... only while the calm mood weight is at most this (motifs always may)
+beam_gap_beats_idle = 2.0      # min gap between spot beams (beats), quiet ... (stretched by 1 + 2·calm)
+beam_gap_beats_busy = 1.0      # ... fully busy
+beam_max_per_s = 2.0           # hard cap on spot beams
 
 # --------------------------------------------------------------------------------------- flash
 # Photosensitivity safety (CLAUDE.md rule 6). Every strobe goes through the FlashLimiter.

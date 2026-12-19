@@ -304,6 +304,23 @@ impl Director {
         let split_cap = 1.0 / a.split_max_per_s.max(1e-3) as f64;
         let motif_gap = (a.motif_gap_beats.max(0.0) * beat.beat_period) as f64;
         let can_split = busy >= a.split_busy_min;
+        // Phase 9 spot beams: bigger than spotlights, so fewer (gaps of 2 → 1 beats as it gets busy).
+        let beam_gap = gap_s(
+            a.beam_gap_beats_idle,
+            a.beam_gap_beats_busy,
+            busy,
+            stretch,
+            beat.beat_period,
+            a.beam_max_per_s,
+        );
+        let beam_ok = calm_now <= a.beam_calm_max;
+        let beam_strength = |strength: f32| (0.4 + 0.6 * strength) * accent_gain.max(0.3);
+        // A backbeat (odd beat) of the bar, from the 16th slot (only with a locked clock).
+        let bpb_beam = self.beats_per_bar;
+        let backbeat = |e: &Event| {
+            accents::slot(e.time, time, &beat, bpb_beam)
+                .is_some_and(|k| k % 4 == 0 && (k / 4) % 2 == 1)
+        };
         let bpb = self.beats_per_bar;
         // Pattern seeds: stream + 16th slot of the bar, so the same groove lights the same spots every bar.
         let slot_seed =
@@ -348,6 +365,18 @@ impl Director {
                         e.time,
                         seed,
                     ));
+                    // Strong snares (outside calm sections) get a spot beam.
+                    if beam_ok
+                        && strength >= a.beam_snare_strength
+                        && self.accents.take_beam(e.time, beam_gap)
+                    {
+                        spawns.push(spawn(
+                            SpawnKind::SpotBeam,
+                            beam_strength(strength),
+                            e.time,
+                            slot_seed(SeedTag::Beam, 1, e),
+                        ));
+                    }
                     // Ghost snares also get a small spotlight.
                     if strength > 0.02
                         && strength < a.ghost_snare_max_strength
@@ -435,7 +464,20 @@ impl Director {
                         if stream == 1 {
                             self.snare_impulse = self.snare_impulse.max(0.6 * strength);
                         }
-                        if strength > 0.02 && self.accents.take_spot(e.time, spot_gap) {
+                        // An accented snare hit on a backbeat: a spot beam instead of a spotlight.
+                        if stream == 1
+                            && beam_ok
+                            && strength >= a.beam_pattern_strength
+                            && backbeat(e)
+                            && self.accents.take_beam(e.time, beam_gap)
+                        {
+                            spawns.push(spawn(
+                                SpawnKind::SpotBeam,
+                                beam_strength(strength),
+                                e.time,
+                                slot_seed(SeedTag::Beam, 1, e),
+                            ));
+                        } else if strength > 0.02 && self.accents.take_spot(e.time, spot_gap) {
                             spawns.push(spawn(
                                 SpawnKind::Spotlight,
                                 spot_strength(strength),
@@ -454,7 +496,15 @@ impl Director {
                             e.time,
                             pattern_seed(SeedTag::Motif, id as u32, 0),
                         ));
-                        if self.accents.take_spot(e.time, spot_gap) {
+                        // Its own spot beam (same id → same beam), else its spot.
+                        if self.accents.take_beam(e.time, beam_gap) {
+                            spawns.push(spawn(
+                                SpawnKind::SpotBeam,
+                                beam_strength(strength),
+                                e.time,
+                                pattern_seed(SeedTag::Beam, id as u32, 0),
+                            ));
+                        } else if self.accents.take_spot(e.time, spot_gap) {
                             spawns.push(spawn(
                                 SpawnKind::Spotlight,
                                 spot_strength(strength),

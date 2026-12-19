@@ -27,10 +27,39 @@ const LASER_GAIN: f32 = 2.2;
 const FLARE_GAIN: f32 = 1.5;
 /// Zigzag teeth brightness relative to the scope.
 const ZIGZAG_GAIN: f32 = 1.4;
-/// Spotlight pool peak brightness relative to a scope beam (pools are large: keep below beams).
-const SPOT_GAIN: f32 = 0.4;
-/// Spotlight haze shaft brightness relative to the pool.
-const SPOT_SHAFT_GAIN: f32 = 0.05;
+/// Spotlight ("looking into a lamp"): peak of the blinding hot core relative to a scope beam. Far above 1
+/// so it clips to white and drives bloom / halation; the core is tiny, so the area stays small.
+const SPOT_CORE_GAIN: f32 = 12.0;
+/// Spotlight inner disc (the lens) peak, and its radius as a share of `spotlights.size · height`.
+const SPOT_DISC_GAIN: f32 = 1.2;
+const SPOT_DISC_R: f32 = 0.18;
+/// Hot core radius as a share of the disc radius.
+const SPOT_CORE_R: f32 = 0.5;
+/// Lens glare: anamorphic horizontal streak (half-length × height) and its brightness relative to the core.
+const SPOT_STREAK_LEN: f32 = 0.22;
+const SPOT_STREAK_GAIN: f32 = 0.7;
+/// Starburst spikes: count, length (× height) and brightness relative to the core.
+const SPOT_SPIKES: usize = 6;
+const SPOT_SPIKE_LEN: f32 = 0.1;
+const SPOT_SPIKE_GAIN: f32 = 0.45;
+/// Faint lens ring: radius (× disc radius) and brightness relative to the core.
+const SPOT_RING_R: f32 = 4.0;
+const SPOT_RING_GAIN: f32 = 0.025;
+/// Spotlight decay: the core dies faster than the glare (env^SPOT_CORE_POW).
+const SPOT_CORE_POW: f32 = 1.5;
+/// Spot beams: hold time at strength 0 / 1, then a fade with this time constant (kept 4×). Seconds.
+const BEAM_HOLD_MIN: f32 = 0.15;
+const BEAM_HOLD_MAX: f32 = 0.4;
+const BEAM_FADE: f32 = 0.07;
+/// Spot beam brightness of the cone near its source, relative to a scope beam (spread over its width).
+const BEAM_GAIN: f32 = 0.35;
+/// Spot beam cone half-angle range (radians) and the most it pans over its life (radians per second).
+const BEAM_HALF_MIN: f32 = 0.06;
+const BEAM_HALF_MAX: f32 = 0.14;
+const BEAM_PAN: f32 = 0.12;
+/// Rays across a spot beam's cone and pieces along each ray.
+const BEAM_RAYS: usize = 7;
+const BEAM_PIECES: usize = 12;
 /// Split laser lifetime as a multiple of `lasers.decay` (clamped to SPLIT_LIFE_MIN..MAX seconds).
 const SPLIT_LIFE_MUL: f32 = 5.0;
 const SPLIT_LIFE_MIN: f32 = 0.4;
@@ -292,6 +321,7 @@ impl Elements {
             SpawnKind::ShatterGhosts => 0.0,
             SpawnKind::Spotlight => sane(scene.spotlights.decay).max(0.02),
             SpawnKind::SplitLaser => Elements::split_life(scene),
+            SpawnKind::SpotBeam => BEAM_FADE,
         }
     }
 
@@ -304,6 +334,7 @@ impl Elements {
     fn ttl(kind: SpawnKind, scene: &SceneParams) -> f32 {
         match kind {
             SpawnKind::SplitLaser => Elements::split_life(scene),
+            SpawnKind::SpotBeam => BEAM_HOLD_MAX + 4.0 * BEAM_FADE,
             _ => 4.0 * Elements::life(kind, scene),
         }
     }
@@ -629,6 +660,7 @@ impl Elements {
                 SpawnKind::SplitLaser => {
                     Elements::build_split_laser(scene, l, age, width, height, out)
                 }
+                SpawnKind::SpotBeam => Elements::build_spot_beam(scene, l, age, width, height, out),
                 SpawnKind::ShatterGhosts => {}
             }
         }
@@ -642,8 +674,9 @@ impl Elements {
         ]
     }
 
-    /// A soft pool of stage light: flat core with a lens rim, a hot centre, a wide halo, and a faint
-    /// haze shaft from a fixture above the screen.
+    /// Looking into a lamp: a tiny blinding core that clips to white (bloom and halation make the big
+    /// glow), a tight bright lens disc, an anamorphic horizontal streak, starburst spikes and a faint ring.
+    /// Instant attack, quick exponential decay; the core dies fastest.
     fn build_spotlight(
         scene: &SceneParams,
         l: &Live,
@@ -654,60 +687,186 @@ impl Elements {
     ) {
         let sp = &scene.spotlights;
         let decay = sane(sp.decay).max(0.02);
-        let attack = 1.0 - (-age / 0.008).exp();
-        let env = attack * (-age / decay).exp();
-        let peak = sane(scene.beam.k)
-            * sane(sp.intensity).min(1.0)
-            * l.strength.powf(0.7)
-            * env
-            * SPOT_GAIN;
+        let env = (-age / decay).exp();
+        let peak = sane(scene.beam.k) * sane(sp.intensity).min(1.0) * l.strength.powf(0.7) * env;
         if peak <= 0.002 {
             return;
         }
         let c = Elements::spotlight_centre(l.seed, width, height);
-        let pick = h01(l.seed ^ 0x5107_0003);
+        let col = Elements::seed_color(scene, l.seed ^ 0x5107_0003);
+        let white = mix3(col, [1.0; 3], 0.75);
+        let size = sane(sp.size).clamp(0.005, 0.5);
+        let disc = SPOT_DISC_R * size * height * (0.8 + 0.4 * l.strength);
+        let core = SPOT_CORE_R * disc;
+        let core_peak = peak * env.powf(SPOT_CORE_POW - 1.0) * SPOT_CORE_GAIN;
+        // lens disc, then the blinding core on top
+        out.push(Segment::pool(
+            c,
+            disc,
+            1.0,
+            scale3(col, peak * SPOT_DISC_GAIN),
+        ));
+        out.push(Segment::pool(c, core, 1.0, scale3(white, core_peak)));
+        let sigma = (sane(scene.beam.width_px) * height / 1080.0).max(0.3);
+        // Glare elements taper: each is drawn as pieces that dim away from the centre.
+        let ray =
+            |out: &mut Vec<Segment>, dir: [f32; 2], len: f32, b: f32, w: f32, col: [f32; 3]| {
+                const N: usize = 4;
+                for p in 0..N {
+                    let t0 = p as f32 / N as f32;
+                    let t1 = (p + 1) as f32 / N as f32;
+                    let fall = (1.0 - 0.5 * (t0 + t1)).powi(2);
+                    let a = [c[0] + dir[0] * len * t0, c[1] + dir[1] * len * t0];
+                    let b2 = [c[0] + dir[0] * len * t1, c[1] + dir[1] * len * t1];
+                    line(out, a, b2, col, b * fall, w);
+                }
+            };
+        let glare = peak * SPOT_CORE_GAIN;
+        // anamorphic streak: a thin hot line and a softer wide one, both ways
+        let streak = SPOT_STREAK_LEN * height * (0.6 + 0.4 * l.strength) * (0.7 + 0.3 * env);
+        let tint = unit3(mix3(col, unit3(scene.colors.flash_tint), 0.5));
+        for dx in [1.0f32, -1.0] {
+            ray(out, [dx, 0.0], streak, glare * SPOT_STREAK_GAIN, 1.0, white);
+            ray(
+                out,
+                [dx, 0.0],
+                streak * 0.7,
+                glare * SPOT_STREAK_GAIN * 0.25,
+                (core * 0.5 / sigma).max(2.0),
+                tint,
+            );
+        }
+        // starburst spikes, rotated by the seed
+        let rot = h01(l.seed ^ 0x5107_0006) * std::f32::consts::PI / SPOT_SPIKES as f32;
+        let spike = SPOT_SPIKE_LEN * height * (0.6 + 0.4 * l.strength) * (0.6 + 0.4 * env);
+        for i in 0..SPOT_SPIKES {
+            let a = rot + std::f32::consts::TAU * i as f32 / SPOT_SPIKES as f32;
+            ray(
+                out,
+                [a.cos(), a.sin()],
+                spike,
+                glare * SPOT_SPIKE_GAIN,
+                0.9,
+                white,
+            );
+        }
+        // faint lens ring
+        let rr = SPOT_RING_R * disc;
+        const RING: usize = 24;
+        let pts: Vec<[f32; 2]> = (0..=RING)
+            .map(|i| {
+                let a = std::f32::consts::TAU * i as f32 / RING as f32;
+                [c[0] + rr * a.cos(), c[1] + rr * a.sin()]
+            })
+            .collect();
+        for w2 in pts.windows(2) {
+            line(out, w2[0], w2[1], tint, glare * SPOT_RING_GAIN, 1.5);
+        }
+    }
+
+    /// A colour from the palette chosen by `seed`: accent 45 %, flash tint 30 %, beam 25 % (unit peak).
+    fn seed_color(scene: &SceneParams, seed: u32) -> [f32; 3] {
+        let pick = h01(seed);
         let colors = &scene.colors;
-        let col = unit3(if pick < 0.45 {
+        unit3(if pick < 0.45 {
             colors.accent
         } else if pick < 0.75 {
             colors.flash_tint
         } else {
             colors.beam
-        });
-        // the pool spreads a little as it fades (light diffusing in the haze)
-        let size = sane(sp.size).clamp(0.005, 0.5);
-        let r = size * height * (0.75 + 0.5 * l.strength) * (1.0 + 0.06 * (1.0 - env));
-        let squash = 0.88 + 0.24 * h01(l.seed ^ 0x5107_0004);
-        out.push(Segment::pool(c, r, squash, scale3(col, peak)));
-        // hot, whiter centre that dies faster
-        let white = mix3(col, [1.0, 1.0, 1.0], 0.55);
-        out.push(Segment::pool(
-            c,
-            r * 0.32,
-            1.0,
-            scale3(white, peak * 0.5 * env),
-        ));
-        // haze shaft: a few wide faint rays from a fixture above the screen down onto the pool
-        let shaft = peak * SPOT_SHAFT_GAIN * (0.3 + sane(scene.post.haze).min(1.0));
-        if shaft > 0.001 {
-            let src = [
-                c[0] + h11(l.seed ^ 0x5107_0005) * 0.35 * width,
-                -0.08 * height,
-            ];
-            let sigma = (sane(scene.beam.width_px) * height / 1080.0).max(0.3);
-            for (i, off) in [-0.7f32, 0.0, 0.7].iter().enumerate() {
-                let tip = [c[0] + off * r, c[1]];
-                let w = (r * 0.45 / sigma).clamp(1.0, 200.0);
-                line(
-                    out,
-                    src,
-                    tip,
-                    col,
-                    shaft * if i == 1 { 1.0 } else { 0.6 },
-                    w,
-                );
+        })
+    }
+
+    /// Origin (px), aim (radians, screen space with y down) and cone half-angle of a spot beam, from its
+    /// seed: top edge 60 %, left / right edge 20 % each, aimed into the lower-middle of the screen.
+    pub fn spot_beam_geometry(seed: u32, width: f32, height: f32) -> ([f32; 2], f32, f32) {
+        let edge = h01(seed ^ 0xB3A0_0001);
+        let u = h01(seed ^ 0xB3A0_0002);
+        // just inside the edge, so the source glint shows
+        let o = if edge < 0.6 {
+            [(0.08 + 0.84 * u) * width, 0.015 * height]
+        } else if edge < 0.8 {
+            [0.01 * width, (0.05 + 0.4 * u) * height]
+        } else {
+            [0.99 * width, (0.05 + 0.4 * u) * height]
+        };
+        let target = [
+            (0.2 + 0.6 * h01(seed ^ 0xB3A0_0003)) * width,
+            (0.55 + 0.4 * h01(seed ^ 0xB3A0_0004)) * height,
+        ];
+        let aim = (target[1] - o[1]).atan2(target[0] - o[0]);
+        let half = BEAM_HALF_MIN + (BEAM_HALF_MAX - BEAM_HALF_MIN) * h01(seed ^ 0xB3A0_0005);
+        (o, aim, half)
+    }
+
+    /// Hold time of a spot beam of this strength. Seconds.
+    fn spot_beam_hold(strength: f32) -> f32 {
+        BEAM_HOLD_MIN + (BEAM_HOLD_MAX - BEAM_HOLD_MIN) * strength.clamp(0.0, 1.0)
+    }
+
+    /// A wide stationary stage beam: a soft cone of rays (Gaussian across the cone, widening and dimming
+    /// along it) with a haze sheath and a bright glint at the source. On at once, holds, fades fast, and
+    /// pans slightly.
+    fn build_spot_beam(
+        scene: &SceneParams,
+        l: &Live,
+        age: f32,
+        width: f32,
+        height: f32,
+        out: &mut Vec<Segment>,
+    ) {
+        let hold = Elements::spot_beam_hold(l.strength);
+        let env = if age <= hold {
+            1.0 - 0.15 * age / hold // a slight sag while it holds
+        } else {
+            0.85 * (-(age - hold) / BEAM_FADE).exp()
+        };
+        // a short hot "strike" at the hit
+        let strike = 1.0 + 0.8 * (-age / 0.04).exp();
+        let b = sane(scene.beam.k)
+            * (0.4 + 0.6 * sane(scene.spotlights.intensity).min(1.0))
+            * (0.5 + 0.5 * l.strength)
+            * env
+            * strike
+            * BEAM_GAIN;
+        if b <= 0.002 {
+            return;
+        }
+        let (o, aim0, half) = Elements::spot_beam_geometry(l.seed, width, height);
+        let aim = aim0 + h11(l.seed ^ 0xB3A0_0006) * BEAM_PAN * age;
+        let col = Elements::seed_color(scene, l.seed ^ 0xB3A0_0007);
+        let len = (width * width + height * height).sqrt() * 0.95;
+        let sigma = (sane(scene.beam.width_px) * height / 1080.0).max(0.3);
+        let haze = 0.5 + sane(scene.post.haze).min(1.0) + 0.5 * sane(scene.lasers.haze).min(1.0);
+        for r in 0..BEAM_RAYS {
+            // -1..1 across the cone, Gaussian weight (soft edges)
+            let x = 2.0 * r as f32 / (BEAM_RAYS - 1) as f32 - 1.0;
+            let wgt = (-2.0 * x * x).exp();
+            let a = aim + x * half;
+            let dir = [a.cos(), a.sin()];
+            // spacing between rays at distance d: 2·half/(rays−1)·d; each ray widens to fill it
+            let gap = 2.0 * half / (BEAM_RAYS - 1) as f32 * len;
+            for p in 0..BEAM_PIECES {
+                let t0 = p as f32 / BEAM_PIECES as f32;
+                let t1 = (p + 1) as f32 / BEAM_PIECES as f32;
+                let tm = 0.5 * (t0 + t1);
+                let pa = [o[0] + dir[0] * len * t0, o[1] + dir[1] * len * t0];
+                let pb = [o[0] + dir[0] * len * t1, o[1] + dir[1] * len * t1];
+                let wide = (0.6 * gap * tm / sigma).max(1.2);
+                // brighter near the source, extinction along the beam
+                let fall = (-2.0 * tm).exp() * (1.0 + 1.5 * (-tm / 0.08).exp());
+                line(out, pa, pb, col, b * wgt * fall * haze / wide.sqrt(), wide);
             }
         }
+        // source glint: a hot white point with a small coloured halo
+        let g = b * 6.0;
+        out.push(Segment::pool(o, 0.02 * height, 1.0, scale3(col, 1.2 * b)));
+        out.push(Segment::pool(
+            o,
+            0.008 * height,
+            1.0,
+            scale3(mix3(col, [1.0; 3], 0.7), g),
+        ));
     }
 
     /// Edge origin and aim of a split laser, from its seed.
@@ -1129,12 +1288,10 @@ mod tests {
         let c = Elements::spotlight_centre(42, 1280.0, 720.0);
         assert_eq!(p[0].a, c);
         assert!(c[0] > 0.0 && c[0] < 1280.0 && c[1] > 0.0 && c[1] < 720.0);
-        // radius follows spotlights.size (fraction of height), within the strength range
+        // the lens disc radius follows spotlights.size (fraction of height), within the strength range
         let r = p[0].b[0];
-        assert!(
-            r > 0.08 * 720.0 * 0.7 && r < 0.08 * 720.0 * 1.4,
-            "radius {r}"
-        );
+        let unit = SPOT_DISC_R * 0.08 * 720.0;
+        assert!(r > unit * 0.8 && r < unit * 1.2, "radius {r}");
         // same seed, same spot, every time; another seed elsewhere
         assert_eq!(Elements::spotlight_centre(42, 1280.0, 720.0), c);
         assert_ne!(Elements::spotlight_centre(43, 1280.0, 720.0), c);
@@ -1357,6 +1514,82 @@ mod tests {
         );
     }
 
+    fn spawn_at(kind: SpawnKind, at: f64, seed: u32, strength: f32) -> Spawn {
+        Spawn {
+            kind,
+            strength,
+            at,
+            seed,
+        }
+    }
+
+    #[test]
+    fn spot_beam_holds_then_fades_and_keeps_its_seed() {
+        let build_at = |seed: u32, strength: f32, age: f64| {
+            let mut e = Elements::default();
+            let mut s = phase8_scene(1.0);
+            s.spawns = vec![spawn_at(SpawnKind::SpotBeam, 1.0, seed, strength)];
+            e.update(&s, &[]);
+            let mut s2 = phase8_scene(1.0 + age);
+            s2.spawns.clear();
+            e.update(&s2, &[]);
+            let mut o = Vec::new();
+            e.build(&s2, &[], 1280.0, 720.0, &mut o);
+            (o, e.live_count())
+        };
+        let energy = |o: &[Segment]| o.iter().map(|g| max3(g.color)).sum::<f32>();
+        // on at once, holds (little sag), then gone
+        let hold = Elements::spot_beam_hold(1.0) as f64;
+        let (on, _) = build_at(7, 1.0, 0.0);
+        let (mid, _) = build_at(7, 1.0, hold * 0.9);
+        let (late, _) = build_at(7, 1.0, hold + 3.0 * f64::from(BEAM_FADE));
+        assert!(!on.is_empty() && energy(&mid) > 0.4 * energy(&on), "holds");
+        assert!(energy(&late) < 0.1 * energy(&mid), "fades fast");
+        let (_, n) = build_at(7, 1.0, f64::from(BEAM_HOLD_MAX + 4.0 * BEAM_FADE) + 0.01);
+        assert_eq!(n, 0, "retired");
+        // weaker hits hold shorter
+        assert!(f64::from(Elements::spot_beam_hold(0.0)) < hold);
+        // same seed → same beam; different seed → different beam; source on screen
+        let (a, _) = build_at(42, 0.7, 0.1);
+        let (b, _) = build_at(42, 0.7, 0.1);
+        let (c, _) = build_at(43, 0.7, 0.1);
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        for seed in 0..64 {
+            let (o, aim, half) = Elements::spot_beam_geometry(seed, 1280.0, 720.0);
+            assert!((0.0..=1280.0).contains(&o[0]) && (0.0..=720.0).contains(&o[1]));
+            assert!(aim.sin() > 0.0, "aims down into the screen: {aim}");
+            assert!((BEAM_HALF_MIN..=BEAM_HALF_MAX).contains(&half));
+        }
+    }
+
+    #[test]
+    fn spotlight_core_is_blinding_but_small() {
+        let mut e = Elements::default();
+        let mut s = phase8_scene(1.0);
+        s.spawns = vec![spawn_at(SpawnKind::Spotlight, 1.0, 9, 1.0)];
+        e.update(&s, &[]);
+        let mut o = Vec::new();
+        e.build(&s, &[], 1280.0, 720.0, &mut o);
+        let pools: Vec<&Segment> = o.iter().filter(|g| g.is_pool()).collect();
+        let core = pools
+            .iter()
+            .max_by(|a, b| max3(a.color).total_cmp(&max3(b.color)))
+            .unwrap();
+        // instant attack: full brightness in the hit frame, well above the bloom range
+        assert!(max3(core.color) > 4.0, "{core:?}");
+        // small: the core and disc are a few percent of the height
+        assert!(pools.iter().all(|p| p.b[0] < 0.05 * 720.0), "{pools:?}");
+        // quick decay
+        let mut s2 = phase8_scene(1.0 + 4.0 * f64::from(s.spotlights.decay));
+        s2.spawns.clear();
+        e.update(&s2, &[]);
+        let mut o2 = Vec::new();
+        e.build(&s2, &[], 1280.0, 720.0, &mut o2);
+        let late = o2.iter().map(|g| max3(g.color)).fold(0.0, f32::max);
+        assert!(late < 0.05 * max3(core.color), "{late}");
+    }
+
     #[test]
     fn phase8_is_finite_for_hostile_input() {
         let mut e = Elements::default();
@@ -1379,11 +1612,12 @@ mod tests {
             s.dt = if i % 5 == 0 { f32::NAN } else { 1.0 / 60.0 };
             s.spawns = (0..4)
                 .map(|j| Spawn {
-                    kind: if j % 2 == 0 {
-                        SpawnKind::Spotlight
-                    } else {
-                        SpawnKind::SplitLaser
-                    },
+                    kind: [
+                        SpawnKind::Spotlight,
+                        SpawnKind::SplitLaser,
+                        SpawnKind::SpotBeam,
+                        SpawnKind::Spotlight,
+                    ][j as usize],
                     strength: [1.0, 0.0, f32::NAN, 5.0][j as usize],
                     at: t,
                     seed: i * 4 + j,
@@ -1416,11 +1650,11 @@ mod tests {
                 let mut s = sweep_scene(t, 1.6);
                 s.spawns = (0..3)
                     .map(|j| Spawn {
-                        kind: if j == 0 {
-                            SpawnKind::SplitLaser
-                        } else {
-                            SpawnKind::Spotlight
-                        },
+                        kind: [
+                            SpawnKind::SplitLaser,
+                            SpawnKind::Spotlight,
+                            SpawnKind::SpotBeam,
+                        ][j as usize],
                         strength: 0.9,
                         at: t,
                         seed: i * 3 + j,

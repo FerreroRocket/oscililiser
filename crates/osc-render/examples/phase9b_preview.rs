@@ -2,9 +2,10 @@
 //!
 //! `WGPU_BACKEND=gl cargo run --release -p osc-render --example phase9b_preview -- <out_dir> [scene...]`
 //! Scenes: `rising` (strength 0.9, 1.0..1.6 s), `falling` (strength 0.6, 1.0..1.5 s), `seq` (8 consecutive
-//! frames of a fast rising whip, strength 1). Each writes `<scene>_<ms>.png` at its capture times.
+//! frames of a fast rising whip, strength 1), `spots` (lamp-like spotlights at strengths 0.4..1), `beams`
+//! (six SpotBeams), `all` (spotlights + SpotBeams + a sweep). Each writes `<scene>_<ms>.png` at its capture times.
 
-use osc_core::scene::{Lasers, Spotlights};
+use osc_core::scene::{Lasers, Spawn, SpawnKind, Spotlights};
 use osc_core::{Config, Event, EventKind, MusicState, Palette, SceneParams, Section};
 use osc_director::Director;
 use osc_render::Offscreen;
@@ -26,8 +27,44 @@ fn save(path: &Path, px: &[u8]) {
 
 struct Setup {
     /// (start, end, strength, rising); the start is reported `LATE` s after it happened.
-    sweep: (f64, f64, f32, bool),
+    sweep: Option<(f64, f64, f32, bool)>,
     captures: Vec<f64>,
+    spawns: Vec<Spawn>,
+}
+
+fn spawn(kind: SpawnKind, at: f64, seed: u32, strength: f32) -> Spawn {
+    Spawn {
+        kind,
+        strength,
+        at,
+        seed,
+    }
+}
+
+fn spots(at: f64) -> Vec<Spawn> {
+    (0..5)
+        .map(|i| {
+            spawn(
+                SpawnKind::Spotlight,
+                at + 0.02 * i as f64,
+                300 + 11 * i,
+                0.4 + 0.15 * i as f32,
+            )
+        })
+        .collect()
+}
+
+fn beams(at: f64) -> Vec<Spawn> {
+    (0..6)
+        .map(|i| {
+            spawn(
+                SpawnKind::SpotBeam,
+                at + 0.03 * i as f64,
+                70 + 13 * i,
+                0.5 + 0.1 * i as f32,
+            )
+        })
+        .collect()
 }
 
 /// Analysis reports a sweep start this late (time = the real start).
@@ -36,16 +73,34 @@ const LATE: f64 = 0.06;
 fn setup(name: &str) -> Setup {
     match name {
         "falling" => Setup {
-            sweep: (1.0, 1.5, 0.6, false),
+            sweep: Some((1.0, 1.5, 0.6, false)),
             captures: vec![1.067, 1.2, 1.35, 1.517, 1.55],
+            spawns: vec![],
         },
         "seq" => Setup {
-            sweep: (1.0, 2.0, 1.0, true),
+            sweep: Some((1.0, 2.0, 1.0, true)),
             captures: (0..8).map(|i| 1.3 + i as f64 / FPS).collect(),
+            spawns: vec![],
+        },
+        "spots" => Setup {
+            sweep: None,
+            captures: vec![1.1, 1.15, 1.25, 1.4],
+            spawns: spots(1.0),
+        },
+        "beams" => Setup {
+            sweep: None,
+            captures: vec![1.2, 1.45, 1.6],
+            spawns: beams(1.0),
+        },
+        "all" => Setup {
+            sweep: Some((1.0, 1.6, 0.7, true)),
+            captures: vec![1.2],
+            spawns: [spots(1.1), beams(1.0)].concat(),
         },
         _ => Setup {
-            sweep: (1.0, 1.6, 0.9, true),
+            sweep: Some((1.0, 1.6, 0.9, true)),
             captures: vec![1.067, 1.2, 1.4, 1.617, 1.65],
+            spawns: vec![],
         },
     }
 }
@@ -74,7 +129,7 @@ fn main() {
     let names: Vec<&str> = if args.len() > 1 {
         args[1..].iter().map(String::as_str).collect()
     } else {
-        vec!["rising", "falling", "seq"]
+        vec!["rising", "falling", "seq", "spots", "beams", "all"]
     };
     let mut cfg: Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
     cfg.director.palette = Palette::Prodigy;
@@ -88,7 +143,7 @@ fn main() {
         let end = s.captures.iter().cloned().fold(0.0, f64::max);
         let frames = (end * FPS).round() as usize;
         let mut caps = s.captures.clone();
-        let (t0, t1, strength, rising) = s.sweep;
+        let (t0, t1, strength, rising) = s.sweep.unwrap_or((-10.0, -10.0, 0.0, true));
         for f in 0..=frames {
             let t = f as f64 / FPS;
             let prev = t - 1.0 / FPS;
@@ -123,7 +178,17 @@ fn main() {
                 haze: 0.4,
                 decay: 0.12,
             };
-            scene.spotlights = Spotlights::default();
+            scene.spotlights = Spotlights {
+                intensity: 0.8,
+                size: 0.09,
+                decay: 0.18,
+            };
+            scene.spawns = s
+                .spawns
+                .iter()
+                .filter(|sp| sp.at > prev && sp.at <= t)
+                .copied()
+                .collect();
             let wave = synth_waveform(&state, &knobs, 48_000.0);
             if let Some(i) = caps.iter().position(|&c| (c * FPS).round() as usize == f) {
                 caps.remove(i);
