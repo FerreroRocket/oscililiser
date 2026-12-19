@@ -6,6 +6,7 @@
 
 mod analyze;
 mod annotation;
+mod eval;
 mod labels;
 mod plot;
 mod wav;
@@ -66,6 +67,24 @@ enum Cmd {
         /// Overwrite an existing annotation (it may hold hand-entered ratings).
         #[arg(long)]
         force: bool,
+    },
+    /// Score tempo and beat tracking per track against the annotations (and the synthetic fixtures).
+    Eval {
+        /// Annotation directory.
+        #[arg(long, default_value = "testdata/annotations")]
+        annotations: PathBuf,
+        /// Audio directory: `<annotation stem>.{flac,wav}`.
+        #[arg(long, default_value = "testdata/tracks")]
+        tracks: PathBuf,
+        /// Leave out the synthetic fixtures.
+        #[arg(long)]
+        no_fixtures: bool,
+        /// Only tracks whose name contains this (case-insensitive).
+        #[arg(long)]
+        only: Option<String>,
+        /// Also print beat F per 20 s window.
+        #[arg(long)]
+        detail: bool,
     },
     /// Write the synthetic fixtures (WAV + annotation TOML each).
     GenFixtures {
@@ -220,6 +239,23 @@ fn main() -> Result<()> {
             analyze::analyze(&wav, &out, &config, annotation, range)
         }
         Cmd::GenFixtures { out, sample_rate } => gen_fixtures(&out, sample_rate),
+        Cmd::Eval {
+            annotations,
+            tracks,
+            no_fixtures,
+            only,
+            detail,
+        } => {
+            let config = load_config(cli.config.as_deref())?;
+            eval::eval(
+                &config,
+                &annotations,
+                &tracks,
+                !no_fixtures,
+                only.as_deref(),
+                detail,
+            )
+        }
         Cmd::ImportLabels {
             labels,
             bpm,

@@ -38,6 +38,8 @@ tools/
 - `cargo run -p osc-lab -- analyze <file.wav|flac> --out target/lab/<name> [--range 60..68]` writes features.csv,
   events.csv, raw.csv (unnormalised internals: onset ODFs/thresholds, band dB, pitch) and plots.png (`--range` zooms the plot)
   (draws `<stem>.toml` beside the WAV or in testdata/annotations/ as a truth lane)
+- `cargo run --release -p osc-lab -- eval [--detail] [--only name]` prints BPM error, beat F-measure and
+  downbeat accuracy per reference track (`testdata/tracks/` + `testdata/annotations/`) and fixture
 - `cargo run -p osc-lab -- render <file.wav> --at 62.5 --out frame.png` (offline frame render)
 - `cargo run -p osc-app --release` (live, Windows only)
 

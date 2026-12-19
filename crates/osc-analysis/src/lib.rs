@@ -17,6 +17,7 @@ mod loudness;
 mod norm;
 mod onset;
 mod pitch;
+mod rhythm;
 mod ring;
 mod spectrum;
 
@@ -43,6 +44,8 @@ pub struct RawFeatures {
     pub sub_pitch_conf: f32,
     /// Onset detection function per stream (kick, snare, hat, broadband). Mean log-magnitude rise.
     pub onset_odf: [f32; 4],
+    /// Onset envelope fed to the tempo estimator (weighted, peak-normalised ODFs). ≥ 0.
+    pub onset_envelope: f32,
     /// Adaptive threshold per stream, same units as `onset_odf` (∞ during the first hops).
     pub onset_threshold: [f32; 4],
     /// Share of the frame's new power in each stream's bands (kick, snare, hat, other). 0..1.
@@ -88,6 +91,7 @@ pub struct Analyzer {
     onset: onset::OnsetDetector,
     /// How far each stream's flux peak lags the musical onset (kick, snare, hat, other). Seconds.
     onset_delay_s: [f64; 4],
+    rhythm: rhythm::RhythmTracker,
     onset_reference_lufs: f32,
     /// `normalisation.span_db`: bands this far below the loudest band read as empty. dB.
     span_db: f32,
@@ -192,6 +196,7 @@ impl Analyzer {
             onset_reference_lufs: a.onset.reference_lufs,
             span_db: n.span_db,
             onset_max_gain_db: a.onset.max_gain_db,
+            rhythm: rhythm::RhythmTracker::new(&a.tempo, &a.pll, hop_s),
             onset_delay_s: ONSET_DELAY_FRACTION
                 .map(|f| f * fft_size as f64 / f64::from(sample_rate)),
             spectrum,
@@ -313,6 +318,7 @@ impl Analyzer {
         let strengths =
             self.onset
                 .process(&self.spectrum, time, self.hop_s, learn, &mut self.onsets);
+        let first_new = self.events.len();
         for o in self.onsets.drain(..) {
             self.events.push(Event {
                 kind: o.kind,
@@ -321,7 +327,12 @@ impl Analyzer {
             });
         }
 
+        // ---- rhythm
+        let env = self.onset.envelope(&self.rhythm.weights);
+        let r = self.rhythm.update(time, env, &self.events[first_new..]);
+
         self.raw.onset_odf = self.onset.last_odf;
+        self.raw.onset_envelope = env;
         self.raw.onset_threshold = self.onset.last_thr;
         self.raw.onset_share = self.onset.last_share;
         self.raw.spectral = spec;
@@ -358,6 +369,13 @@ impl Analyzer {
         s.sub_pitch_hz = self.raw.sub_pitch_hz;
         s.sub_pitch_conf = self.raw.sub_pitch_conf;
         s.onsets = strengths;
+        s.tempo_bpm = r.tempo_bpm;
+        s.tempo_conf = r.tempo_conf;
+        s.half_time = r.half_time;
+        s.beat_phase = r.beat_phase;
+        s.bar_phase = r.bar_phase;
+        s.downbeat_conf = r.downbeat_conf;
+        s.next_beat_at = r.next_beat_at;
         s.time = time;
         s.frame = frame;
         s.silent = silent;

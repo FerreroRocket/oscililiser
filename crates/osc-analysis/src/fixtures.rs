@@ -107,6 +107,7 @@ pub fn all(sample_rate: u32) -> Vec<Fixture> {
     vec![
         click_174(sample_rate),
         jungle_170(sample_rate),
+        halftime_174(sample_rate),
         amen_chopped(sample_rate),
         sub_glide(sample_rate),
         noise_riser(sample_rate),
@@ -332,6 +333,49 @@ pub fn click_174(sample_rate: u32) -> Fixture {
     tr.into_fixture(
         "click_174",
         "174 BPM click track (1.5 kHz clicks on every beat)",
+        Truth {
+            bpm: Some(BPM as f32),
+            first_downbeat: Some(t0),
+            onsets,
+            ..Default::default()
+        },
+    )
+}
+
+/// 174 BPM half-time groove, 16 bars: kick on 1, snare on 3, hats on every 8th. The groove is felt
+/// at 87 BPM, but the tactus (what the beat clock should report) is 174, with `half_time` set.
+pub fn halftime_174(sample_rate: u32) -> Fixture {
+    const BPM: f64 = 174.0;
+    let t0 = 0.3;
+    let bars = 16;
+    let len = t0 + bars as f64 * 4.0 * beat_s(BPM);
+    let mut tr = Track::new(sample_rate, len);
+    let mut rng = Rng::new(0x4a1f_0174);
+    let mut onsets = Vec::new();
+    place_bars(
+        &mut tr,
+        &mut rng,
+        t0,
+        BPM,
+        bars,
+        |_| {
+            let mut v = vec![
+                (0.0, EventKind::Kick, 0.9),
+                (8.0, EventKind::Snare, 0.9),
+                (11.0, EventKind::Kick, 0.6),
+            ];
+            for i in (2..16).step_by(2) {
+                if i != 8 {
+                    v.push((i as f64, EventKind::Hat, 0.35));
+                }
+            }
+            v
+        },
+        &mut onsets,
+    );
+    tr.into_fixture(
+        "halftime_174",
+        "174 BPM half-time: kick on 1, snare on 3, 8th hats",
         Truth {
             bpm: Some(BPM as f32),
             first_downbeat: Some(t0),

@@ -723,3 +723,168 @@ fn sample_rate_does_not_change_the_result() {
         );
     }
 }
+
+// ------------------------------------------------------------------------------------------ rhythm
+
+/// Beats the clock produced: every wrap of `beat_phase`, dated back to phase 0.
+fn clock_beats(r: &Run, after: f64) -> Vec<f64> {
+    r.states
+        .windows(2)
+        .filter(|w| w[1].tempo_bpm > 0.0 && w[1].beat_phase < w[0].beat_phase - 0.5)
+        .map(|w| w[1].time - f64::from(w[1].beat_phase) * 60.0 / f64::from(w[1].tempo_bpm))
+        .filter(|&t| t >= after)
+        .collect()
+}
+
+/// Bar starts the clock produced: wraps of `bar_phase`.
+fn clock_bars(r: &Run, after: f64) -> Vec<f64> {
+    r.states
+        .windows(2)
+        .filter(|w| w[1].tempo_bpm > 0.0 && w[1].bar_phase < w[0].bar_phase - 0.5)
+        .map(|w| w[1].time - f64::from(w[1].bar_phase) * 240.0 / f64::from(w[1].tempo_bpm))
+        .filter(|&t| t >= after)
+        .collect()
+}
+
+fn truth_grid(fx: &Fixture, every_beats: f64, after: f64) -> Vec<f64> {
+    let t0 = fx.truth.first_downbeat.unwrap();
+    let p = 60.0 / f64::from(fx.truth.bpm.unwrap()) * every_beats;
+    let end = fx.samples.len() as f64 / 2.0 / f64::from(fx.sample_rate);
+    (0..)
+        .map(|k| t0 + k as f64 * p)
+        .skip_while(|&t| t < after)
+        .take_while(|&t| t < end - 0.1)
+        .collect()
+}
+
+fn f_measure(est: &[f64], truth: &[f64], tol: f64) -> f64 {
+    let (tp, fp, fn_, _) = match_times(est, truth, tol);
+    2.0 * tp as f64 / (2 * tp + fp + fn_).max(1) as f64
+}
+
+/// Tempo, beats, downbeats and half-time on every fixture with a beat (PLAN §2.3 Rhythm).
+#[test]
+fn beat_clock_locks_to_fixtures() {
+    // (fixture, bar-start F minimum (None: no downbeat evidence), half_time expected)
+    let specs: [(&str, Option<f64>, bool); 5] = [
+        ("click_174", None, false),
+        ("jungle_170", Some(0.9), false),
+        ("halftime_174", Some(0.9), true),
+        ("amen_chopped", Some(0.9), false),
+        ("silence_drop", Some(0.9), false),
+    ];
+    let fxs = fixtures::all(48_000);
+    let mut failures = Vec::new();
+    for (name, bar_min, half) in specs {
+        let fx = fxs.iter().find(|f| f.name == name).unwrap();
+        let r = run(fx);
+        let bpm = fx.truth.bpm.unwrap();
+        let settled: Vec<&MusicState> = r.states.iter().filter(|s| s.time >= 8.0).collect();
+        let mut tempi: Vec<f32> = settled.iter().map(|s| s.tempo_bpm).collect();
+        tempi.sort_by(f32::total_cmp);
+        let median = tempi[tempi.len() / 2];
+        let beat_f = f_measure(&clock_beats(&r, 5.0), &truth_grid(fx, 1.0, 5.0), 0.07);
+        let bar_f = f_measure(&clock_bars(&r, 8.0), &truth_grid(fx, 4.0, 8.0), 0.07);
+        let half_share =
+            settled.iter().filter(|s| s.half_time).count() as f64 / settled.len() as f64;
+        let line = format!(
+            "{name}: tempo {median:.2} (truth {bpm}), beat F {beat_f:.3}, bar F {bar_f:.3}, half_time {:.0} %",
+            100.0 * half_share
+        );
+        println!("{line}");
+        let half_ok = if half {
+            half_share >= 0.8
+        } else {
+            half_share <= 0.1
+        };
+        if (median - bpm).abs() > 1.0
+            || beat_f < 0.95
+            || bar_min.is_some_and(|m| bar_f < m)
+            || !half_ok
+        {
+            failures.push(line);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "rhythm specs failed:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Through the two silent bars of `silence_drop` the clock keeps running (flywheel) with falling
+/// confidence, and the drop lands on its beats without re-locking.
+#[test]
+fn beat_clock_flywheels_through_silence() {
+    let fx = fixtures::silence_drop(48_000);
+    let r = run(&fx);
+    let silence = fx
+        .truth
+        .events
+        .iter()
+        .find(|e| e.kind == EventKind::Silence)
+        .unwrap()
+        .time;
+    let drop = fx
+        .truth
+        .events
+        .iter()
+        .find(|e| e.kind == EventKind::Resume)
+        .unwrap()
+        .time;
+    let at = |t: f64| r.states.iter().find(|s| s.time >= t).unwrap();
+    let (before, end_of_gap) = (at(silence - 0.05), at(drop - 0.02));
+    assert!(end_of_gap.tempo_bpm > 0.0, "clock stopped in the silence");
+    assert!(
+        end_of_gap.tempo_conf < before.tempo_conf,
+        "confidence should decay in the silence: {} → {}",
+        before.tempo_conf,
+        end_of_gap.tempo_conf
+    );
+    // Beats predicted inside the silence and the first bar of the drop are on the grid.
+    let est: Vec<f64> = clock_beats(&r, silence)
+        .into_iter()
+        .filter(|&t| t < drop + 1.4)
+        .collect();
+    let truth: Vec<f64> = truth_grid(&fx, 1.0, silence)
+        .into_iter()
+        .filter(|&t| t < drop + 1.4)
+        .collect();
+    let f = f_measure(&est, &truth, 0.04);
+    assert!(
+        f >= 0.95,
+        "flywheel beats F {f:.3} (±40 ms)\nest {est:?}\ntruth {truth:?}"
+    );
+}
+
+/// `next_beat_at` is a prediction: always ahead of `time`, and on a true beat.
+#[test]
+fn next_beat_at_predicts_the_beat() {
+    let fx = fixtures::amen_chopped(48_000);
+    let r = run(&fx);
+    let grid = truth_grid(&fx, 1.0, 0.0);
+    let settled: Vec<&MusicState> = r.states.iter().filter(|s| s.time >= 8.0).collect();
+    let mut ok = 0;
+    for s in &settled {
+        assert!(
+            s.next_beat_at >= s.time,
+            "next_beat_at {} < time {}",
+            s.next_beat_at,
+            s.time
+        );
+        assert!(s.next_beat_at - s.time <= 60.0 / f64::from(s.tempo_bpm) + 1e-6);
+        let err = grid
+            .iter()
+            .map(|g| (g - s.next_beat_at).abs())
+            .fold(f64::INFINITY, f64::min);
+        if err <= 0.03 {
+            ok += 1;
+        }
+    }
+    let share = ok as f64 / settled.len() as f64;
+    assert!(
+        share >= 0.95,
+        "next_beat_at within ±30 ms of a true beat on {:.1} % of hops",
+        100.0 * share
+    );
+}

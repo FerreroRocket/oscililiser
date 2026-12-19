@@ -215,6 +215,29 @@ pub struct TempoConfig {
     pub priors: Vec<TempoPrior>,
     /// How much better a ×2/÷2 hypothesis must score before the tempo switches octave. Ratio ≥ 1.
     pub octave_switch_ratio: f32,
+    /// Double-tempo preference: when twice the best tempo is in range and scores at least this fraction
+    /// of the best, the double wins. A half-time groove is reported at its tactus (with `half_time`),
+    /// not at half tempo. 0..1 (1 = off).
+    pub double_preference: f32,
+    /// A challenger must win this many consecutive estimates before the tempo switches to it.
+    pub octave_hold_updates: u32,
+    /// How often the tempo is re-estimated. Seconds.
+    pub update_every_s: f32,
+    /// Tempo memory: each estimate's scores are averaged over this time constant (weighted by the
+    /// estimate's confidence) before the best tempo is picked. Seconds.
+    pub memory_s: f32,
+    /// A prior's weight fades to zero over this distance outside its range. BPM.
+    pub prior_margin_bpm: f32,
+    /// Below this estimator confidence (0..1) the tempo holds instead of updating.
+    pub min_conf: f32,
+    /// Onset-envelope autocorrelation (comb average at the best tempo, −1..1) that counts as fully
+    /// periodic. Below it the estimator's confidence scales down, so a sparse intro or a build-up's
+    /// noise counts for little in the tempo memory.
+    pub full_periodicity: f32,
+    /// Onset-envelope weight of the kick, snare, hat and broadband detection functions.
+    pub envelope_weights: [f32; 4],
+    /// Delay of the onset envelope behind the music (detection lag). Seconds.
+    pub envelope_lag_s: f32,
 }
 
 /// `[analysis.pll]`
@@ -231,6 +254,18 @@ pub struct PllConfig {
     pub flywheel_decay_s: f32,
     /// Beats per bar.
     pub beats_per_bar: u32,
+    /// Envelope history folded to find the beat phase when the tempo is first found or changes octave. Seconds.
+    pub acquire_s: f32,
+    /// Weight of hat and broadband onsets in the PLL, relative to kicks and snares (1). 0..1.
+    pub hat_weight: f32,
+    /// Memory of the downbeat templates' kick/snare evidence. Bars.
+    pub downbeat_memory_bars: f32,
+    /// Weight of a snare (relative to a kick, 1) as evidence of where the beat is: the backbeat is
+    /// the most reliable beat marker, while off-beat basslines read as kicks. ≥ 0.
+    pub snare_beat_weight: f32,
+    /// The clock shifts by half a beat when kick/snare evidence on the half-beat beats the evidence
+    /// on the beat by this ratio. Ratio > 1.
+    pub offbeat_switch_ratio: f32,
 }
 
 /// `[analysis.character]`
@@ -496,8 +531,14 @@ impl Config {
         if a.tempo.min_bpm <= 0.0 || a.tempo.min_bpm >= a.tempo.max_bpm {
             errs.push("analysis.tempo: need 0 < min_bpm < max_bpm".into());
         }
-        if a.pll.beats_per_bar == 0 {
-            errs.push("analysis.pll.beats_per_bar must be ≥ 1".into());
+        if a.tempo.update_every_s <= 0.0 || a.tempo.octave_hold_updates == 0 {
+            errs.push("analysis.tempo: need update_every_s > 0 and octave_hold_updates ≥ 1".into());
+        }
+        if a.pll.beats_per_bar != 4 {
+            errs.push(
+                "analysis.pll.beats_per_bar: only 4 is supported (the downbeat templates are 4/4)"
+                    .into(),
+            );
         }
         let f = &self.flash;
         if f.max_per_second <= 0.0 {

@@ -303,6 +303,17 @@ impl OnsetDetector {
         (odf, shares)
     }
 
+    /// Onset envelope of the latest frame for tempo estimation: each stream's detection value over its
+    /// typical peak (`strength_percentile`), capped at 2, weighted by `weights`. ≥ 0.
+    pub(crate) fn envelope(&self, weights: &[f32; 4]) -> f32 {
+        self.streams
+            .iter()
+            .zip(self.last_odf)
+            .zip(weights)
+            .map(|((st, x), w)| w * (x / st.strength.hi().max(1e-6)).min(2.0))
+            .sum()
+    }
+
     /// Process the frame just analysed by `spec`, which ends at stream time `time`.
     /// `learn` is false during silence. Pushes onsets (for the *previous* frame) into `out`
     /// and returns the continuous strengths of this frame.

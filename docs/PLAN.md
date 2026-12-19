@@ -85,6 +85,31 @@ and `delta = fast − slow`, which flags "something new happening". This one pat
   Prefer 160–180 for DnB and jungle, 125–150 for rave and hardcore. Resolve 85↔170 halving and doubling explicitly; jungle is often *felt* at half time.
 - `beat_phase` (0..1) and `bar_phase` (0..1) from a PLL that locks to kick and snare onsets. It keeps running through breakdowns (flywheel) with decaying confidence.
 - `downbeat_conf`: kick-on-1 plus snare-on-2/4 template (also the half-time jungle template).
+  *As built (Phase 3, `rhythm.rs`):* the onset envelope is each stream's ODF over its typical peak,
+  weighted (`envelope_weights`). Every `update_every_s` its autocorrelation over `window_s` is scored by
+  a comb (lags L..4L) across `min_bpm..max_bpm` in 0.05 BPM steps, times the genre priors. Estimator
+  confidence = peakiness × periodicity (comb value / `full_periodicity`), so a sparse intro or a
+  build-up's noise counts for little. Scores go into a **tempo memory** (confidence-weighted average
+  over `memory_s`), and the best tempo is picked from the memory. Explicit octave handling: the double
+  of the best wins when it scores ≥ `double_preference` of the best (a half-time groove reports its
+  tactus with `half_time`, not half tempo), and any other octave or unrelated tempo must beat the
+  current one by `octave_switch_ratio` for `octave_hold_updates` estimates. The PLL acquires its phase by
+  folding `acquire_s` of envelope over the period, then each kick/snare (hats at `hat_weight`) within
+  `capture_window` corrects phase and period. A **half-beat hypothesis** runs beside it: kick/snare
+  evidence on the beat vs on the half-beat (snares weighted `snare_beat_weight`). When the off-beat wins
+  by `offbeat_switch_ratio`, the clock shifts half a period. Without this, an off-beat bassline read as
+  kicks (Orbital – Halcyon) holds the PLL on the off-beat, since the true beats sit outside its capture
+  window. While nothing locks, the clock flywheels and its lock decays with `flywheel_decay_s`;
+  `tempo_conf` = √(estimator confidence × lock). Downbeats: kicks/snares within 0.12 beat of a beat
+  accumulate per bar position (decaying over `downbeat_memory_bars`), and the standard and half-time
+  templates (half-time scaled by 0.7, since a standard bar with a weak 2 or 4 looks half-time) are
+  scored at each offset with 1.25× hysteresis. `beats_per_bar` must be 4.
+  *Results (`osc-lab eval`):* every fixture is within ±0.15 BPM with beat F ≥ 0.98; `halftime_174`
+  reads 174 with `half_time`. On the 7 reference tracks: 7/7 within ±1 BPM (median error ≤ 0.12),
+  no octave errors, mean beat F 0.90 against a fitted reference grid (no annotated downbeats yet).
+  Known limits: the first ~20 s while the tempo memory fills, and on 8th-note drum patterns the
+  on/off-beat choice is ambiguous to both the tracker and the fitted reference (Out of Space 25–65 s).
+  The estimate costs ~3 ms every 0.5 s on the analysis thread (mean per hop 37 → 70 µs).
 
 **Character (the user-specified "feel" parameters)**
 - `jitter` (0..1), "it feels jittery". Combines:

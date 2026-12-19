@@ -67,7 +67,7 @@ fn write_raw(path: &Path, run: &Run) -> Result<()> {
         write!(out, ",db_{}", b.name())?;
     }
     out.push_str(
-        ",onset_gain_db,lufs,width,centroid_hz,rolloff_hz,flatness,sub_pitch_hz,sub_pitch_conf\n",
+        ",onset_envelope,onset_gain_db,lufs,width,centroid_hz,rolloff_hz,flatness,sub_pitch_hz,sub_pitch_conf\n",
     );
     for (row, r) in run.rows.iter().zip(&run.raw) {
         write!(out, "{:.4}", row[t])?;
@@ -84,7 +84,8 @@ fn write_raw(path: &Path, run: &Run) -> Result<()> {
         }
         writeln!(
             out,
-            ",{:.2},{:.2},{:.4},{:.1},{:.1},{:.4},{:.2},{:.3}",
+            ",{:.4},{:.2},{:.2},{:.4},{:.1},{:.1},{:.4},{:.2},{:.3}",
+            r.onset_envelope,
             r.onset_gain_db,
             r.loudness_lufs,
             r.width,
