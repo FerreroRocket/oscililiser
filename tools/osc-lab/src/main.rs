@@ -7,6 +7,7 @@
 mod analyze;
 mod annotation;
 mod eval;
+mod eval_character;
 mod labels;
 mod plot;
 mod wav;
@@ -94,6 +95,15 @@ enum Cmd {
         /// Sample rate. Hz.
         #[arg(long, default_value_t = 48_000)]
         sample_rate: u32,
+    },
+    /// Score Phase 4 (sections, drops, jitter/flow/harshness) against the annotations.
+    EvalCharacter {
+        /// Annotation folder.
+        #[arg(long, default_value = "testdata/annotations")]
+        annotations: PathBuf,
+        /// Audio folder.
+        #[arg(long, default_value = "testdata/tracks")]
+        tracks: PathBuf,
     },
 }
 
@@ -229,6 +239,13 @@ fn import_labels(
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::EvalCharacter {
+            annotations,
+            tracks,
+        } => {
+            let config = load_config(cli.config.as_deref())?;
+            eval_character::eval_character(&config, &annotations, &tracks)
+        }
         Cmd::Analyze {
             wav,
             out,
