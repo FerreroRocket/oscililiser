@@ -1,3 +1,734 @@
-//! PURE director: a stream of `MusicState` in, `SceneParams` out (what the visuals should do).
+//! PURE director: a stream of `MusicState` in, `SceneParams` out (what the visuals should do). PLAN §3.3.
 //!
-//! Phase 0 skeleton; moods, dynamics budgeting and the `FlashLimiter` arrive in Phase 6.
+//! Call [`Director::direct`] (or the free function [`direct`]) once per rendered frame with the latest
+//! analyser state, the events that arrived since the previous frame, the frame's stream time and `dt`.
+//! The Director is deterministic: it reads no clock and uses no randomness beyond seeds derived from
+//! its inputs, so identical input sequences give identical `SceneParams` (CLAUDE.md rule 2).
+//!
+//! What it does:
+//! - **Moods** ([`MoodWeights`]): FlowScope, JitterZigzag, HarshAcid, Calm and Drop, crossfaded from
+//!   `flow`, `jitter`, `harshness` and `section` over `director.mood_crossfade_s`. A drop snaps in at once.
+//! - **Dynamics budgeting**: breakdowns and build-ups run at `director.calm_master` brightness with a
+//!   tension shimmer, grooves at `groove_master`, drops at full, so the drop has contrast to hit against.
+//! - **Confidence gating**: when `tempo_conf` is low the beat clock's `lock` fades to 0 and beat-locked
+//!   flashes give way to purely reactive ones.
+//! - **Springs**: every continuous visual parameter is smoothed by a critically damped spring whose
+//!   stiffness comes from `[director.springs]`.
+//! - **Strobe**: all flashes are requested from the one [`FlashLimiter`] (CLAUDE.md rule 6); its output is
+//!   the only thing ever written to `SceneParams::strobe.level`.
+
+pub mod beat;
+pub mod flash;
+pub mod spring;
+
+use osc_core::config::{DirectorConfig, FlashConfig, Palettes, RenderConfig};
+use osc_core::scene::{
+    BassBody, Beam, Echo, Harsh, Lasers, Lissajous, MoodWeights, Phosphor, Post, Scope, Spawn,
+    SpawnKind, Strobe, Zigzag,
+};
+use osc_core::{
+    Band, Config, Event, EventKind, MusicState, Palette, PaletteColors, SceneParams, Section,
+};
+
+pub use flash::{FlashLimiter, FlashRequest};
+use spring::SpringBank;
+
+/// Runtime switches the app changes without touching the config (hotkeys, tray, display mode).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Controls {
+    /// Active palette.
+    pub palette: Palette,
+    /// Runtime strobe toggle. ANDed with `config.flash.strobe_enabled`; either one off means no flashes.
+    pub strobe_enabled: bool,
+    /// Edge mode: flashes only the frame strips, and `display.edge.intensity_cap` caps the master.
+    pub edge_mode: bool,
+    /// Fraction of the screen the edge strips cover (for the FlashLimiter's large-area rule). 0..1.
+    pub edge_area: f32,
+}
+
+/// The Director's memory between frames.
+#[derive(Debug, Clone)]
+pub struct Director {
+    cfg: DirectorConfig,
+    flash_cfg: FlashConfig,
+    palettes: Palettes,
+    render: RenderConfig,
+    beats_per_bar: u32,
+    sub_min_conf: f32,
+    edge_cap: f32,
+    controls: Controls,
+    limiter: FlashLimiter,
+    /// Current mood weights: flow, jitter, harsh, calm, drop.
+    moods: [f32; 5],
+    springs: SpringBank,
+    drop_impulse: f32,
+    kick_impulse: f32,
+    snare_impulse: f32,
+    hat_impulse: f32,
+    /// Seconds since the ghosts were told to shatter; negative = not shattering.
+    shatter_age: f32,
+    novelty_armed: bool,
+    last_time: Option<f64>,
+    last_bar_phase: f32,
+    master_last: f32,
+    started: bool,
+}
+
+/// Free-function form of [`Director::direct`] (the `osc_director::direct` the core docs refer to).
+pub fn direct(
+    director: &mut Director,
+    state: &MusicState,
+    events: &[Event],
+    time: f64,
+    dt: f32,
+) -> SceneParams {
+    director.direct(state, events, time, dt)
+}
+
+const MOOD_JITTER: usize = 1;
+const MOOD_CALM: usize = 3;
+const MOOD_DROP: usize = 4;
+
+/// How long a shatter takes to complete, and when the ghosts re-form. Seconds.
+const SHATTER_RISE_S: f32 = 0.6;
+const SHATTER_HOLD_S: f32 = 1.6;
+
+impl Director {
+    /// A Director for this config, with controls taken from it (palette, strobe on, not edge mode).
+    pub fn new(config: &Config) -> Director {
+        let controls = Controls {
+            palette: config.director.palette,
+            strobe_enabled: true,
+            edge_mode: false,
+            edge_area: 0.1,
+        };
+        Director {
+            cfg: config.director.clone(),
+            flash_cfg: config.flash.clone(),
+            palettes: config.palettes.clone(),
+            render: config.render.clone(),
+            beats_per_bar: config.analysis.pll.beats_per_bar.max(1),
+            sub_min_conf: config.analysis.sub_pitch.min_conf,
+            edge_cap: config.display.edge.intensity_cap,
+            controls,
+            limiter: FlashLimiter::new(&config.flash, config.director.flash_decay_s),
+            moods: [1.0, 0.0, 0.0, 0.0, 0.0],
+            springs: SpringBank::default(),
+            drop_impulse: 0.0,
+            kick_impulse: 0.0,
+            snare_impulse: 0.0,
+            hat_impulse: 0.0,
+            shatter_age: -1.0,
+            novelty_armed: true,
+            last_time: None,
+            last_bar_phase: 0.0,
+            master_last: 0.0,
+            started: false,
+        }
+    }
+
+    /// Apply a new config (hot reload). Keeps smoothing state and the FlashLimiter's rate window.
+    pub fn set_config(&mut self, config: &Config) {
+        self.cfg = config.director.clone();
+        self.flash_cfg = config.flash.clone();
+        self.palettes = config.palettes.clone();
+        self.render = config.render.clone();
+        self.beats_per_bar = config.analysis.pll.beats_per_bar.max(1);
+        self.sub_min_conf = config.analysis.sub_pitch.min_conf;
+        self.edge_cap = config.display.edge.intensity_cap;
+        self.limiter
+            .set_config(&config.flash, config.director.flash_decay_s);
+    }
+
+    /// Current runtime controls.
+    pub fn controls(&self) -> Controls {
+        self.controls
+    }
+
+    /// Change runtime controls (palette hotkey, strobe toggle, display mode).
+    pub fn set_controls(&mut self, controls: Controls) {
+        self.controls = controls;
+    }
+
+    /// Forget all memory (e.g. on a seek). Config and controls are kept.
+    pub fn reset(&mut self) {
+        let controls = self.controls;
+        let mut fresh = Director {
+            cfg: self.cfg.clone(),
+            flash_cfg: self.flash_cfg.clone(),
+            palettes: self.palettes.clone(),
+            render: self.render.clone(),
+            beats_per_bar: self.beats_per_bar,
+            sub_min_conf: self.sub_min_conf,
+            edge_cap: self.edge_cap,
+            controls,
+            limiter: FlashLimiter::new(&self.flash_cfg, self.cfg.flash_decay_s),
+            moods: [1.0, 0.0, 0.0, 0.0, 0.0],
+            springs: SpringBank::default(),
+            drop_impulse: 0.0,
+            kick_impulse: 0.0,
+            snare_impulse: 0.0,
+            hat_impulse: 0.0,
+            shatter_age: -1.0,
+            novelty_armed: true,
+            last_time: None,
+            last_bar_phase: 0.0,
+            master_last: 0.0,
+            started: false,
+        };
+        std::mem::swap(self, &mut fresh);
+    }
+
+    /// One frame.
+    ///
+    /// - `state`: the latest `MusicState` (may be the same as last frame's).
+    /// - `events`: events that arrived since the previous call (each delivered once).
+    /// - `time`: the stream time this frame shows, after latency compensation. Seconds.
+    /// - `dt`: time since the previous frame. Seconds.
+    pub fn direct(
+        &mut self,
+        state: &MusicState,
+        events: &[Event],
+        time: f64,
+        dt: f32,
+    ) -> SceneParams {
+        if self.last_time.is_some_and(|t| time < t) {
+            self.reset();
+        }
+        self.last_time = Some(time);
+        let dt = if dt.is_finite() {
+            dt.clamp(0.0, 0.5)
+        } else {
+            0.0
+        };
+        let c = self.cfg.clone();
+        let s = sanitize(state);
+
+        // ------------------------------------------------------------------ beat clock
+        let beat = beat::clock(&s, time, c.beat_lock_min_conf, self.beats_per_bar);
+
+        // ------------------------------------------------------------------ events
+        let mut spawns = Vec::new();
+        let drop_now = self.moods[MOOD_DROP];
+        for e in events {
+            let strength = if e.strength.is_finite() {
+                e.strength.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let seed = seed_for(e);
+            match e.kind {
+                EventKind::Kick => {
+                    self.kick_impulse = self.kick_impulse.max(strength);
+                    if drop_now > 0.5 && beat.lock < 0.5 && strength >= c.kick_flash_min_strength {
+                        self.limiter.request(FlashRequest {
+                            at: e.time,
+                            level: c.beat_flash_level * strength,
+                        });
+                    }
+                    if drop_now > 0.5 && strength > 0.8 {
+                        spawns.push(spawn(SpawnKind::Flare, strength * drop_now, e.time, seed));
+                    }
+                }
+                EventKind::Snare => {
+                    self.snare_impulse = self.snare_impulse.max(strength);
+                    let j = self.moods[MOOD_JITTER];
+                    spawns.push(spawn(
+                        SpawnKind::Zigzag,
+                        strength * (0.4 + 0.6 * j),
+                        e.time,
+                        seed,
+                    ));
+                }
+                EventKind::Hat => {
+                    self.hat_impulse = self.hat_impulse.max(strength);
+                    if strength > 0.25 {
+                        spawns.push(spawn(
+                            SpawnKind::Laser,
+                            strength * (0.35 + 0.65 * (1.0 - self.moods[MOOD_CALM])),
+                            e.time,
+                            seed,
+                        ));
+                    }
+                }
+                EventKind::Onset => {
+                    spawns.push(spawn(SpawnKind::Zigzag, 0.5 * strength, e.time, seed));
+                }
+                EventKind::Crash => {
+                    spawns.push(spawn(SpawnKind::Flare, strength, e.time, seed));
+                }
+                EventKind::DropStart => {
+                    self.drop_impulse = 1.0;
+                    let at = snap_to_beat(e.time, &beat);
+                    self.limiter.request(FlashRequest {
+                        at,
+                        level: c.drop_flash_level * strength.max(0.6),
+                    });
+                    spawns.push(spawn(SpawnKind::Flare, 1.0, at, seed));
+                }
+                EventKind::SubReturn => {
+                    self.drop_impulse = self.drop_impulse.max(0.8);
+                    let at = snap_to_beat(e.time, &beat);
+                    self.limiter.request(FlashRequest {
+                        at,
+                        level: 0.8 * c.drop_flash_level * strength.max(0.6),
+                    });
+                }
+                EventKind::SectionChange { .. } => {
+                    if self.shatter_age < 0.0 || self.shatter_age > SHATTER_RISE_S {
+                        self.shatter_age = 0.0;
+                        spawns.push(spawn(SpawnKind::ShatterGhosts, 1.0, e.time, seed));
+                    }
+                }
+                EventKind::BreakdownStart
+                | EventKind::BuildUpStart
+                | EventKind::Silence
+                | EventKind::Resume => {}
+            }
+        }
+
+        // Novelty spikes shatter the ghosts too (with hysteresis).
+        if self.novelty_armed && s.novelty.delta > c.shatter_novelty {
+            self.novelty_armed = false;
+            if self.shatter_age < 0.0 || self.shatter_age > SHATTER_RISE_S {
+                self.shatter_age = 0.0;
+                spawns.push(spawn(
+                    SpawnKind::ShatterGhosts,
+                    s.novelty.delta.clamp(0.0, 1.0),
+                    time,
+                    (s.frame as u32) ^ 0x5eed,
+                ));
+            }
+        } else if s.novelty.delta < 0.5 * c.shatter_novelty {
+            self.novelty_armed = true;
+        }
+
+        // ------------------------------------------------------------------ impulses
+        self.drop_impulse *= decay(dt, 2.0);
+        self.kick_impulse = (self.kick_impulse * decay(dt, 0.12)).max(s.onsets.kick);
+        self.snare_impulse = (self.snare_impulse * decay(dt, 0.15)).max(s.onsets.snare);
+        self.hat_impulse = (self.hat_impulse * decay(dt, 0.08)).max(s.onsets.hat);
+        let shatter = if self.shatter_age >= 0.0 {
+            self.shatter_age += dt;
+            if self.shatter_age > SHATTER_HOLD_S {
+                self.shatter_age = -1.0;
+                0.0
+            } else {
+                (self.shatter_age / SHATTER_RISE_S).min(1.0)
+            }
+        } else {
+            0.0
+        };
+
+        // ------------------------------------------------------------------ moods
+        let target = mood_targets(&s, self.drop_impulse);
+        let snap = target[MOOD_DROP] > self.moods[MOOD_DROP] + 0.2;
+        let tau = if snap {
+            0.05
+        } else {
+            (c.mood_crossfade_s / 2.5).max(1e-3)
+        };
+        let k = if self.started {
+            1.0 - decay(dt, tau)
+        } else {
+            1.0
+        };
+        for (m, t) in self.moods.iter_mut().zip(target) {
+            *m += (t - *m) * k;
+        }
+        normalise(&mut self.moods);
+        let [flow_w, jitter_w, harsh_w, calm_w, drop_w] = self.moods;
+        let moods = MoodWeights {
+            flow_scope: flow_w,
+            jitter_zigzag: jitter_w,
+            harsh_acid: harsh_w,
+            calm: calm_w,
+            drop: drop_w,
+        };
+        let shimmer = calm_w * s.tension.fast.clamp(0.0, 1.0);
+
+        // ------------------------------------------------------------------ master (dynamics budget)
+        let mut master_t = calm_w * c.calm_master
+            + drop_w
+            + (flow_w + jitter_w + harsh_w) * c.groove_master
+            + 0.08 * self.drop_impulse;
+        if s.silent {
+            master_t = c.silence_master;
+        }
+        master_t = master_t.clamp(0.0, 1.0);
+        let sp = &c.springs;
+        let mut b = self.springs.frame(dt);
+        // Rise fast, fall slowly; a drop hits at once.
+        let master_omega = if snap {
+            0.0
+        } else if master_t > self.master_last {
+            sp.lasers
+        } else {
+            sp.glow
+        };
+        let mut master = b.go(master_t, master_omega).clamp(0.0, 1.0);
+        self.master_last = master;
+        if self.controls.edge_mode {
+            master = master.min(self.edge_cap.clamp(0.0, 1.0));
+        }
+
+        // ------------------------------------------------------------------ colours
+        let base = *self.palettes.get(self.controls.palette);
+        let hue_shift_t = (0.8 * (harsh_w + 0.3 * s.harshness.fast)).clamp(0.0, 1.0);
+        let hue_shift = b.go(hue_shift_t, sp.color);
+        let colors = PaletteColors {
+            beam: b.go3(lerp3(base.beam, base.accent, 0.6 * hue_shift), sp.color),
+            flash_tint: b.go3(base.flash_tint, sp.color),
+            accent: b.go3(base.accent, sp.color),
+            strobe: b.go3(base.strobe, sp.color),
+            background: b.go3(base.background, sp.color),
+        };
+
+        // ------------------------------------------------------------------ elements
+        let r = &self.render;
+        let flow_slow = s.flow.slow.clamp(0.0, 1.0);
+        let jitter_slow = s.jitter.slow.clamp(0.0, 1.0);
+        let harsh_slow = s.harshness.slow.clamp(0.0, 1.0);
+
+        let tau_slow_t = (lerp(
+            r.phosphor_tau_slow_min,
+            r.phosphor_tau_slow_max,
+            0.7 * flow_slow + 0.3 * flow_w,
+        ) * (1.0 - 0.5 * jitter_w))
+            .max(r.phosphor_tau_fast);
+        let phosphor = Phosphor {
+            tau_fast: r.phosphor_tau_fast.max(1e-3),
+            tau_slow: b.go(tau_slow_t, sp.glow).max(r.phosphor_tau_fast.max(1e-3)),
+            slow_mix: b
+                .go(r.phosphor_slow_mix * (0.6 + 0.8 * flow_w), sp.glow)
+                .clamp(0.0, 1.0),
+        };
+
+        let kick_drop = self.kick_impulse * drop_w;
+        let beam = Beam {
+            width_px: b
+                .go(
+                    r.beam_width_px * (1.0 + 0.4 * drop_w + 0.6 * kick_drop),
+                    sp.bass_body,
+                )
+                .max(0.1),
+            k: r.beam_k.max(0.0),
+            min_seg_len: r.beam_min_seg_len.max(1e-5),
+            jitter: b
+                .go(
+                    0.5 * jitter_w * s.onsets.broadband.max(self.snare_impulse) + 0.3 * shimmer,
+                    sp.zigzag,
+                )
+                .clamp(0.0, 1.0),
+        };
+
+        let gain = if s.loudness_lufs > -60.0 {
+            10f32.powf((-14.0 - s.loudness_lufs) / 20.0).clamp(0.5, 4.0)
+        } else {
+            1.0
+        };
+        let sub_fast = s.band(Band::Sub).fast.max(0.7 * s.band(Band::Bass).fast);
+        let trigger_hz = if s.sub_pitch_conf >= self.sub_min_conf && s.sub_pitch_hz > 0.0 {
+            s.sub_pitch_hz
+        } else {
+            0.0
+        };
+        let scope = Scope {
+            intensity: b
+                .go(
+                    (0.55 + 0.3 * flow_w + 0.15 * drop_w - 0.15 * jitter_w).clamp(0.2, 1.0),
+                    sp.trace,
+                )
+                .clamp(0.0, 1.0),
+            gain: b.go(0.8 * gain, sp.trace).max(0.0),
+            thickness: b
+                .go(1.0 + 1.5 * sub_fast + 1.0 * self.kick_impulse, sp.bass_body)
+                .max(1.0),
+            trigger_hz,
+            periods: if trigger_hz > 0.0 {
+                (2.0 + 2.0 * flow_slow).round()
+            } else {
+                1.0
+            },
+        };
+
+        let lissajous = Lissajous {
+            intensity: b
+                .go(0.15 + 0.6 * flow_w + 0.3 * calm_w, sp.trace)
+                .clamp(0.0, 1.0),
+            scale: b.go(0.55 * gain.min(2.0), sp.trace).max(0.0),
+            rotation: std::f32::consts::FRAC_PI_4
+                + b.go(0.15 * (s.stereo_width.slow - 0.5), sp.glow),
+        };
+
+        let zigzag = Zigzag {
+            intensity: b
+                .go(
+                    0.2 + jitter_w + 0.3 * drop_w + 0.3 * self.snare_impulse,
+                    sp.zigzag,
+                )
+                .clamp(0.0, 1.0),
+            amplitude: b
+                .go(0.04 + 0.16 * jitter_slow + 0.05 * drop_w, sp.zigzag)
+                .max(0.0),
+            density: b.go(3.0 + 9.0 * jitter_slow, sp.zigzag).max(1.0),
+            sharpness: b.go(0.2 + 0.8 * harsh_slow, sp.zigzag).clamp(0.0, 1.0),
+            decay: b.go(0.35 - 0.2 * jitter_slow, sp.zigzag).max(0.02),
+        };
+
+        let presence = s.band(Band::Presence).fast.max(s.band(Band::Air).fast);
+        let presence_slow = s.band(Band::Presence).slow.clamp(0.0, 1.0);
+        let lasers = Lasers {
+            intensity: b
+                .go(
+                    0.15 + 0.5 * presence + 0.4 * self.hat_impulse + 0.3 * drop_w + 0.4 * shimmer,
+                    sp.lasers,
+                )
+                .clamp(0.0, 1.0),
+            fan: b
+                .go(0.15 + 1.1 * presence_slow + 0.4 * drop_w, sp.lasers)
+                .max(0.0),
+            count: b
+                .go(1.0 + 7.0 * (0.6 * presence_slow + 0.4 * drop_w), sp.lasers)
+                .max(0.0),
+            haze: b
+                .go(0.25 + 0.4 * drop_w + 0.2 * calm_w, sp.glow)
+                .clamp(0.0, 1.0),
+            decay: b.go(0.08 + 0.12 * flow_w, sp.lasers).max(0.01),
+        };
+
+        let bass_body = BassBody {
+            scale_pulse: b
+                .go(
+                    0.035 * self.kick_impulse * (0.4 + 0.6 * drop_w) + 0.01 * sub_fast,
+                    sp.bass_body,
+                )
+                .clamp(0.0, 0.1),
+            shake: b.go(0.008 * kick_drop, sp.bass_body).clamp(0.0, 0.02),
+            bulge: b
+                .go(0.06 * sub_fast + 0.05 * kick_drop, sp.bass_body)
+                .clamp(0.0, 0.2),
+            chroma_kick: b
+                .go(3.0 * self.kick_impulse * (0.3 + 0.7 * drop_w), sp.bass_body)
+                .max(0.0),
+        };
+
+        let harsh_amount = b.go(harsh_w, sp.zigzag).clamp(0.0, 1.0);
+        let harsh = Harsh {
+            amount: harsh_amount,
+            split: 1.0 + 3.0 * harsh_amount,
+            spread: 0.012 * harsh_amount,
+            hue_shift,
+        };
+
+        let rep = s.repetition.slow.clamp(0.0, 1.0);
+        let echo = Echo {
+            intensity: b
+                .go(0.5 * rep * (1.0 - 0.6 * calm_w), sp.glow)
+                .clamp(0.0, 1.0),
+            ghosts: b.go(4.0 * rep, sp.glow).clamp(0.0, 4.0),
+            shatter,
+        };
+
+        let p = r.post;
+        let post = Post {
+            exposure: (p.exposure * master).max(0.0),
+            bloom: b
+                .go(
+                    p.bloom * (0.8 + 0.5 * drop_w + 0.3 * flow_w + 0.4 * kick_drop),
+                    sp.glow.max(sp.bass_body * 0.5),
+                )
+                .max(0.0),
+            bloom_radius: b
+                .go(p.bloom_radius + 0.25 * flow_w - 0.15 * jitter_w, sp.glow)
+                .clamp(0.0, 1.0),
+            curvature: p.curvature,
+            scanlines: p.scanlines,
+            mask: p.mask,
+            halation: b
+                .go(p.halation * (1.0 + 0.6 * drop_w + 0.3 * flow_w), sp.glow)
+                .max(0.0),
+            vignette: b
+                .go(p.vignette * (1.0 + 0.6 * calm_w), sp.glow)
+                .clamp(0.0, 1.0),
+            grain: b
+                .go(p.grain * (1.0 + 2.0 * harsh_w + 1.5 * shimmer), sp.glow)
+                .max(0.0),
+            chroma_aberration: b
+                .go(p.chroma_aberration * (1.0 + 1.5 * harsh_w), sp.glow)
+                .max(0.0),
+            haze: b
+                .go(p.haze * (1.0 + 1.5 * lasers.intensity * drop_w), sp.glow)
+                .clamp(0.0, 1.0),
+        };
+
+        // ------------------------------------------------------------------ strobe (FlashLimiter only)
+        // Beat-locked: in a drop, flash on each predicted downbeat (the bar phase wrapped this frame).
+        let wrapped = self.started && self.last_bar_phase > 0.75 && beat.bar_phase < 0.25;
+        if wrapped && beat.lock > 0.5 && drop_w > 0.5 {
+            self.limiter.request(FlashRequest {
+                at: time,
+                level: c.beat_flash_level * drop_w,
+            });
+        }
+        self.last_bar_phase = beat.bar_phase;
+        let area = if self.controls.edge_mode {
+            self.controls.edge_area
+        } else {
+            1.0
+        };
+        let level = self.limiter.step(
+            time,
+            dt,
+            self.controls.strobe_enabled,
+            area,
+            flash::luma(colors.strobe),
+        );
+        let strobe = Strobe {
+            level,
+            color: colors.strobe,
+            edge_only: self.controls.edge_mode,
+        };
+
+        self.started = true;
+        SceneParams {
+            time,
+            dt,
+            master,
+            moods,
+            palette: self.controls.palette,
+            colors,
+            beat,
+            phosphor,
+            beam,
+            scope,
+            lissajous,
+            zigzag,
+            lasers,
+            strobe,
+            bass_body,
+            harsh,
+            echo,
+            post,
+            spawns,
+        }
+    }
+}
+
+/// Mood targets `[flow, jitter, harsh, calm, drop]`, summing to 1.
+fn mood_targets(s: &MusicState, drop_impulse: f32) -> [f32; 5] {
+    let mut calm: f32 = if s.silent {
+        1.0
+    } else {
+        match s.section {
+            Section::Breakdown => 0.8,
+            Section::BuildUp => 0.6,
+            Section::Intro => 0.45,
+            Section::Outro => 0.5,
+            Section::Groove | Section::Drop => 0.0,
+        }
+    };
+    let drop_t = if s.section == Section::Drop && !s.silent {
+        1.0f32
+    } else {
+        0.0
+    }
+    .max(drop_impulse)
+    .clamp(0.0, 1.0);
+    calm *= 1.0 - drop_t;
+    let drop = 0.6 * drop_t;
+    let share = (1.0 - drop - calm).max(0.0);
+    let f = s.flow.slow.clamp(0.0, 1.0) + 0.15; // with no analysis, the scope leads
+    let j = s.jitter.slow.clamp(0.0, 1.0);
+    let h = s.harshness.slow.clamp(0.0, 1.0);
+    let sum = f + j + h;
+    let mut t = [
+        share * f / sum,
+        share * j / sum,
+        share * h / sum,
+        calm,
+        drop,
+    ];
+    normalise(&mut t);
+    t
+}
+
+fn normalise(w: &mut [f32; 5]) {
+    for x in w.iter_mut() {
+        if !x.is_finite() || *x < 0.0 {
+            *x = 0.0;
+        }
+    }
+    let sum: f32 = w.iter().sum();
+    if sum > 1e-6 {
+        for x in w.iter_mut() {
+            *x /= sum;
+        }
+    } else {
+        *w = [1.0, 0.0, 0.0, 0.0, 0.0];
+    }
+}
+
+/// Replace non-finite numbers so nothing downstream can go NaN.
+fn sanitize(s: &MusicState) -> MusicState {
+    let mut row = Vec::with_capacity(96);
+    s.write_row(&mut row);
+    for x in row.iter_mut() {
+        if !x.is_finite() {
+            *x = 0.0;
+        }
+    }
+    MusicState::from_row(&row).unwrap_or_default()
+}
+
+/// Snap an event to the nearest predicted beat when the clock is locked and the beat is close.
+fn snap_to_beat(t: f64, beat: &osc_core::scene::BeatClock) -> f64 {
+    if beat.lock < 0.5 || beat.next_beat_at <= 0.0 {
+        return t;
+    }
+    let p = beat.beat_period as f64;
+    let k = ((t - beat.next_beat_at) / p).round();
+    let nearest = beat.next_beat_at + k * p;
+    if (nearest - t).abs() <= 0.25 * p {
+        nearest
+    } else {
+        t
+    }
+}
+
+fn decay(dt: f32, tau: f32) -> f32 {
+    (-dt / tau.max(1e-4)).exp()
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [
+        lerp(a[0], b[0], t),
+        lerp(a[1], b[1], t),
+        lerp(a[2], b[2], t),
+    ]
+}
+
+fn spawn(kind: SpawnKind, strength: f32, at: f64, seed: u32) -> Spawn {
+    Spawn {
+        kind,
+        strength: strength.clamp(0.0, 1.0),
+        at,
+        seed,
+    }
+}
+
+/// Deterministic per-event seed (splitmix64 of kind and time).
+fn seed_for(e: &Event) -> u32 {
+    let mut z = e.time.to_bits() ^ ((e.kind.lane() as u64) << 56);
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (z ^ (z >> 31)) as u32
+}
+
+#[cfg(test)]
+mod tests;

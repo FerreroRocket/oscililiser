@@ -306,6 +306,20 @@ pub struct DirectorConfig {
     pub beat_lock_min_conf: f32,
     /// Master brightness during breakdowns / build-ups (dynamics budgeting). 0..1.
     pub calm_master: f32,
+    /// Master brightness in a steady groove (drops get 1.0). 0..1.
+    pub groove_master: f32,
+    /// Master brightness while the input is silent. 0..1.
+    pub silence_master: f32,
+    /// Strobe flash decay time constant. Seconds.
+    pub flash_decay_s: f32,
+    /// Requested strobe level when a drop lands (`DropStart`), before the `FlashLimiter`. 0..1.
+    pub drop_flash_level: f32,
+    /// Requested strobe level on beat-locked downbeats during a drop, before the `FlashLimiter`. 0..1.
+    pub beat_flash_level: f32,
+    /// When the beat clock is not locked: kicks at least this strong flash during a drop. 0..1 (> 1 disables).
+    pub kick_flash_min_strength: f32,
+    /// `novelty.delta` above which the repetition ghosts shatter. Roughly 0..1.
+    pub shatter_novelty: f32,
     /// Spring stiffness per visual parameter (critically damped). 1/s; higher = snappier.
     pub springs: SpringConfig,
 }
@@ -539,6 +553,25 @@ impl Config {
                 "analysis.pll.beats_per_bar: only 4 is supported (the downbeat templates are 4/4)"
                     .into(),
             );
+        }
+        let d = &self.director;
+        for (name, x) in [
+            ("director.calm_master", d.calm_master),
+            ("director.groove_master", d.groove_master),
+            ("director.silence_master", d.silence_master),
+            ("director.drop_flash_level", d.drop_flash_level),
+            ("director.beat_flash_level", d.beat_flash_level),
+            ("director.beat_lock_min_conf", d.beat_lock_min_conf),
+        ] {
+            if !(0.0..=1.0).contains(&x) {
+                errs.push(format!("{name} must be in 0..1, is {x}"));
+            }
+        }
+        if d.flash_decay_s <= 0.0 {
+            errs.push("director.flash_decay_s must be > 0".into());
+        }
+        if d.mood_crossfade_s < 0.0 {
+            errs.push("director.mood_crossfade_s must be ≥ 0".into());
         }
         let f = &self.flash;
         if f.max_per_second <= 0.0 {

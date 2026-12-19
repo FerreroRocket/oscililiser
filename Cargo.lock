@@ -1773,6 +1773,10 @@ dependencies = [
 [[package]]
 name = "osc-director"
 version = "0.0.1"
+dependencies = [
+ "osc-core",
+ "toml",
+]
 
 [[package]]
 name = "osc-lab"
