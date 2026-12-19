@@ -532,10 +532,17 @@ fn unlocked_tempo_falls_back_to_reactive_flashes() {
 fn seeking_backwards_resets_cleanly() {
     let cfg = config();
     let mut d = Director::new(&cfg);
-    hostile(&mut d, 60.0, 2.0, 11);
-    let p = d.direct(&locked(0.5, Section::Breakdown), &[], 0.5, 1.0 / 60.0);
-    assert_eq!(p.strobe.level, 0.0);
-    check_ranges(&p, &cfg);
+    let before = hostile(&mut d, 60.0, 2.0, 11).last().unwrap().strobe.level;
+    // A seek never starts a flash; an ongoing one fades out under the slew limit.
+    let mut prev = before;
+    for i in 0..60 {
+        let t = 0.5 + i as f64 / 60.0;
+        let p = d.direct(&locked(t, Section::Breakdown), &[], t, 1.0 / 60.0);
+        assert!(p.strobe.level <= prev + 1e-6, "seek raised the strobe");
+        prev = p.strobe.level;
+        check_ranges(&p, &cfg);
+    }
+    assert_eq!(prev, 0.0);
 }
 
 #[test]

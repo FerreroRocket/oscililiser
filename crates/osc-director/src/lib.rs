@@ -108,7 +108,8 @@ impl Director {
             palette: config.director.palette,
             strobe_enabled: true,
             edge_mode: false,
-            edge_area: 0.1,
+            // Must match the CRT shader's edge-strobe mask (crt.wgsl): it lights ≈0.243 of the screen.
+            edge_area: 0.25,
         };
         Director {
             cfg: config.director.clone(),
@@ -182,7 +183,8 @@ impl Director {
             sub_min_conf: self.sub_min_conf,
             edge_cap: self.edge_cap,
             controls,
-            limiter: FlashLimiter::new(&self.flash_cfg, self.cfg.flash_decay_s),
+            // The limiter survives a reset: a seek must never reopen its rate window.
+            limiter: self.limiter.clone(),
             moods: [1.0, 0.0, 0.0, 0.0, 0.0],
             springs: SpringBank::default(),
             drop_impulse: 0.0,
@@ -275,7 +277,7 @@ impl Director {
                             level: c.beat_flash_level * strength,
                         });
                     }
-                    // Flares only in the first bars of a drop, like the strobe, so they don't wash out the glass.
+                    // Kick flares only in the first bars of a drop, like the strobe, so they don't wash out the glass.
                     if drop_now > 0.5 && strength > 0.85 && self.drop_secs_left > 0.0 {
                         spawns.push(spawn(SpawnKind::Flare, strength * drop_now, e.time, seed));
                     }

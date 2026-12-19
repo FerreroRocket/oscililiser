@@ -29,6 +29,21 @@ Branch `phase-6b-elements` = `phase-6a-director` + `phase-5-render` (merged) + t
   track is at most **2 flashes/s** (Breathe and Thunder were at the 3/s limit), and drop flashes land 0–13 ms after the beat.
   It is still worth lengthening the PLL flywheel in Phase 3/4.
 
+- **Independent safety review of the strobe path, and the fixes.** A separate agent reviewed the FlashLimiter and renderer.
+  Everything it found is fixed and has a test:
+  - The rate window now runs on an internal clock of summed frame `dt`. Before, stream time stepping backwards (a seek, or
+    latency compensation) wiped it, which allowed 15 flashes/s. `Director::reset` also keeps the limiter now.
+  - Onsets and slew are measured on the **luminance contribution** (`level × area × luma`), not the level. Before, area or
+    colour changes at a flat level could flicker uncounted.
+  - The edge-strobe area is now 0.25. The shader mask lights ≈0.243 of the screen; it was reported as 0.1.
+  - Config values are sanitised: NaN is the strictest setting, never a panic. The window is closed [t−1 s, t]. The strobe
+    colour is clamped to 0..1 in both the luminance estimate and the shader.
+  - `Config::validate` bounds `render.post` exposure/bloom/halation (≤4) and haze (≤1), so glow can't pulse large areas
+    outside the limiter.
+  - Ghost traces are resampled without repeated points.
+
+  Hybrid results are unchanged: at most 2 flashes/s, and drop flashes land 0–13 ms after the beat.
+
 ## Look
 
 Rendered with real analysis on the actual track (sections from the annotation), software GPU, 960×540:

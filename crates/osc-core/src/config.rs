@@ -578,6 +578,18 @@ impl Config {
         if d.mood_crossfade_s < 0.0 {
             errs.push("director.mood_crossfade_s must be ≥ 0".into());
         }
+        let post = &self.render.post;
+        for (name, x, hi) in [
+            ("render.post.exposure", post.exposure, 4.0),
+            ("render.post.bloom", post.bloom, 4.0),
+            ("render.post.halation", post.halation, 4.0),
+            ("render.post.haze", post.haze, 1.0),
+        ] {
+            // Unbounded glow could pulse large areas of the screen outside the FlashLimiter.
+            if !(0.0..=hi).contains(&x) {
+                errs.push(format!("{name} must be in 0..{hi}, is {x}"));
+            }
+        }
         let f = &self.flash;
         if f.max_per_second <= 0.0 {
             errs.push(

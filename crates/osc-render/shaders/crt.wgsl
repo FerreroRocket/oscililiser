@@ -99,11 +99,13 @@ fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
     if (F.strobe_level > 0.0) {
         var area = 1.0;
         if (F.strobe.a > 0.5) {
-            // Edge-only: a frame around the screen, not the whole picture.
+                        // Edge-only: a frame around the screen, not the whole picture. This mask lights ≈0.243 of the
+            // screen; the Director's `Controls::edge_area` (0.25) must stay ≥ that for the FlashLimiter.
             let e = max(abs(p.x), abs(p.y));
             area = smoothstep(0.82, 0.92, e);
         }
-        t = mix(t, F.strobe.rgb, clamp(F.strobe_level, 0.0, 1.0) * area);
+                // Colour clamped to 0..1, matching the luminance the FlashLimiter assumed.
+        t = mix(t, clamp(F.strobe.rgb, vec3(0.0), vec3(1.0)), clamp(F.strobe_level, 0.0, 1.0) * area);
     }
 
     t *= screen;

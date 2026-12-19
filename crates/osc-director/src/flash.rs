@@ -2,14 +2,19 @@
 //!
 //! Guarantees, for any sequence of requests, frame times and frame rates:
 //! 1. **Off means off.** With strobes disabled (config or runtime toggle) the output is exactly 0.
-//! 2. **Rate.** In any rolling 1 s window at most `floor(max_per_second)` flashes start. A flash "starts"
-//!    whenever the output level rises; every rise is counted, so retriggering a decaying flash counts too.
+//! 2. **Rate.** In any rolling 1 s window (of real frame time, so seeking or a clock stepping backwards
+//!    can't reopen it) at most `floor(max_per_second)` flashes start. A flash "starts" whenever its
+//!    *luminance contribution* `level × area × luma` starts rising, so retriggering a decaying flash, or
+//!    a change of area or colour, counts too.
 //! 3. **Level.** The output never exceeds `max_level`.
 //! 4. **Large-area luminance.** When the flash covers more than `large_area_fraction` of the screen, the
 //!    mean-luminance contribution `level × area × luma(colour)` never exceeds `max_luminance_change`.
 //! 5. **Frame-to-frame change.** The mean-luminance contribution changes by at most
 //!    `max_luminance_change` between consecutive frames, in either direction (except an immediate 0
 //!    when strobes are switched off).
+//!
+//! Config values are sanitised on the way in (NaN counts as the strictest setting), so a broken
+//! hot-reloaded file can't panic the limiter or switch a limit off.
 //!
 //! Requests can only *ask* for a flash; the limiter decides. Nothing else in the Director writes
 //! `SceneParams::strobe.level`.
@@ -20,8 +25,10 @@ use osc_core::config::FlashConfig;
 const MAX_TRACKED: usize = 32;
 /// Most pending (scheduled, not yet due) requests. Extra requests are dropped.
 const MAX_PENDING: usize = 8;
-/// Below this the output is treated as dark.
+/// Below this the output level is treated as dark.
 const DARK: f32 = 1e-3;
+/// A luminance-contribution rise smaller than this isn't a new flash (a ramp, not a flash).
+const DARK_LUM: f32 = 1e-3;
 
 /// A request for a flash.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,6 +48,10 @@ pub struct FlashLimiter {
     env: f32,
     /// Last output level.
     out: f32,
+    /// Last output luminance contribution (`out × area × luma`).
+    lum_out: f32,
+    /// Internal monotonic clock: the sum of frame `dt`s. The rate window runs on this, not on stream time.
+    mono: f64,
     /// The output rose last frame (a flash still ramping up under the slew limit).
     rising: bool,
     onsets: [f64; MAX_TRACKED],
@@ -54,10 +65,12 @@ impl FlashLimiter {
     /// A limiter with the given safety config. `decay_s` is the flash's exponential decay time constant.
     pub fn new(cfg: &FlashConfig, decay_s: f32) -> FlashLimiter {
         FlashLimiter {
-            cfg: cfg.clone(),
-            decay_s: decay_s.max(0.005),
+            cfg: sanitise(cfg),
+            decay_s: sane_decay(decay_s),
             env: 0.0,
             out: 0.0,
+            lum_out: 0.0,
+            mono: 0.0,
             rising: false,
             onsets: [f64::NEG_INFINITY; MAX_TRACKED],
             onset_count: 0,
@@ -69,8 +82,8 @@ impl FlashLimiter {
 
     /// Replace the config (hot reload). Keeps the onset history, so a reload can't reset the rate window.
     pub fn set_config(&mut self, cfg: &FlashConfig, decay_s: f32) {
-        self.cfg = cfg.clone();
-        self.decay_s = decay_s.max(0.005);
+        self.cfg = sanitise(cfg);
+        self.decay_s = sane_decay(decay_s);
     }
 
     /// Ask for a flash. Silently dropped if too many are pending.
@@ -97,10 +110,11 @@ impl FlashLimiter {
         }
     }
 
-    fn onsets_in_window(&self, time: f64) -> usize {
+    /// Onsets in the closed window [mono − 1 s, mono].
+    fn onsets_in_window(&self, mono: f64) -> usize {
         self.onsets[..self.onset_count]
             .iter()
-            .filter(|&&t| t > time - 1.0 && t <= time)
+            .filter(|&&t| t >= mono - 1.0)
             .count()
     }
 
@@ -116,43 +130,51 @@ impl FlashLimiter {
     /// - `area`: fraction of the screen the flash covers (1 = full screen; edge strips are smaller). 0..1.
     /// - `luma`: relative luminance of the flash colour (linear Rec. 709). ≥ 0.
     pub fn step(&mut self, time: f64, dt: f32, enabled: bool, area: f32, luma: f32) -> f32 {
-        // Time went backwards (seek / restart): forget everything, including the rate window,
-        // but never let that produce a flash this frame (output starts from 0 again).
-        if self.last_time.is_some_and(|t| time < t) || !time.is_finite() {
-            *self = FlashLimiter::new(&self.cfg, self.decay_s);
-        }
-        self.last_time = Some(time);
-
-        let enabled = enabled && self.cfg.strobe_enabled;
-        if !enabled {
-            self.env = 0.0;
-            self.out = 0.0;
-            self.rising = false;
-            self.pending = [None; MAX_PENDING];
-            return 0.0;
-        }
-
         let dt = if dt.is_finite() {
             dt.clamp(0.0, 1.0)
         } else {
             0.0
         };
+        // The rate window runs on real frame time, which only moves forward.
+        self.mono += dt as f64;
+        // Stream time went backwards (seek / restart) or is invalid: scheduled requests are
+        // meaningless now. The rate window, envelope and output carry on untouched.
+        let backwards = self.last_time.is_some_and(|t| time < t);
+        if backwards || !time.is_finite() {
+            self.pending = [None; MAX_PENDING];
+        }
+        if time.is_finite() {
+            self.last_time = Some(time);
+        }
+
+        let enabled = enabled && self.cfg.strobe_enabled;
+        if !enabled {
+            self.env = 0.0;
+            self.out = 0.0;
+            self.lum_out = 0.0;
+            self.rising = false;
+            self.pending = [None; MAX_PENDING];
+            return 0.0;
+        }
+
         self.env *= (-dt / self.decay_s).exp();
 
         // Due requests: the strongest one may raise the envelope, if the rate window allows.
         let mut due = 0.0f32;
-        for slot in self.pending.iter_mut() {
-            if let Some(r) = *slot {
-                if r.at <= time {
-                    due = due.max(r.level);
-                    *slot = None;
-                } else if r.at > time + 2.0 {
-                    *slot = None; // stale / nonsense schedule
+        if time.is_finite() {
+            for slot in self.pending.iter_mut() {
+                if let Some(r) = *slot {
+                    if r.at <= time {
+                        due = due.max(r.level);
+                        *slot = None;
+                    } else if r.at > time + 2.0 {
+                        *slot = None; // stale / nonsense schedule
+                    }
                 }
             }
         }
 
-        // Limits on what may be shown.
+        // Limits on what may be shown, in luminance-contribution units.
         let area = if area.is_finite() {
             area.clamp(0.0, 1.0)
         } else {
@@ -164,36 +186,39 @@ impl FlashLimiter {
             1.0
         };
         let lum_per_level = (area * luma).max(1e-3);
-        let max_change = self.cfg.max_luminance_change.clamp(0.0, 1.0);
-        let mut cap = self.cfg.max_level.clamp(0.0, 1.0);
+        let max_change = self.cfg.max_luminance_change;
+        let mut cap = self.cfg.max_level;
         if area > self.cfg.large_area_fraction {
             cap = cap.min(max_change / lum_per_level);
         }
-        let max_step = max_change / lum_per_level;
+        let cap_lum = cap * lum_per_level;
 
-        // A new rise of the output is a flash onset. Allow it only with room in the rolling window.
-        // A rise already in progress (slew-limited over a few frames) is the same flash.
-        let wanted = self.env.max(due).min(cap);
-        let mut next = wanted;
-        if wanted > self.out + DARK {
+        // A new rise of the luminance contribution is a flash onset; allow it only with room in the
+        // rolling window. A rise already in progress (slew-limited over a few frames) is the same flash.
+        let wanted_lum = self.env.max(due).min(cap) * lum_per_level;
+        let mut next_lum = wanted_lum;
+        if wanted_lum > self.lum_out + DARK_LUM {
             if self.rising {
                 self.env = self.env.max(due);
-            } else if self.onsets_in_window(time) < self.max_onsets() {
-                self.record_onset(time);
+            } else if self.onsets_in_window(self.mono) < self.max_onsets() {
+                self.record_onset(self.mono);
                 self.env = self.env.max(due);
             } else {
                 // No room: no rise. Keep decaying from where we are.
-                next = self.env.min(self.out).min(cap);
+                next_lum = (self.env * lum_per_level).min(self.lum_out);
             }
         }
-        // Frame-to-frame luminance slew, both directions.
-        next = next
-            .clamp(self.out - max_step, self.out + max_step)
-            .clamp(0.0, cap);
+        // Frame-to-frame luminance slew, both directions, and the cap.
+        next_lum = next_lum
+            .clamp(self.lum_out - max_change, self.lum_out + max_change)
+            .clamp(0.0, cap_lum);
+        let mut next = next_lum / lum_per_level;
         if next < DARK {
             next = 0.0;
+            next_lum = 0.0;
         }
-        self.rising = next > self.out + DARK;
+        self.rising = next_lum > self.lum_out + DARK_LUM;
+        self.lum_out = next_lum;
         self.out = next;
         self.out
     }
@@ -204,9 +229,48 @@ impl FlashLimiter {
     }
 }
 
-/// Relative luminance of a linear RGB colour (Rec. 709 weights).
+/// Relative luminance of a linear RGB colour (Rec. 709 weights), on the colour clamped to 0..1
+/// (the CRT pass clamps the strobe colour the same way).
 pub fn luma(c: [f32; 3]) -> f32 {
+    let c = c.map(|x| {
+        if x.is_finite() {
+            x.clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    });
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+/// Strictest reading of each safety value: NaN or out-of-range never weakens a limit.
+fn sanitise(cfg: &FlashConfig) -> FlashConfig {
+    let unit = |x: f32| {
+        if x.is_finite() {
+            x.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    FlashConfig {
+        strobe_enabled: cfg.strobe_enabled,
+        max_per_second: if cfg.max_per_second.is_finite() {
+            cfg.max_per_second.max(0.0)
+        } else {
+            0.0
+        },
+        max_luminance_change: unit(cfg.max_luminance_change),
+        // NaN: every flash counts as large-area.
+        large_area_fraction: unit(cfg.large_area_fraction),
+        max_level: unit(cfg.max_level),
+    }
+}
+
+fn sane_decay(decay_s: f32) -> f32 {
+    if decay_s.is_finite() {
+        decay_s.max(0.005)
+    } else {
+        0.09
+    }
 }
 
 #[cfg(test)]
@@ -273,8 +337,9 @@ mod tests {
                 (out - prev).abs() * area * luma.max(0.05) <= cfg.max_luminance_change + 1e-5,
                 "frame-to-frame jump {prev} -> {out}"
             );
-            // count only the start of each rising run
-            let rising = out > prev + DARK;
+            // count only the start of each rising run of the luminance contribution
+            let k = area * luma.max(0.05);
+            let rising = out * k > prev * k + DARK_LUM;
             if rising && !prev_rising {
                 rises.push(t);
             }
@@ -379,14 +444,93 @@ mod tests {
     }
 
     #[test]
-    fn seeking_backwards_does_not_flash() {
+    fn seeking_backwards_drops_scheduled_requests() {
         let mut lim = FlashLimiter::new(&cfg(), 0.08);
         lim.request(FlashRequest {
-            at: 5.0,
+            at: 5.2,
             level: 1.0,
         });
-        assert!(lim.step(5.0, 0.01, true, 0.1, 1.0) > 0.0);
-        assert_eq!(lim.step(1.0, 0.01, true, 0.1, 1.0), 0.0);
+        lim.step(5.0, 0.01, true, 0.1, 1.0);
+        lim.step(1.0, 0.01, true, 0.1, 1.0); // seek back: the 5.2 s request must not fire later
+        let mut any = false;
+        for i in 1..300 {
+            any |= lim.step(1.0 + i as f64 * 0.01, 0.01, true, 0.1, 1.0) > 0.0;
+        }
+        assert!(!any);
+    }
+
+    /// Reviewer's case: a clock that steps back 1.5 frames every 4 frames must not reopen the window.
+    #[test]
+    fn backwards_time_cannot_reopen_the_rate_window() {
+        let c = cfg();
+        let mut lim = FlashLimiter::new(&c, 0.02);
+        let dt = 1.0f32 / 60.0;
+        let (mut t, mut real) = (0.0f64, 0.0f64);
+        let (mut prev, mut prev_rising) = (0.0f32, false);
+        let mut rises: Vec<f64> = Vec::new();
+        for i in 0..1200 {
+            t += if i % 4 == 3 {
+                -1.5 * dt as f64
+            } else {
+                dt as f64
+            };
+            real += dt as f64;
+            lim.request(FlashRequest { at: t, level: 1.0 });
+            let lum = lim.step(t, dt, true, 1.0, 1.0);
+            assert!((lum - prev).abs() <= c.max_luminance_change + 1e-5);
+            let rising = lum > prev + DARK_LUM;
+            if rising && !prev_rising {
+                rises.push(real);
+            }
+            prev_rising = rising;
+            prev = lum;
+            let n = rises.iter().filter(|&&r| r >= real - 1.0).count();
+            assert!(n <= 3, "{n} flashes in 1 s of real time");
+        }
+        assert!(!rises.is_empty());
+    }
+
+    /// Reviewer's case: luminance changing through colour/area at a flat level is still counted.
+    #[test]
+    fn luma_or_area_flicker_is_counted() {
+        let c = cfg();
+        let mut lim = FlashLimiter::new(&c, 5.0);
+        let dt = 1.0f32 / 60.0;
+        let (mut prev, mut prev_rising) = (0.0f32, false);
+        let mut rises: Vec<f64> = Vec::new();
+        for i in 0..600 {
+            let t = i as f64 * dt as f64;
+            lim.request(FlashRequest { at: t, level: 1.0 });
+            let luma = if i % 2 == 0 { 0.05 } else { 1.0 };
+            let area = if i % 6 < 3 { 1.0 } else { 0.05 };
+            let lum = lim.step(t, dt, true, area, luma) * area * luma;
+            assert!((lum - prev).abs() <= c.max_luminance_change + 1e-5);
+            let rising = lum > prev + DARK_LUM;
+            if rising && !prev_rising {
+                rises.push(t);
+            }
+            prev_rising = rising;
+            prev = lum;
+            let n = rises.iter().filter(|&&r| r >= t - 1.0).count();
+            assert!(n <= 3, "{n} luminance flashes in 1 s");
+        }
+    }
+
+    #[test]
+    fn broken_config_is_strict_not_a_panic() {
+        let bad = FlashConfig {
+            strobe_enabled: true,
+            max_per_second: f32::NAN,
+            max_luminance_change: f32::NAN,
+            large_area_fraction: f32::NAN,
+            max_level: f32::NAN,
+        };
+        let mut lim = FlashLimiter::new(&bad, f32::NAN);
+        for i in 0..120 {
+            let t = i as f64 / 60.0;
+            lim.request(FlashRequest { at: t, level: 1.0 });
+            assert_eq!(lim.step(t, 1.0 / 60.0, true, 1.0, 1.0), 0.0);
+        }
     }
 
     #[test]

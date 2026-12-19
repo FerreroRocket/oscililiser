@@ -167,9 +167,10 @@ impl Elements {
         let wrapped = self.last_bar_phase > 0.75 && scene.beat.bar_phase < 0.25;
         self.last_bar_phase = scene.beat.bar_phase;
         if wrapped && scope.len() >= 2 {
-            let step = (scope.len() as f32 / GHOST_POINTS as f32).max(1.0);
-            let pts: Vec<[f32; 2]> = (0..GHOST_POINTS)
-                .map(|i| scope[((i as f32 * step) as usize).min(scope.len() - 1)])
+            // Evenly resample to at most GHOST_POINTS (no repeated points for short traces).
+            let n = scope.len().min(GHOST_POINTS);
+            let pts: Vec<[f32; 2]> = (0..n)
+                .map(|i| scope[i * (scope.len() - 1) / (n - 1).max(1)])
                 .collect();
             self.ghosts.push_front(pts);
             self.ghosts.truncate(MAX_GHOSTS);
