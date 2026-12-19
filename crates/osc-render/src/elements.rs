@@ -143,6 +143,8 @@ impl Elements {
             SpawnKind::Laser => scene.lasers.decay.max(0.02),
             SpawnKind::Flare => FLARE_LIFE,
             SpawnKind::ShatterGhosts => 0.0,
+            // Phase 8 stubs: drawn by the renderer agent.
+            SpawnKind::Spotlight | SpawnKind::SplitLaser => FLARE_LIFE,
         }
     }
 
@@ -368,7 +370,7 @@ impl Elements {
                         1.2,
                     );
                 }
-                SpawnKind::ShatterGhosts => {}
+                SpawnKind::ShatterGhosts | SpawnKind::Spotlight | SpawnKind::SplitLaser => {}
             }
         }
     }

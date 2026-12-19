@@ -247,6 +247,30 @@ pub struct Post {
     pub haze: f32,
 }
 
+/// Phase 8: slow, beat-locked waving beams for sustained sounds and flowing sections.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Sweeps {
+    /// Brightness. 0..1 (0 = off).
+    pub intensity: f32,
+    /// Number of beams. ≥ 0 (fractional fades the last one).
+    pub count: f32,
+    /// Sweep rate in cycles per bar (locked to `beat.bar_phase`). ≥ 0.
+    pub speed: f32,
+    /// Angular range each beam sweeps through. Radians, ≥ 0.
+    pub spread: f32,
+}
+
+/// Phase 8: look of [`SpawnKind::Spotlight`] pools.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Spotlights {
+    /// Brightness multiplier. 0..1.
+    pub intensity: f32,
+    /// Pool radius as a fraction of screen height. ≈0.03..0.2.
+    pub size: f32,
+    /// Fade time constant. Seconds, > 0.
+    pub decay: f32,
+}
+
 /// What a one-shot [`Spawn`] creates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -259,6 +283,12 @@ pub enum SpawnKind {
     Flare,
     /// Shatter the repetition ghosts (novelty spike).
     ShatterGhosts,
+    /// Phase 8: a small spotlight flash: a soft round pool of light for small drums (ghost snares, rims,
+    /// pattern hits). Small-area, so it is not a strobe and doesn't go through the FlashLimiter.
+    /// Position and colour come from `seed` (a motif keeps its seed, so it keeps its spot).
+    Spotlight,
+    /// Phase 8: a single laser beam that forks into a fan as it lives (more forks for stronger hits).
+    SplitLaser,
 }
 
 /// A one-shot visual created this frame. The renderer owns its lifetime and animation.
@@ -313,6 +343,10 @@ pub struct SceneParams {
     pub echo: Echo,
     /// Bloom / CRT / post.
     pub post: Post,
+    /// Phase 8: waving beams.
+    pub sweeps: Sweeps,
+    /// Phase 8: spotlight pool look.
+    pub spotlights: Spotlights,
     /// One-shot visuals created this frame (zigzag bursts, laser flicks, flares, ghost shatter).
     pub spawns: Vec<Spawn>,
 }

@@ -155,6 +155,8 @@ impl FakePlayer {
             harsh: Harsh::default(),
             echo: Echo::default(),
             post: r.post,
+            sweeps: Default::default(),
+            spotlights: Default::default(),
             spawns: Vec::new(),
         }
     }

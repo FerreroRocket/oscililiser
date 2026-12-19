@@ -36,11 +36,25 @@ pub enum EventKind {
     Silence,
     /// Input resumed after `Silence`.
     Resume,
+    /// Phase 8: a hit the beat-grid pattern memory expects here, because this 16th-note slot of the bar
+    /// has carried a hit in this stream for several bars. Fires on the slot time even when this bar's
+    /// hit is too quiet to be detected as an onset. `strength` = pattern confidence × current energy.
+    PatternHit {
+        /// 0 kick, 1 snare, 2 hat, 3 other (same order as `OnsetStrengths`).
+        stream: u8,
+    },
+    /// Phase 8: a recognised recurring sound (a cluster of similar spectral fingerprints that has come back
+    /// at least three times). The same sound keeps its `id`, so it can keep its own effect. Reported up to
+    /// ~0.1 s after the hit, with `time` = the hit.
+    Motif {
+        /// Stable id for this sound within the track, 0..16.
+        id: u8,
+    },
 }
 
 impl EventKind {
     /// Every kind's name, in a stable order (for plot lanes and CSV parsing).
-    pub const NAMES: [&'static str; 12] = [
+    pub const NAMES: [&'static str; 14] = [
         "kick",
         "snare",
         "hat",
@@ -53,6 +67,8 @@ impl EventKind {
         "sub_return",
         "silence",
         "resume",
+        "pattern_hit",
+        "motif",
     ];
 
     /// Stable snake_case name (the `kind` column of events.csv). Index into [`EventKind::NAMES`] via
@@ -76,6 +92,8 @@ impl EventKind {
             EventKind::SubReturn => 9,
             EventKind::Silence => 10,
             EventKind::Resume => 11,
+            EventKind::PatternHit { .. } => 12,
+            EventKind::Motif { .. } => 13,
         }
     }
 
@@ -107,6 +125,12 @@ impl EventKind {
             "sub_return" => EventKind::SubReturn,
             "silence" => EventKind::Silence,
             "resume" => EventKind::Resume,
+            "pattern_hit" => EventKind::PatternHit {
+                stream: detail.strip_prefix("stream=")?.parse().ok()?,
+            },
+            "motif" => EventKind::Motif {
+                id: detail.strip_prefix("id=")?.parse().ok()?,
+            },
             _ => return None,
         })
     }
@@ -115,6 +139,8 @@ impl EventKind {
     pub fn detail(self) -> String {
         match self {
             EventKind::SectionChange { from, to } => format!("{}->{}", from.name(), to.name()),
+            EventKind::PatternHit { stream } => format!("stream={stream}"),
+            EventKind::Motif { id } => format!("id={id}"),
             _ => String::new(),
         }
     }
@@ -154,6 +180,8 @@ mod tests {
             EventKind::SubReturn,
             EventKind::Silence,
             EventKind::Resume,
+            EventKind::PatternHit { stream: 2 },
+            EventKind::Motif { id: 11 },
         ];
         for (i, k) in all.into_iter().enumerate() {
             assert_eq!(k.lane(), i);

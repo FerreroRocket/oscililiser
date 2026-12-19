@@ -57,6 +57,11 @@ pub struct RenderArgs {
     /// Edge mode: only a frame band around the screen, transparent inside (PNG alpha). For previews.
     #[arg(long)]
     edge: bool,
+    /// TESTING ONLY: open the FlashLimiter's limits as far as they go (32 flashes/s, full level, no
+    /// luminance caps), to check whether missed flashes come from the limiter or from detection.
+    /// Lab renders only: the app has no such switch. Output may be unsafe for photosensitive viewers.
+    #[arg(long)]
+    no_flash_limit: bool,
 }
 
 /// MusicState + events → Director → SceneParams, one frame at a time.
@@ -199,7 +204,16 @@ fn ffmpeg_available() -> bool {
 }
 
 /// The `render` command.
-pub fn render(args: RenderArgs, config: Config) -> Result<()> {
+pub fn render(args: RenderArgs, mut config: Config) -> Result<()> {
+    if args.no_flash_limit {
+        eprintln!(
+            "WARNING: flash limits opened for testing (--no-flash-limit); output may be unsafe to watch for photosensitive viewers"
+        );
+        config.flash.max_per_second = 32.0;
+        config.flash.max_level = 1.0;
+        config.flash.max_luminance_change = 1.0;
+        config.flash.large_area_fraction = 1.0;
+    }
     let knobs: FakePlayerConfig = match &args.player {
         Some(p) => toml::from_str(&std::fs::read_to_string(p)?)
             .with_context(|| format!("parsing {}", p.display()))?,

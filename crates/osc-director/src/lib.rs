@@ -337,6 +337,8 @@ impl Director {
                 | EventKind::BuildUpStart
                 | EventKind::Silence
                 | EventKind::Resume => {}
+                // Phase 8: mapped by the director agent.
+                EventKind::PatternHit { .. } | EventKind::Motif { .. } => {}
             }
         }
 
@@ -668,6 +670,8 @@ impl Director {
             harsh,
             echo,
             post,
+            sweeps: Default::default(),
+            spotlights: Default::default(),
             spawns,
         }
     }
