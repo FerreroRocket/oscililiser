@@ -116,6 +116,8 @@ min_section_s = 4.0
 palette = "phosphor_green"     # phosphor_green | amber | prodigy | mono_white
 mood_crossfade_s = 1.5
 beat_lock_min_conf = 0.4
+beat_hold_bars = 16.0          # keep beat-locked flashes through breakdowns while the tempo holds
+
 calm_master = 0.45
 groove_master = 0.8
 silence_master = 0.12

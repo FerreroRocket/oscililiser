@@ -609,3 +609,36 @@ fn hot_reload_applies_new_values() {
     }
     assert!(p.unwrap().master < 0.35);
 }
+
+#[test]
+fn beat_hold_keeps_lock_through_a_breakdown_but_not_a_tempo_change() {
+    let cfg = config();
+    let mut d = Director::new(&cfg);
+    let dt = 1.0 / 60.0;
+    // 10 s locked groove.
+    for i in 0..600 {
+        let t = i as f64 * dt;
+        d.direct(&locked(t, Section::Groove), &[], t, dt as f32);
+    }
+    // Breakdown: confidence sags, tempo unchanged → still locked.
+    let mut held = true;
+    for i in 600..1200 {
+        let t = i as f64 * dt;
+        let mut s = locked(t, Section::Breakdown);
+        s.tempo_conf = 0.1;
+        held &= d.direct(&s, &[], t, dt as f32).beat.lock >= 0.8;
+    }
+    assert!(
+        held,
+        "lock held through 10 s of breakdown (16 bars at 174 ≈ 22 s)"
+    );
+    // Same sag but the tempo moved: not held.
+    let mut s = locked(20.5, Section::Breakdown);
+    s.tempo_conf = 0.1;
+    s.tempo_bpm = 140.0;
+    assert_eq!(d.direct(&s, &[], 20.5, dt as f32).beat.lock, 0.0);
+    // Long after the hold expires: not held.
+    let mut s = locked(60.0, Section::Breakdown);
+    s.tempo_conf = 0.1;
+    assert_eq!(d.direct(&s, &[], 60.0, dt as f32).beat.lock, 0.0);
+}

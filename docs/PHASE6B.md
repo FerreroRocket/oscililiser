@@ -23,6 +23,12 @@ Branch `phase-6b-elements` = `phase-6a-director` + `phase-5-render` (merged) + t
 - Tuning after looking at frames: flares only in the first `drop_flash_bars` of a drop, softer flares and drop haze. Every
   kick flaring was washing the glass grey.
 
+- **Beat hold** (`director.beat_hold_bars`, default 16): after a confident lock, the Director keeps trusting the beat clock
+  through a sag in `tempo_conf` while the tempo is unchanged (±2%). This fixes the 6a finding that Phase 3's confidence drops
+  to 0 in breakdowns, which made the first drop flashes fall back to bunched kick flashes. Hybrid results afterwards: every
+  track is at most **2 flashes/s** (Breathe and Thunder were at the 3/s limit), and drop flashes land 0–13 ms after the beat.
+  It is still worth lengthening the PLL flywheel in Phase 3/4.
+
 ## Look
 
 Rendered with real analysis on the actual track (sections from the annotation), software GPU, 960×540:

@@ -304,6 +304,9 @@ pub struct DirectorConfig {
     pub mood_crossfade_s: f32,
     /// Below this `tempo_conf`, beat-locked behaviour fades to purely reactive. 0..1.
     pub beat_lock_min_conf: f32,
+    /// After a confident lock, keep trusting the beat clock for this many bars while the tempo is unchanged,
+    /// even if `tempo_conf` sags (breakdowns), so the drop that follows still lands on the beat. Bars; 0 = off.
+    pub beat_hold_bars: f32,
     /// Master brightness during breakdowns / build-ups (dynamics budgeting). 0..1.
     pub calm_master: f32,
     /// Master brightness in a steady groove (drops get 1.0). 0..1.

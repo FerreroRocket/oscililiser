@@ -71,6 +71,9 @@ pub struct Director {
     last_time: Option<f64>,
     last_bar_phase: f32,
     master_last: f32,
+    /// Tempo at the last confident lock, and until when it may be trusted (beat hold).
+    held_tempo: f32,
+    held_until: f64,
     /// Downbeat flashes left in the current drop (counts down per bar).
     drop_bars_left: u32,
     /// Seconds of reactive kick flashing left in the current drop (unlocked beat clock).
@@ -128,6 +131,8 @@ impl Director {
             last_time: None,
             last_bar_phase: 0.0,
             master_last: 0.0,
+            held_tempo: 0.0,
+            held_until: f64::NEG_INFINITY,
             drop_bars_left: 0,
             drop_secs_left: 0.0,
             last_section: Section::Intro,
@@ -189,6 +194,8 @@ impl Director {
             last_time: None,
             last_bar_phase: 0.0,
             master_last: 0.0,
+            held_tempo: 0.0,
+            held_until: f64::NEG_INFINITY,
             drop_bars_left: 0,
             drop_secs_left: 0.0,
             last_section: Section::Intro,
@@ -223,7 +230,20 @@ impl Director {
         let s = sanitize(state);
 
         // ------------------------------------------------------------------ beat clock
-        let beat = beat::clock(&s, time, c.beat_lock_min_conf, self.beats_per_bar);
+        let mut beat = beat::clock(&s, time, c.beat_lock_min_conf, self.beats_per_bar);
+        // Beat hold: trust a recent confident lock through a sag in confidence while the tempo is unchanged.
+        if beat.lock >= 0.9 {
+            self.held_tempo = s.tempo_bpm;
+            self.held_until =
+                time + (c.beat_hold_bars * self.beats_per_bar as f32 * beat.beat_period) as f64;
+        } else if !s.silent
+            && time < self.held_until
+            && s.next_beat_at > 0.0
+            && self.held_tempo > 0.0
+            && ((s.tempo_bpm - self.held_tempo) / self.held_tempo).abs() < 0.02
+        {
+            beat.lock = beat.lock.max(0.8);
+        }
 
         // Entering a drop (from the section state machine) also arms the drop flashes.
         if s.section == Section::Drop && self.last_section != Section::Drop && !s.silent {
