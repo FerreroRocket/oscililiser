@@ -48,7 +48,12 @@ fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
     let edge = abs(warped);
     let corner = 0.035;
     let d = length(max(edge - vec2(1.0 - corner), vec2(0.0))) - corner;
-    let screen = 1.0 - smoothstep(-0.006, 0.002, max(d, max(edge.x, edge.y) - 1.0));
+        // No bezel on the flat edge overlay.
+    let screen = select(
+        1.0 - smoothstep(-0.006, 0.002, max(d, max(edge.x, edge.y) - 1.0)),
+        1.0,
+        F.edge_overlay > 0.5,
+    );
         if (screen <= 0.0) {
         return vec4(0.0, 0.0, 0.0, select(1.0, 0.0, F.edge_overlay > 0.5));
     }
@@ -115,8 +120,11 @@ fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
     if (F.edge_overlay > 0.5) {
         // Edge mode: only a frame band is drawn; the inside is fully transparent so the desktop shows.
         // Same geometry as the edge-only strobe mask above (the FlashLimiter assumes ≈0.25 of the screen).
+                // Opacity follows brightness, so dark glass is see-through and only light covers the desktop:
+        // glow over your windows rather than a black frame. (alpha ≥ every colour channel: premultiplied.)
         let band = smoothstep(0.86, 0.94, max(abs(p.x), abs(p.y)));
-        return vec4(t * band, band); // premultiplied alpha
+        let a = band * clamp(2.0 * max3(t), 0.0, 1.0);
+        return vec4(t * band, max(a, max3(t * band)));
     }
     return vec4(t, 1.0);
 }

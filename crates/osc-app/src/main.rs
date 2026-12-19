@@ -119,8 +119,11 @@ fn start_audio(
         .build_input_stream::<f32, _, _>(
             supported.config(),
             move |data: &[f32], _info| {
-                // Real-time safe: copy and return. Overflow drops samples rather than blocking.
-                if let Ok(chunk) = producer.write_chunk_uninit(data.len().min(producer.slots())) {
+                // Real-time safe: copy and return. Overflow drops samples rather than blocking, and
+                // always whole frames so the channels stay aligned.
+                let n = data.len().min(producer.slots());
+                let n = n - n % channels;
+                if let Ok(chunk) = producer.write_chunk_uninit(n) {
                     chunk.fill_from_iter(data.iter().copied());
                 }
             },
@@ -140,6 +143,10 @@ fn start_audio(
             let mut analyzer = Analyzer::new(sample_rate, &cfg);
             let mut stereo: Vec<f32> = Vec::with_capacity(sample_rate as usize);
             let mut last_data = Instant::now();
+            // Zeros fed during a gap, repaid by dropping that many real frames when data returns, so
+            // a late packet can't push stream time ahead for good. A gap over 1 s is real silence.
+            let mut zero_debt = 0usize;
+            let mut published = (f64::NEG_INFINITY, Instant::now());
             while !stop.load(Ordering::Relaxed) {
                 let n = consumer.slots();
                 stereo.clear();
@@ -169,11 +176,18 @@ fn start_audio(
                         }
                         chunk.commit_all();
                     }
+                    if zero_debt > 0 {
+                        let frames = (stereo.len() / 2).min(zero_debt);
+                        stereo.drain(..frames * 2);
+                        zero_debt -= frames;
+                    }
                     last_data = Instant::now();
-                } else if last_data.elapsed() > Duration::from_millis(50) {
+                } else if last_data.elapsed() > Duration::from_millis(200) {
                     // Digital silence: loopback sends nothing. Feed zeros for the time that passed.
-                    let secs = last_data.elapsed().as_secs_f64().min(0.1);
-                    stereo.resize((secs * f64::from(sample_rate)) as usize * 2, 0.0);
+                    let gap = last_data.elapsed().as_secs_f64();
+                    let frames = (gap.min(0.1) * f64::from(sample_rate)) as usize;
+                    stereo.resize(frames * 2, 0.0);
+                    zero_debt = if gap > 1.0 { 0 } else { zero_debt + frames };
                     last_data = Instant::now();
                 }
                 if stereo.is_empty() {
@@ -184,10 +198,15 @@ fn start_audio(
                 for e in events {
                     let _ = ev_in.push(e); // render thread behind: drop rather than block
                 }
+                // `at` is when this stream time was reached: only move it when time actually advanced,
+                // or leftover sub-hop samples would make the renderer's extrapolation step back.
+                if state.time != published.0 {
+                    published = (state.time, Instant::now());
+                }
                 snap_in.write(Snapshot {
                     state,
                     wave: analyzer.waveform().clone(),
-                    at: Instant::now(),
+                    at: published.1,
                 });
             }
         })
@@ -291,9 +310,17 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(gpu) = &self.gpu {
-            gpu.window.request_redraw();
+            if gpu.window.is_minimized() == Some(true) {
+                // Nothing to show: check back a few times a second instead of spinning.
+                event_loop.set_control_flow(ControlFlow::WaitUntil(
+                    Instant::now() + Duration::from_millis(100),
+                ));
+            } else {
+                event_loop.set_control_flow(ControlFlow::Wait);
+                gpu.window.request_redraw(); // paced by vsync in present
+            }
         }
     }
 
@@ -463,7 +490,7 @@ fn main() -> Result<()> {
         bail!("--edge needs Windows (DirectComposition overlay)");
     }
     let event_loop = EventLoop::new()?;
-    event_loop.set_control_flow(ControlFlow::Poll);
+    event_loop.set_control_flow(ControlFlow::Wait);
     let mut app = App {
         config,
         gpu: None,

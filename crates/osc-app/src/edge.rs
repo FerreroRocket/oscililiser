@@ -33,7 +33,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 /// Borderless, topmost, no-activate, toolwindow, click-through popup with no redirection bitmap.
 fn create_overlay(x: i32, y: i32, w: i32, h: i32) -> Result<HWND> {
     unsafe {
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let hinstance = GetModuleHandleW(None)?;
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -99,6 +98,11 @@ fn pump() -> bool {
 
 /// Run edge mode until the console is closed / Ctrl+C.
 pub fn run(config: &Config, live: &mut Live) -> Result<()> {
+    // DPI awareness first, so the screen size below is in physical pixels (the whole screen on a
+    // scaled laptop display, not the top-left part of it).
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
     let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
     let hwnd = create_overlay(0, 0, w, h)?;
     pump();
@@ -177,9 +181,14 @@ pub fn run(config: &Config, live: &mut Live) -> Result<()> {
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 surface.configure(&device, &cfg);
+                std::thread::sleep(std::time::Duration::from_millis(16));
                 continue;
             }
-            _ => continue,
+            // Occluded / timeout (screen locked, display off): don't spin.
+            _ => {
+                std::thread::sleep(std::time::Duration::from_millis(16));
+                continue;
+            }
         };
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = device.create_command_encoder(&Default::default());
