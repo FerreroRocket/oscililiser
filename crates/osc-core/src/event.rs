@@ -38,14 +38,16 @@ pub enum EventKind {
     Resume,
     /// Phase 8: a hit the beat-grid pattern memory expects here, because this 16th-note slot of the bar
     /// has carried a hit in this stream for several bars. Fires on the slot time even when this bar's
-    /// hit is too quiet to be detected as an onset. `strength` = pattern confidence × current energy.
+    /// hit is too quiet to be detected as an onset (never within ±40 ms of a detected onset of any stream).
+    /// Reported ~35 ms after its `time` (= the slot time on the beat clock). `strength` = pattern
+    /// confidence × learned slot energy, 0..1 (typically 0.2..0.6).
     PatternHit {
         /// 0 kick, 1 snare, 2 hat, 3 other (same order as `OnsetStrengths`).
         stream: u8,
     },
     /// Phase 8: a recognised recurring sound (a cluster of similar spectral fingerprints that has come back
-    /// at least three times). The same sound keeps its `id`, so it can keep its own effect. Reported up to
-    /// ~0.1 s after the hit, with `time` = the hit.
+    /// at least three times; drum-loop sounds are excluded). The same sound keeps its `id`, so it can keep
+    /// its own effect. Reported ~0.1–0.15 s after the hit, with `time` = the hit. `strength` 0.5..1.
     Motif {
         /// Stable id for this sound within the track, 0..16.
         id: u8,
