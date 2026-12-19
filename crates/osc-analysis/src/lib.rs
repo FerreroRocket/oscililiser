@@ -202,7 +202,11 @@ impl Analyzer {
                 sample_rate: sample_rate as f32,
                 ..Waveform::default()
             }),
-            mid: Ring::new(fft_size.max(bass_fft_size)),
+            mid: Ring::new(
+                fft_size
+                    .max(bass_fft_size)
+                    .max(sized(a.sweeps.bass_fft_size)),
+            ),
             loudness: loudness::Loudness::new(sample_rate, hop, a.loudness_window_s),
             onset: onset::OnsetDetector::new(&spectrum, hop_s, &a.onset, n),
             onset_reference_lufs: a.onset.reference_lufs,
@@ -229,6 +233,7 @@ impl Analyzer {
                 &a.sweeps,
                 hop_s,
                 fft_size,
+                sized(a.sweeps.bass_fft_size),
                 sample_rate,
                 spectrum.power.len(),
             ),
@@ -389,6 +394,9 @@ impl Analyzer {
                 bar_s,
                 &mut self.phase8_events,
             );
+        }
+        if self.sweep.wants_bass() {
+            self.mid.latest(self.sweep.bass_input_mut());
         }
         self.sweep
             .update(time, &self.spectrum.power, silent, &mut self.phase8_events);

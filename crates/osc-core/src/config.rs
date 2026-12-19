@@ -448,6 +448,59 @@ pub struct SweepConfig {
     pub noise_max_jump_oct: f32,
     /// Like `end_window_ms`, for noise sweeps (the bump position is coarser). Milliseconds.
     pub noise_end_window_ms: f32,
+    /// A sweep is never announced later than this after its start (slow paths confirm within it). Seconds.
+    pub max_report_delay_s: f32,
+    /// A sweep that continues in the same direction within this of the previous one's end extends it
+    /// (the `SweepEnd` is held back this long). Milliseconds.
+    pub merge_ms: f32,
+    /// Slow tonal sweeps (risers, build-ups): shortest segment. Milliseconds.
+    pub slow_min_dur_ms: f32,
+    /// Octaves.
+    pub slow_min_travel_oct: f32,
+    /// Octaves per second.
+    pub slow_min_slope_oct_s: f32,
+    /// Octaves.
+    pub slow_max_resid_oct: f32,
+    /// Mean peak prominence. dB.
+    pub slow_min_prominence_db: f32,
+    /// Milliseconds.
+    pub slow_end_window_ms: f32,
+    /// Bass dives / power-downs: a longer FFT every few hops, peaks tracked in `bass_min_hz..bass_max_hz`.
+    pub bass_enabled: bool,
+    /// Bass FFT size at 48 kHz (scaled like `fft_size`). Power of two.
+    pub bass_fft_size: usize,
+    /// Bass FFT every this many hops.
+    pub bass_every_hops: usize,
+    /// Hz.
+    pub bass_min_hz: f32,
+    /// Hz.
+    pub bass_max_hz: f32,
+    /// Peaks per bass frame.
+    pub bass_max_peaks: usize,
+    /// Octaves per bass frame.
+    pub bass_max_jump_oct: f32,
+    /// Shortest bass segment (kick pitch drops are shorter). Milliseconds.
+    pub bass_min_dur_ms: f32,
+    /// Octaves.
+    pub bass_min_travel_oct: f32,
+    /// Octaves per second.
+    pub bass_min_slope_oct_s: f32,
+    /// Octaves.
+    pub bass_max_resid_oct: f32,
+    /// dB.
+    pub bass_min_prominence_db: f32,
+    /// Milliseconds.
+    pub bass_end_window_ms: f32,
+    /// A bass segment's second-half slope must be at least this × its first-half slope (a kick's pitch
+    /// envelope decelerates sharply; a dive keeps going). Ratio.
+    pub bass_min_late_slope_ratio: f32,
+    /// Tonal sweeps that stay inside `vocal_min_hz..vocal_max_hz` must travel at least
+    /// `vocal_min_travel_oct` (small sung scoops are not sweeps). Hz.
+    pub vocal_min_hz: f32,
+    /// Hz.
+    pub vocal_max_hz: f32,
+    /// Octaves.
+    pub vocal_min_travel_oct: f32,
 }
 
 /// `[analysis.sections]`
@@ -777,6 +830,9 @@ impl Config {
         if !(0.0 < w.min_hz && w.min_hz < w.max_hz)
             || !(0.0 < w.noise_min_hz && w.noise_min_hz < w.noise_max_hz)
             || w.max_peaks == 0
+            || w.bass_max_peaks == 0
+            || !w.bass_fft_size.is_power_of_two()
+            || !(0.0 < w.bass_min_hz && w.bass_min_hz < w.bass_max_hz)
             || w.noise_band_oct <= 0.0
             || w.fit_max_s <= 0.0
             || w.min_dur_ms <= 0.0

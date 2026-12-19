@@ -214,8 +214,17 @@ pub fn eval_sweeps(
             }
         }
     }
+    let edges = [0.0, 0.15, 0.3, 0.6, 1.2, f64::INFINITY];
+    let hist: Vec<String> = edges
+        .windows(2)
+        .map(|w| {
+            let n = durs.iter().filter(|&&d| d >= w[0] && d < w[1]).count();
+            format!("{:.2}–{:.2} s: {n}", w[0], w[1])
+        })
+        .collect();
+    println!("\nsweep durations: {}", hist.join(", "));
     println!(
-        "\nsweep labels hit: {hit}/{total} within ±{LABEL_TOL_S} s, {wide_hit}/{total} within ±{WIDE_TOL_S} s; direction right {dir_ok}/{dir_total}; {all_sweeps} sweeps, {:.1}/min overall; median duration {:.2} s, median latency {:.0} ms",
+        "sweep labels hit: {hit}/{total} within ±{LABEL_TOL_S} s, {wide_hit}/{total} within ±{WIDE_TOL_S} s; direction right {dir_ok}/{dir_total}; {all_sweeps} sweeps, {:.1}/min overall; median duration {:.2} s, median latency {:.0} ms",
         all_sweeps as f64 / all_minutes.max(1e-9),
         median(durs),
         1000.0 * median(lats)
