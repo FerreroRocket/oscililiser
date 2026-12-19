@@ -17,8 +17,26 @@ pub struct Segment {
     pub b: [f32; 2],
     /// Linear colour already multiplied by the segment's energy.
     pub color: [f32; 3],
-    /// Beam width multiplier (≥ 1).
+    /// Beam width multiplier (≥ 1). Negative marks a light **pool** (see [`Segment::pool`]).
     pub width: f32,
+}
+
+impl Segment {
+    /// A soft round pool of light (spotlights) drawn by the beam shader's pool mode: `a` is the centre,
+    /// `b = [radius px, vertical squash]`, and `color` is the peak light (not divided by a length).
+    pub fn pool(centre: [f32; 2], radius: f32, squash: f32, color: [f32; 3]) -> Segment {
+        Segment {
+            a: centre,
+            b: [radius.max(0.5), squash],
+            color,
+            width: -1.0,
+        }
+    }
+
+    /// True for a [`Segment::pool`].
+    pub fn is_pool(&self) -> bool {
+        self.width < 0.0
+    }
 }
 
 /// Peak intensity of a segment as the shader computes it: `energy / max(len, ε)`. Mirrors `swept()` in beam.wgsl.
