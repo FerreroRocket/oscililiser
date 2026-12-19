@@ -710,14 +710,15 @@ impl Director {
         let bass_body = BassBody {
             scale_pulse: b
                 .go(
-                    0.035 * self.kick_impulse * (0.4 + 0.6 * drop_w) + 0.01 * sub_fast,
+                    // Kept subtle: a big whole-screen pump reads as goofy (user feedback).
+                    0.008 * self.kick_impulse * (0.4 + 0.6 * drop_w) + 0.003 * sub_fast,
                     sp.bass_body,
                 )
-                .clamp(0.0, 0.1),
+                .clamp(0.0, 0.02),
             shake: b.go(0.008 * kick_drop, sp.bass_body).clamp(0.0, 0.02),
             bulge: b
-                .go(0.06 * sub_fast + 0.05 * kick_drop, sp.bass_body)
-                .clamp(0.0, 0.2),
+                .go(0.012 * sub_fast + 0.01 * kick_drop, sp.bass_body)
+                .clamp(0.0, 0.03),
             chroma_kick: b
                 .go(3.0 * self.kick_impulse * (0.3 + 0.7 * drop_w), sp.bass_body)
                 .max(0.0),

@@ -816,7 +816,7 @@ fn pattern_kick_pulses_the_bass_body_without_flashing() {
         peak = peak.max(p.bass_body.scale_pulse);
         assert!(p.spawns.iter().all(|s| s.kind != SpawnKind::Flare));
     }
-    assert!(peak > base + 0.005, "pulse {peak} vs {base}");
+    assert!(peak > base + 0.002, "pulse {peak} vs {base}");
 }
 
 #[test]
