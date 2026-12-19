@@ -20,6 +20,7 @@
 mod accents;
 pub mod beat;
 pub mod flash;
+mod gate;
 pub mod spring;
 mod sweeps;
 
@@ -34,6 +35,7 @@ use osc_core::{
 
 use accents::{Accents, SeedTag, gap_s, pattern_seed};
 pub use flash::{FlashLimiter, FlashRequest};
+use gate::Gate;
 use spring::SpringBank;
 use sweeps::SweepState;
 
@@ -92,7 +94,21 @@ pub struct Director {
     queue: Vec<Event>,
     /// Scratch: this frame's due events, in time order.
     due: Vec<Event>,
+    /// Phase 10D: density gate for accents.
+    gate: Gate,
+    /// Phase 10D: time of the latest pattern hit / real onset per stream (kick, snare, hat, other), for
+    /// merging a predicted hit with its real onset.
+    last_pattern: [f64; 4],
+    last_real: [f64; 4],
 }
+
+/// The onset kind of each pattern stream.
+const STREAM_KINDS: [EventKind; 4] = [
+    EventKind::Kick,
+    EventKind::Snare,
+    EventKind::Hat,
+    EventKind::Onset,
+];
 
 /// Most events kept waiting in the queue; beyond this the furthest-future ones are dropped.
 const MAX_QUEUED: usize = 512;
@@ -159,6 +175,9 @@ impl Director {
             sweeps: SweepState::default(),
             queue: Vec::with_capacity(64),
             due: Vec::with_capacity(64),
+            gate: Gate::default(),
+            last_pattern: [f64::NEG_INFINITY; 4],
+            last_real: [f64::NEG_INFINITY; 4],
         }
     }
 
@@ -180,6 +199,16 @@ impl Director {
         let bars = self.cfg.drop_flash_bars;
         self.drop_bars_left = bars;
         self.drop_secs_left = bars as f32 * self.beats_per_bar as f32 * beat.beat_period;
+    }
+
+    /// Phase 10D: the accent gate's current density, 0 (sparse, ungated) ..1 (dense), from busyness.
+    pub fn accent_density(&self) -> f32 {
+        self.gate.density
+    }
+
+    /// Phase 10D: share of recent real hits off the groove's regular slots (clutter), 0..1.
+    pub fn accent_scatter(&self) -> f32 {
+        self.gate.scatter
     }
 
     /// Current runtime controls.
@@ -227,6 +256,9 @@ impl Director {
             sweeps: SweepState::default(),
             queue: Vec::with_capacity(64),
             due: Vec::with_capacity(64),
+            gate: Gate::default(),
+            last_pattern: [f64::NEG_INFINITY; 4],
+            last_real: [f64::NEG_INFINITY; 4],
         };
         std::mem::swap(self, &mut fresh);
     }
@@ -385,12 +417,89 @@ impl Director {
         let spot_strength = |strength: f32| (0.3 + 0.7 * strength) * accent_gain;
         let split_strength = |strength: f32| (0.4 + 0.6 * strength) * accent_gain;
 
+        // Phase 10D density gate and prediction merging.
+        self.gate
+            .frame(a, busy, dt, beat.beat_period * self.beats_per_bar as f32);
+        let tol = f64::from(a.grid_tol_ms.max(0.0)) / 1000.0;
+        let merge = f64::from(a.merge_ms.max(0.0)) / 1000.0;
+        let on_beat =
+            |e: &Event| accents::slot(e.time, time, &beat, bpb).is_some_and(|k| k % 4 == 0);
+        let allows = |g: &Gate, stream: usize, strength: f32, e: &Event, anchor: bool| {
+            g.allows(
+                a,
+                stream,
+                strength,
+                gate::grid(e.time, &beat, tol),
+                anchor,
+                time,
+            )
+        };
         for e in events {
             let strength = if e.strength.is_finite() {
                 e.strength.clamp(0.0, 1.0)
             } else {
                 0.0
             };
+            let stream = match e.kind {
+                EventKind::PatternHit { stream } => Some(usize::from(stream.min(3))),
+                k if k.is_percussive() && k != EventKind::Crash => Some(onset_stream(k)),
+                _ => None,
+            };
+            if let Some(st) = stream {
+                self.gate.record(a, st, strength);
+                if !matches!(e.kind, EventKind::PatternHit { .. })
+                    && let Some(k) = accents::slot(e.time, time, &beat, bpb)
+                {
+                    self.gate.groove_hit(st, k);
+                }
+            }
+            // A predicted hit (a PatternHit reported ahead) and its real onset (same stream, within
+            // merge_ms) are one visual: whichever fires first spawns the accents; the other only raises
+            // the impulse (a real onset still gets its small zigzag / laser flick).
+            if let Some(st) = stream {
+                let is_pattern = matches!(e.kind, EventKind::PatternHit { .. });
+                let other = if is_pattern {
+                    self.last_real[st]
+                } else {
+                    self.last_pattern[st]
+                };
+                if is_pattern {
+                    self.last_pattern[st] = e.time;
+                } else {
+                    self.last_real[st] = e.time;
+                }
+                if (e.time - other).abs() <= merge {
+                    let seed = seed_for(e);
+                    match st {
+                        0 => self.kick_impulse = self.kick_impulse.max(strength),
+                        1 => {
+                            self.snare_impulse = self.snare_impulse.max(strength);
+                            if !is_pattern {
+                                let j = self.moods[MOOD_JITTER];
+                                spawns.push(spawn(
+                                    SpawnKind::Zigzag,
+                                    strength * (0.4 + 0.6 * j),
+                                    vis(e.time),
+                                    seed,
+                                ));
+                            }
+                        }
+                        2 => {
+                            self.hat_impulse = self.hat_impulse.max(strength);
+                            if !is_pattern && strength > 0.25 {
+                                spawns.push(spawn(
+                                    SpawnKind::Laser,
+                                    strength * (0.35 + 0.65 * (1.0 - self.moods[MOOD_CALM])),
+                                    vis(e.time),
+                                    seed,
+                                ));
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+            }
             let seed = seed_for(e);
             match e.kind {
                 EventKind::Kick => {
@@ -406,7 +515,12 @@ impl Director {
                         });
                     }
                     // Kick flares only in the first bars of a drop, like the strobe, so they don't wash out the glass.
-                    if drop_now > 0.5 && strength > 0.85 && self.drop_secs_left > 0.0 {
+                    if drop_now > 0.5
+                        && strength > 0.85
+                        && self.drop_secs_left > 0.0
+                        && allows(&self.gate, 0, strength, e, on_beat(e))
+                    {
+                        self.gate.commit(e.time);
                         spawns.push(spawn(
                             SpawnKind::Flare,
                             strength * drop_now,
@@ -424,11 +538,20 @@ impl Director {
                         vis(e.time),
                         seed,
                     ));
-                    // Strong snares (outside calm sections) get a spot beam.
-                    if beam_ok
-                        && strength >= a.beam_snare_strength
-                        && self.accents.take_beam(e.time, beam_gap)
-                    {
+                    // Strong snares (outside calm sections) get a spot beam; so does the groove's
+                    // backbeat snare (an anchor), every bar, with a little slack in its rate limit.
+                    let anchor = backbeat(e);
+                    let beamed = beam_ok
+                        && (strength >= a.beam_snare_strength
+                            || (anchor && strength >= a.anchor_beam_strength))
+                        && allows(&self.gate, 1, strength, e, anchor)
+                        && if anchor {
+                            self.accents.take_anchor_beam(e.time, 0.85 * beam_gap)
+                        } else {
+                            self.accents.take_beam(e.time, beam_gap)
+                        };
+                    if beamed {
+                        self.gate.commit(e.time);
                         spawns.push(spawn(
                             SpawnKind::SpotBeam,
                             beam_strength(strength),
@@ -437,10 +560,13 @@ impl Director {
                         ));
                     }
                     // Ghost snares also get a small spotlight.
-                    if strength > 0.02
+                    if !beamed
+                        && strength > 0.02
                         && strength < a.ghost_snare_max_strength
+                        && allows(&self.gate, 1, strength, e, false)
                         && self.accents.take_spot(e.time, spot_gap)
                     {
+                        self.gate.commit(e.time);
                         spawns.push(spawn(
                             SpawnKind::Spotlight,
                             spot_strength(strength),
@@ -453,8 +579,10 @@ impl Director {
                     self.hat_impulse = self.hat_impulse.max(strength);
                     if can_split
                         && strength >= a.split_hat_strength
+                        && allows(&self.gate, 2, strength, e, false)
                         && self.accents.take_split(e.time, split_gap)
                     {
+                        self.gate.commit(e.time);
                         // Accented hat in a busy passage: one beam that forks.
                         spawns.push(spawn(
                             SpawnKind::SplitLaser,
@@ -475,8 +603,10 @@ impl Director {
                         // (double gap), so hats never crowd out ghost snares and rims.
                         if busy >= a.hat_spot_busy
                             && strength > 0.02
+                            && allows(&self.gate, 2, strength, e, false)
                             && self.accents.take_spot(e.time, 2.0 * spot_gap)
                         {
+                            self.gate.commit(e.time);
                             spawns.push(spawn(
                                 SpawnKind::Spotlight,
                                 0.8 * spot_strength(strength),
@@ -488,7 +618,11 @@ impl Director {
                 }
                 EventKind::Onset => {
                     spawns.push(spawn(SpawnKind::Zigzag, 0.5 * strength, vis(e.time), seed));
-                    if strength > 0.02 && self.accents.take_spot(e.time, spot_gap) {
+                    if strength > 0.02
+                        && allows(&self.gate, 3, strength, e, false)
+                        && self.accents.take_spot(e.time, spot_gap)
+                    {
+                        self.gate.commit(e.time);
                         spawns.push(spawn(
                             SpawnKind::Spotlight,
                             spot_strength(strength),
@@ -502,7 +636,11 @@ impl Director {
                     0 => self.kick_impulse = self.kick_impulse.max(strength),
                     2 => {
                         self.hat_impulse = self.hat_impulse.max(strength);
-                        if can_split && self.accents.take_split(e.time, split_gap) {
+                        if can_split
+                            && allows(&self.gate, 2, strength, e, false)
+                            && self.accents.take_split(e.time, split_gap)
+                        {
+                            self.gate.commit(e.time);
                             spawns.push(spawn(
                                 SpawnKind::SplitLaser,
                                 split_strength(strength),
@@ -524,19 +662,24 @@ impl Director {
                             self.snare_impulse = self.snare_impulse.max(0.6 * strength);
                         }
                         // An accented snare hit on a backbeat: a spot beam instead of a spotlight.
-                        if stream == 1
+                        let anchor = stream == 1 && backbeat(e);
+                        if anchor
                             && beam_ok
-                            && strength >= a.beam_pattern_strength
-                            && backbeat(e)
-                            && self.accents.take_beam(e.time, beam_gap)
+                            && strength >= a.beam_pattern_strength.min(a.anchor_beam_strength)
+                            && self.accents.take_anchor_beam(e.time, 0.85 * beam_gap)
                         {
+                            self.gate.commit(e.time);
                             spawns.push(spawn(
                                 SpawnKind::SpotBeam,
                                 beam_strength(strength),
                                 vis(e.time),
                                 slot_seed(SeedTag::Beam, 1, e),
                             ));
-                        } else if strength > 0.02 && self.accents.take_spot(e.time, spot_gap) {
+                        } else if strength > 0.02
+                            && allows(&self.gate, usize::from(stream.min(3)), strength, e, false)
+                            && self.accents.take_spot(e.time, spot_gap)
+                        {
+                            self.gate.commit(e.time);
                             spawns.push(spawn(
                                 SpawnKind::Spotlight,
                                 spot_strength(strength),
@@ -548,7 +691,10 @@ impl Director {
                 },
                 EventKind::Motif { id } => {
                     // The same sound always gets the same split laser and the same spot.
-                    if self.accents.take_motif(id, e.time, motif_gap, split_cap) {
+                    if allows(&self.gate, 3, strength, e, false)
+                        && self.accents.take_motif(id, e.time, motif_gap, split_cap)
+                    {
+                        self.gate.commit(e.time);
                         spawns.push(spawn(
                             SpawnKind::SplitLaser,
                             (0.5 + 0.5 * strength) * accent_gain.max(0.3),
@@ -574,7 +720,10 @@ impl Director {
                     }
                 }
                 EventKind::Crash => {
-                    spawns.push(spawn(SpawnKind::Flare, strength, vis(e.time), seed));
+                    if allows(&self.gate, 3, strength, e, false) {
+                        self.gate.commit(e.time);
+                        spawns.push(spawn(SpawnKind::Flare, strength, vis(e.time), seed));
+                    }
                 }
                 EventKind::DropStart => {
                     self.drop_impulse = 1.0;
@@ -595,6 +744,9 @@ impl Director {
                     });
                 }
                 EventKind::SectionChange { .. } => {
+                    // Predictions made for the old section's groove are void.
+                    self.queue
+                        .retain(|q| !matches!(q.kind, EventKind::PatternHit { .. }));
                     if self.shatter_age < 0.0 || self.shatter_age > SHATTER_RISE_S {
                         self.shatter_age = 0.0;
                         spawns.push(spawn(SpawnKind::ShatterGhosts, 1.0, vis(e.time), seed));
@@ -1094,6 +1246,11 @@ fn spawn(kind: SpawnKind, strength: f32, at: f64, seed: u32) -> Spawn {
         at,
         seed,
     }
+}
+
+/// Stream index (kick, snare, hat, other) of a percussive onset kind.
+fn onset_stream(kind: EventKind) -> usize {
+    STREAM_KINDS.iter().position(|&k| k == kind).unwrap_or(3)
 }
 
 /// Deterministic per-event seed (splitmix64 of kind and time).

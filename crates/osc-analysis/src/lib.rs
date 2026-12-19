@@ -403,6 +403,7 @@ impl Analyzer {
                 odf: self.onset.last_odf,
                 thr: self.onset.last_thr,
                 events: &self.events[first_new..],
+                section: self.state.section,
             },
             &mut self.phase8_events,
         );

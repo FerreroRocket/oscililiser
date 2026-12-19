@@ -888,3 +888,65 @@ fn next_beat_at_predicts_the_beat() {
         100.0 * share
     );
 }
+
+/// Phase 10D: deciding ownership early (`early_hops`) must keep who owns each hit, including the
+/// kick + snare / hat coincidences of the drum fixtures, and must report the kick earlier.
+#[test]
+fn early_ownership_decision_keeps_owners_and_reports_kicks_sooner() {
+    // (event, stream time of the hop that reported it)
+    let analyse = |cfg: &Config, fx: &Fixture| {
+        let mut a = Analyzer::new(fx.sample_rate, cfg);
+        let mut out = Vec::new();
+        for chunk in fx.samples.chunks(a.hop_size() * 2) {
+            let (s, e) = a.process(chunk);
+            out.extend(
+                e.into_iter()
+                    .filter(|e| e.kind.is_percussive())
+                    .map(|e| (e, s.time)),
+            );
+        }
+        out
+    };
+    let early = config();
+    let mut late = config();
+    late.analysis.onset.early_hops = [99; 4]; // always wait the whole coincidence window
+    let (mut lags_early, mut lags_late) = (Vec::new(), Vec::new());
+    for fx in [
+        fixtures::jungle_170(48_000),
+        fixtures::amen_chopped(48_000),
+        fixtures::silence_drop(48_000),
+    ] {
+        let (a, b) = (analyse(&early, &fx), analyse(&late, &fx));
+        // Same hits, same owners (event times are exact, so match on time and kind).
+        let same = a
+            .iter()
+            .filter(|(e, _)| {
+                b.iter()
+                    .any(|(f, _)| f.kind == e.kind && (f.time - e.time).abs() < 1e-6)
+            })
+            .count();
+        assert!(
+            same * 100 >= 98 * a.len().max(b.len()),
+            "{}: {} of {} / {} events agree",
+            fx.name,
+            same,
+            a.len(),
+            b.len()
+        );
+        let kick_lags = |v: &[(Event, f64)]| -> Vec<f64> {
+            v.iter()
+                .filter(|(e, _)| e.kind == EventKind::Kick)
+                .map(|(e, r)| r - e.time)
+                .collect()
+        };
+        lags_early.extend(kick_lags(&a));
+        lags_late.extend(kick_lags(&b));
+    }
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+    assert!(
+        mean(&lags_early) + 0.005 <= mean(&lags_late),
+        "kick report lag {:.1} ms early vs {:.1} ms",
+        1e3 * mean(&lags_early),
+        1e3 * mean(&lags_late)
+    );
+}

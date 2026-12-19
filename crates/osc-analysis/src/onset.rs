@@ -34,7 +34,11 @@
 //! dominance beats every other stream's within ±`coincidence_ms` (ties go to kick > snare > hat > other).
 //! A kick additionally needs a broadband attack in that window: the level swings of a kick's tail beating
 //! against a sustained sub have none. Event *times* are exact; the decision is reported `coincidence_ms`
-//! later.
+//! later, or (Phase 10D) as early as `early_hops` after the peak when the winner is already clear: its
+//! dominance is at least `early_margin` × every rival's seen so far in the window (and a kick's broadband
+//! attack has been seen). Rivals only grow, so a candidate that already lost is dropped at once too.
+//! A high-frequency attack is seen a hop or two before a hit's body, so the margin, not a single
+//! hop, is what keeps a snare's attack from being given to the hat stream.
 
 use crate::norm::{Normaliser, Scale};
 use crate::spectrum::Spectrum;
@@ -157,6 +161,9 @@ pub(crate) struct OnsetDetector {
     frame: u64,
     /// Frames to wait before deciding a candidate (`coincidence_ms` in hops).
     wait: u64,
+    /// Earliest decision, in frames after the candidate's own (Phase 10D), and the margin it needs.
+    early: [u64; 4],
+    early_margin: f32,
     pending: Vec<Pending>,
     primed: bool,
     /// Detection function and threshold of the latest frame, per stream (kick, snare, hat, broadband).
@@ -211,6 +218,8 @@ impl OnsetDetector {
             dominance: vec![[0.0; 4]; 2 * wait as usize + 2],
             frame: 0,
             wait,
+            early: cfg.early_hops.map(|h| u64::from(h.max(1)).min(wait)),
+            early_margin: cfg.early_margin.max(1.0),
             pending: Vec::with_capacity(16),
             primed: false,
             last_odf: [0.0; 4],
@@ -384,13 +393,16 @@ impl OnsetDetector {
             });
         }
 
-        // Decide candidates whose window [frame − wait, frame + wait] is complete.
-        let (dominance, wait) = (&self.dominance, self.wait);
+        // Decide candidates whose window [frame − wait, frame + wait] is complete, or, early, those
+        // that already win clearly in the part of it seen so far.
+        let (dominance, wait, early, margin) =
+            (&self.dominance, self.wait, self.early, self.early_margin);
         self.pending.retain(|p| {
-            if n < p.frame + wait {
+            if n < p.frame + early[p.stream] {
                 return true;
             }
-            let window = p.frame.saturating_sub(wait)..=p.frame + wait;
+            let complete = n >= p.frame + wait;
+            let window = p.frame.saturating_sub(wait)..=(p.frame + wait).min(n);
             let mut rival = [0.0f32; 4];
             for f in window.filter(|&f| f > 0 && n - f < ring) {
                 for (r, d) in rival.iter_mut().zip(dominance[(f % ring) as usize]) {
@@ -403,6 +415,19 @@ impl OnsetDetector {
                 .any(|j| rival[j] > p.dominance || (rival[j] == p.dominance && j < i));
             // A kick needs a broadband attack nearby (sub beating has none).
             let uncorroborated = i == 0 && rival[3] == 0.0;
+            if !complete {
+                // Rivals only grow: a candidate that lost already has lost for good.
+                if owned_elsewhere {
+                    return false;
+                }
+                let best_rival = (0..4)
+                    .filter(|&j| j != i)
+                    .map(|j| rival[j])
+                    .fold(0.0f32, f32::max);
+                if uncorroborated || p.dominance < margin * best_rival {
+                    return true; // a close call (or no broadband yet): wait for the whole window
+                }
+            }
             if !owned_elsewhere && !uncorroborated {
                 out.push(Onset {
                     kind: KINDS[i],

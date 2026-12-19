@@ -18,13 +18,22 @@
 //! pattern stopped or changed); the stream's recent level (`fast_beats`) fell below `collapse_ratio` × its
 //! long-term level (`slow_bars`); the input is silent; or the beat clock lost confidence.
 //!
+//! **Leading predictions (Phase 10D).** For a very regular groove (slot weight ≥ `lead_threshold`, match
+//! ≥ `lead_min_match`, a confident beat clock, a stream in `lead_streams`) the slot is reported `lead_ms`
+//! *before* its time instead, whether or not this bar's hit will be detected: a `PatternHit` with `time`
+//! = the slot time, which the Director holds until then and merges with the real onset if it comes. Such
+//! a slot is not reported again at `decide_ms`. At `decide_ms` it is checked: no onset of that stream
+//! (and no threshold crossing) within `dedupe_ms` is a miss, and `lead_max_misses` misses in a row stop
+//! the stream's leading predictions until it is matched again for a while (`lead_cooldown_bars`). A
+//! section change stops them all for `lead_cooldown_bars` at once.
+//!
 //! Strength = slot weight × the slot's learned energy (peak ODF relative to the stream's recent peak)
 //! × min(1, recent/long-term level), so 0..1 and usually 0.2..0.8.
 //!
 //! Pure and deterministic; no allocation after construction.
 
 use osc_core::config::PatternConfig;
-use osc_core::{Event, EventKind};
+use osc_core::{Event, EventKind, Section};
 
 /// Slots per bar.
 pub(crate) const SLOTS: usize = 16;
@@ -32,6 +41,8 @@ pub(crate) const SLOTS: usize = 16;
 const HISTORY: usize = 64;
 /// Detected onset times remembered per stream.
 const RECENT_EVENTS: usize = 8;
+/// Leading predictions remembered per stream until they are checked.
+const LED: usize = 4;
 
 /// One hop's input.
 pub(crate) struct PatternInput<'a> {
@@ -46,6 +57,8 @@ pub(crate) struct PatternInput<'a> {
     pub thr: [f32; 4],
     /// Onset events detected this hop (any kinds; percussive ones are used).
     pub events: &'a [Event],
+    /// The analyser's current section (a change stops leading predictions).
+    pub section: Section,
 }
 
 #[derive(Clone, Copy)]
@@ -66,6 +79,15 @@ struct Stream {
     slow: f32,
     recent: [f64; RECENT_EVENTS],
     recent_pos: usize,
+    /// This stream's own detected onsets (for checking leading predictions).
+    own: [f64; RECENT_EVENTS],
+    own_pos: usize,
+    /// Absolute slots predicted ahead and not yet checked (`i64::MIN` = empty).
+    led: [i64; LED],
+    /// Leading predictions in a row that got no real hit.
+    misses: u32,
+    /// No leading predictions before this absolute bar position.
+    lead_blocked_until: f64,
 }
 
 impl Default for Stream {
@@ -83,6 +105,11 @@ impl Default for Stream {
             slow: 0.0,
             recent: [f64::NEG_INFINITY; RECENT_EVENTS],
             recent_pos: 0,
+            own: [f64::NEG_INFINITY; RECENT_EVENTS],
+            own_pos: 0,
+            led: [i64::MIN; LED],
+            misses: 0,
+            lead_blocked_until: f64::NEG_INFINITY,
         }
     }
 }
@@ -109,6 +136,9 @@ pub(crate) struct PatternMemory {
     prev_bar_phase: f32,
     clock_running: bool,
     last_decided: Option<i64>,
+    /// Last absolute slot considered for a leading prediction.
+    last_led: Option<i64>,
+    section: Section,
     /// Ring of the last `HISTORY` hops: time, ODF and threshold per stream.
     hist_time: [f64; HISTORY],
     hist_odf: [[f32; 4]; HISTORY],
@@ -129,6 +159,8 @@ impl PatternMemory {
             prev_bar_phase: 0.0,
             clock_running: false,
             last_decided: None,
+            last_led: None,
+            section: Section::Intro,
             hist_time: [f64::NEG_INFINITY; HISTORY],
             hist_odf: [[0.0; 4]; HISTORY],
             hist_over: [[false; 4]; HISTORY],
@@ -155,17 +187,24 @@ impl PatternMemory {
         self.hist_filled = (self.hist_filled + 1).min(HISTORY);
         for e in h.events.iter().filter(|e| e.kind.is_percussive()) {
             let s = crate::onset::stream_index(e.kind);
+            let own = &mut self.streams[s];
+            own.own[own.own_pos] = e.time;
+            own.own_pos = (own.own_pos + 1) % RECENT_EVENTS;
             let st = &mut self.streams[if c.dedupe_any_stream { 0 } else { s }];
             st.recent[st.recent_pos] = e.time;
             st.recent_pos = (st.recent_pos + 1) % RECENT_EVENTS;
         }
+        let section_changed = h.section != self.section;
+        self.section = h.section;
 
         let clock_ok = h.tempo_bpm > 0.0 && h.tempo_conf >= c.min_tempo_conf;
         if h.tempo_bpm <= 0.0 {
             self.clock_running = false;
             self.last_decided = None;
+            self.last_led = None;
             for st in &mut self.streams {
                 st.acc_slot = None;
+                st.led = [i64::MIN; LED];
             }
             return;
         }
@@ -181,6 +220,12 @@ impl PatternMemory {
         self.clock_running = true;
         self.prev_bar_phase = h.bar_phase;
         let abs = self.bar_index as f64 + f64::from(h.bar_phase);
+        if section_changed {
+            for st in &mut self.streams {
+                st.lead_blocked_until = abs + f64::from(c.lead_cooldown_bars);
+                st.misses = 0;
+            }
+        }
 
         // ---- levels
         let fast_a = (self.hop_s / (f64::from(c.fast_beats) * beat_s)).min(1.0) as f32;
@@ -246,6 +291,50 @@ impl PatternMemory {
             }
         }
 
+        // ---- leading predictions: slots `lead_ms` before their time (Phase 10D)
+        if c.lead_ms > 0.0 {
+            let lead = abs + f64::from(c.lead_ms) / 1000.0 / bar_s;
+            let cur = (lead * SLOTS as f64).floor() as i64;
+            let from = match self.last_led {
+                Some(l) if (1..=2).contains(&(cur - l)) => Some(l + 1),
+                _ => None,
+            };
+            self.last_led = Some(cur);
+            if let Some(from) =
+                from.filter(|_| c.enabled && learn && h.tempo_conf >= c.lead_min_tempo_conf)
+            {
+                for j in from..=cur {
+                    let k = j.rem_euclid(SLOTS as i64) as usize;
+                    let slot_time = h.time + (j as f64 / SLOTS as f64 - abs) * bar_s;
+                    for s in 0..4 {
+                        let st = &self.streams[s];
+                        let w = st.weight[k];
+                        if !c.lead_streams[s]
+                            || w < c.lead_threshold
+                            || st.match_ratio() < c.lead_min_match
+                            || st.fast < c.collapse_ratio * st.slow
+                            || st.slow <= 0.0
+                            || abs < st.lead_blocked_until
+                            || slot_time <= h.time
+                        {
+                            continue;
+                        }
+                        let level = (st.fast / st.slow).min(1.0);
+                        let strength = (w * st.energy[k] * level).clamp(0.0, 1.0);
+                        let st = &mut self.streams[s];
+                        if let Some(free) = st.led.iter_mut().min() {
+                            *free = j; // overwrite the oldest (or an empty) entry
+                        }
+                        out.push(Event {
+                            kind: EventKind::PatternHit { stream: s as u8 },
+                            strength,
+                            time: slot_time,
+                        });
+                    }
+                }
+            }
+        }
+
         // ---- prediction: decide slots `decide_ms` after their time
         let decide = abs - f64::from(c.decide_ms) / 1000.0 / bar_s;
         let cur = (decide * SLOTS as f64).floor() as i64;
@@ -267,6 +356,22 @@ impl PatternMemory {
             let k = j.rem_euclid(SLOTS as i64) as usize;
             let slot_time = h.time - (abs - j as f64 / SLOTS as f64) * bar_s;
             for s in 0..4 {
+                // A slot predicted ahead is only checked: did the real hit come?
+                if let Some(e) = self.streams[s].led.iter().position(|&l| l == j) {
+                    let hit = self.own_onset_near(s, slot_time);
+                    let st = &mut self.streams[s];
+                    st.led[e] = i64::MIN;
+                    if hit {
+                        st.misses = 0;
+                    } else {
+                        st.misses += 1;
+                        if st.misses >= c.lead_max_misses.max(1) {
+                            st.misses = 0;
+                            st.lead_blocked_until = abs + f64::from(c.lead_cooldown_bars);
+                        }
+                    }
+                    continue;
+                }
                 let st = &self.streams[s];
                 let w = st.weight[k];
                 if w < c.predict_threshold
@@ -303,6 +408,20 @@ impl PatternMemory {
             .1
     }
 
+    /// Was an onset of `stream` itself detected, or did its ODF cross the detection threshold, within
+    /// `dedupe_ms` of `t` (musical time)?
+    fn own_onset_near(&self, stream: usize, t: f64) -> bool {
+        let tol = f64::from(self.cfg.dedupe_ms) / 1000.0;
+        self.streams[stream]
+            .own
+            .iter()
+            .any(|&e| (e - t).abs() <= tol)
+            || (0..self.hist_filled).any(|i| {
+                self.hist_over[i][stream]
+                    && ((self.hist_time[i] - self.delay[stream]) - t).abs() <= tol
+            })
+    }
+
     /// Was an onset of `stream` (of any stream with `dedupe_any_stream`) detected, or did its ODF cross the detection threshold, within
     /// `dedupe_ms` of `t` (musical time)?
     fn onset_near(&self, stream: usize, t: f64) -> bool {
@@ -329,8 +448,11 @@ impl PatternMemory {
 mod tests {
     use super::*;
 
+    /// The default config with leading predictions off (the fill-in tests).
     fn cfg() -> PatternConfig {
-        crate::tests::config().analysis.patterns
+        let mut c = crate::tests::config().analysis.patterns;
+        c.lead_ms = 0.0;
+        c
     }
 
     /// Drive the memory directly with a synthetic beat clock and ODF.
@@ -339,16 +461,21 @@ mod tests {
         hop_s: f64,
         bpm: f32,
         frame: u64,
+        section: Section,
     }
 
     impl Sim {
         fn new() -> Sim {
+            Sim::with(cfg())
+        }
+        fn with(c: PatternConfig) -> Sim {
             let hop_s = 256.0 / 48_000.0;
             Sim {
-                mem: PatternMemory::new(&cfg(), hop_s, [0.0; 4]),
+                mem: PatternMemory::new(&c, hop_s, [0.0; 4]),
                 hop_s,
                 bpm: 172.0,
                 frame: 0,
+                section: Section::Groove,
             }
         }
         fn bar_s(&self) -> f64 {
@@ -386,6 +513,7 @@ mod tests {
                         odf: [0.01, v, 0.01, 0.01],
                         thr: [f32::INFINITY, if v > 0.5 { 0.4 } else { 1.0 }, 1.0, 1.0],
                         events,
+                        section: self.section,
                     },
                     &mut out,
                 );
@@ -484,5 +612,118 @@ mod tests {
             last < stop + bar_s,
             "predictions ran on until {last}, pattern stopped at {stop}"
         );
+    }
+
+    fn lead_cfg() -> PatternConfig {
+        crate::tests::config().analysis.patterns
+    }
+
+    /// Snare-stream run where every PATTERN slot is loud and detected until `stop` (then silent drums);
+    /// returns (event, stream time of the hop that emitted it).
+    fn run_regular(
+        sim: &mut Sim,
+        end: f64,
+        stop: f64,
+        section_at: Option<f64>,
+    ) -> Vec<(Event, f64)> {
+        let (bar_s, hop_s) = (sim.bar_s(), sim.hop_s);
+        let mut out = Vec::new();
+        loop {
+            sim.frame += 1;
+            let t = sim.frame as f64 * hop_s;
+            if t > end {
+                return out;
+            }
+            if section_at.is_some_and(|s| t >= s) {
+                sim.section = Section::Breakdown;
+            }
+            let hit =
+                t < stop && on_slot(t, bar_s, hop_s).is_some_and(|(_, k)| PATTERN.contains(&k));
+            let v = if hit { 1.0 } else { 0.01 };
+            let ev = [Event {
+                kind: EventKind::Snare,
+                strength: 1.0,
+                time: t,
+            }];
+            let first = hit && (t / bar_s * 16.0).fract() < 0.5;
+            let mut evs = Vec::new();
+            sim.mem.update(
+                &PatternInput {
+                    time: t,
+                    silent: false,
+                    tempo_bpm: sim.bpm,
+                    tempo_conf: 0.9,
+                    bar_phase: ((t / bar_s).fract()) as f32,
+                    odf: [0.01, v, 0.01, 0.01],
+                    thr: [f32::INFINITY, if v > 0.5 { 0.4 } else { 1.0 }, 1.0, 1.0],
+                    events: if first { &ev } else { &[] },
+                    section: sim.section,
+                },
+                &mut evs,
+            );
+            out.extend(evs.into_iter().map(|e| (e, t)));
+        }
+    }
+
+    #[test]
+    fn regular_groove_is_predicted_ahead_at_the_slot_time() {
+        let c = lead_cfg();
+        let mut sim = Sim::with(c.clone());
+        let (bar_s, hop_s) = (sim.bar_s(), sim.hop_s);
+        let out = run_regular(&mut sim, 16.0 * bar_s, f64::INFINITY, None);
+        let lead = f64::from(c.lead_ms) / 1000.0;
+        // After learning, every pattern slot of every bar is reported ahead, once, at the slot time.
+        let late: Vec<_> = out
+            .iter()
+            .filter(|(e, _)| e.time > 10.0 * bar_s + 0.01 && e.time < 15.0 * bar_s + 0.01)
+            .collect();
+        assert_eq!(late.len(), 5 * PATTERN.len(), "{late:?}");
+        for (e, at) in late {
+            assert_eq!(e.kind, EventKind::PatternHit { stream: 1 });
+            let x = e.time / bar_s * 16.0;
+            assert!(
+                (x - x.round()).abs() * bar_s / 16.0 < 1e-6,
+                "on the slot: {}",
+                e.time
+            );
+            let ahead = e.time - at;
+            assert!(
+                ahead > lead - hop_s - 1e-9 && ahead <= lead + 1e-9,
+                "reported {:.1} ms ahead",
+                ahead * 1e3
+            );
+        }
+    }
+
+    #[test]
+    fn predictions_stop_after_missed_hits() {
+        let c = lead_cfg();
+        let mut sim = Sim::with(c.clone());
+        let bar_s = sim.bar_s();
+        let stop = 12.0 * bar_s; // a break: the drums stop dead
+        let out = run_regular(&mut sim, 16.0 * bar_s, stop, None);
+        let after = out.iter().filter(|(e, _)| e.time >= stop - 1e-9).count();
+        assert!(
+            after <= c.lead_max_misses as usize,
+            "{after} predictions into the break"
+        );
+    }
+
+    #[test]
+    fn a_section_change_stops_predictions_at_once() {
+        let c = lead_cfg();
+        let mut sim = Sim::with(c.clone());
+        let bar_s = sim.bar_s();
+        let change = 12.0 * bar_s + 0.01;
+        let out = run_regular(&mut sim, 16.0 * bar_s, f64::INFINITY, Some(change));
+        // No leading prediction is reported after the change for `lead_cooldown_bars` (the hits are all
+        // detected, so no fill-ins either).
+        let cool = change + f64::from(c.lead_cooldown_bars) * bar_s - 0.05;
+        let n = out
+            .iter()
+            .filter(|(_, at)| *at >= change && *at < cool)
+            .count();
+        assert_eq!(n, 0);
+        assert!(out.iter().any(|(_, at)| *at >= cool), "predictions resume");
     }
 }

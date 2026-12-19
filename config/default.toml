@@ -55,6 +55,8 @@ mask_decay_ms = 40.0           # …decaying with this time constant
 coincidence_ms = 25.0          # stream onsets closer than this are one hit…
 priority_weights = [2.0, 1.5, 1.0, 0.7]   # …owned by the stream with the highest weight × relative flux
                                # [kick, snare, hat, other]
+early_hops = [1, 5, 3, 3]      # Phase 10D: decide ownership this many hops after the peak [kick, snare, hat, other] when the winner is clear…
+early_margin = 2.0             # …i.e. its dominance is ≥ this × every rival's so far (else wait coincidence_ms)
 
 [analysis.sub_pitch]
 min_hz = 25.0
@@ -129,6 +131,13 @@ slow_bars = 8.0                # …long-term level time constant (bars)
 dedupe_ms = 40.0               # no PatternHit within this of a detected onset of the same stream
 dedupe_any_stream = true       # an onset of any stream there means the slot isn't a gap
 decide_ms = 35.0               # a slot is decided this long after its time (report latency)
+lead_ms = 30.0                 # Phase 10D: very regular grooves' slots are predicted this far AHEAD (0 = off)…
+lead_threshold = 0.85          # …slot weight needed (≈ hit in each of the last ~6 bars)
+lead_min_match = 0.85          # …share of the stream's expected hits that arrived in the last bar
+lead_min_tempo_conf = 0.5      # …beat clock confidence
+lead_streams = [true, true, false, false]  # …for kick and snare only [kick, snare, hat, other]
+lead_max_misses = 2            # stop after this many predicted slots in a row without a real hit…
+lead_cooldown_bars = 2.0       # …and after a section change, for this many bars
 
 [analysis.patterns.motif]      # recurring-sound recognition → Motif (Phase 8)
 enabled = true
@@ -317,6 +326,20 @@ beam_calm_max = 0.5            # ... only while the calm mood weight is at most 
 beam_gap_beats_idle = 2.0      # min gap between spot beams (beats), quiet ... (stretched by 1 + 2·calm)
 beam_gap_beats_busy = 1.0      # ... fully busy
 beam_max_per_s = 2.0           # hard cap on spot beams
+# Phase 10D density gate (see docs/PHASE10D.md): dense music only fires accents on its strongest, on-grid hits
+gate_busy_min = 0.3            # density = busyness term (0 → 1 from this to busyness 1)…
+scatter_min = 0.36            # …times clutter: share of hits off the groove's regular slots, from this…
+scatter_max = 0.5             # …to this (a busy but regular groove stays ungated)
+scatter_bars = 4.0            # …slot hit rates remembered over this many bars
+gate_percentile = 0.6          # at full density an accent needs a strength above this running percentile of its stream
+gate_history = 32              # …over this many recent hits
+grid_tol_ms = 30.0             # locked clock: a hit this close to a beat / 8th is on the grid…
+offgrid_percentile = 0.9       # …an off-grid one needs this percentile at full density (else only zigzag/laser/jitter)
+max_active_sparse = 8          # most accents on screen at once when sparse…
+max_active_dense = 2           # …and when dense
+active_s = 0.15                # an accent counts as on screen this long
+anchor_beam_strength = 0.45    # kick on a beat / snare on a backbeat skip the gate; such a snare this strong always gets its beam
+merge_ms = 30.0                # a real onset this close to a predicted (pattern) hit of its stream is merged into it
 
 # --------------------------------------------------------------------------------------- flash
 # Photosensitivity safety (CLAUDE.md rule 6). Every strobe goes through the FlashLimiter.

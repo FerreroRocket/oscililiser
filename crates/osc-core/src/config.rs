@@ -178,6 +178,14 @@ pub struct OnsetConfig {
     /// Weights `[kick, snare, hat, other]` for deciding which stream owns a hit: each stream's flux relative
     /// to its own typical peak is multiplied by its weight and the highest score wins.
     pub priority_weights: [f32; 4],
+    /// Phase 10D: a candidate of each stream `[kick, snare, hat, other]` may be decided this many hops
+    /// after its peak frame (≥ 1; ≥ the `coincidence_ms` window in hops = always wait the whole window,
+    /// the pre-10D behaviour), if it already wins clearly (see `early_margin`). Higher streams wait longer
+    /// because a kick's low body arrives a few hops after a coinciding snare's or hat's attack. Hops.
+    pub early_hops: [u32; 4],
+    /// Phase 10D: decide early only when the candidate's dominance is at least this many times every
+    /// rival stream's seen so far in its window (and a kick's broadband attack has been seen). Ratio ≥ 1.
+    pub early_margin: f32,
 }
 
 /// `[analysis.sub_pitch]`
@@ -328,6 +336,22 @@ pub struct PatternConfig {
     pub dedupe_any_stream: bool,
     /// The slot is decided this long after its time (so an on-time onset has shown up). Milliseconds.
     pub decide_ms: f32,
+    /// Phase 10D predictive firing: a slot of a very regular groove is reported this long *before* its
+    /// time (a `PatternHit` with `time` = the slot time; the Director waits for it), whether or not the
+    /// real hit will be detected. 0 = off. Milliseconds.
+    pub lead_ms: f32,
+    /// …only for slots whose pattern weight is at least this (≈ the last 6 bars all hit at 3 learn bars). 0..1.
+    pub lead_threshold: f32,
+    /// …only while at least this share of the stream's expected hits arrived over the last bar. 0..1.
+    pub lead_min_match: f32,
+    /// …only while the beat clock is at least this confident. 0..1.
+    pub lead_min_tempo_conf: f32,
+    /// …only for these streams `[kick, snare, hat, other]`.
+    pub lead_streams: [bool; 4],
+    /// A stream's predictions stop after this many predicted slots in a row got no real hit…
+    pub lead_max_misses: u32,
+    /// …and after a section change, for this many bars. Bars.
+    pub lead_cooldown_bars: f32,
     /// Recurring-sound recognition.
     pub motif: MotifConfig,
 }
@@ -729,6 +753,39 @@ pub struct AccentConfig {
     pub beam_gap_beats_busy: f32,
     /// Hard cap on spot beams. Per second, > 0.
     pub beam_max_per_s: f32,
+    /// Phase 10D density gate. Busyness at which gating starts (density 0 below, 1 at busyness 1). 0..1.
+    pub gate_busy_min: f32,
+    /// Clutter: the share of real hits that land on 16th slots the groove does *not* hit regularly (less
+    /// than half as often as the stream's most-hit slot, over `scatter_bars`). Density rises from 0 at `scatter_min` to full at
+    /// `scatter_max` (times the busyness term), so a busy but regular groove (Halcyon) stays ungated. 0..1.
+    pub scatter_min: f32,
+    /// See `scatter_min`. 0..1.
+    pub scatter_max: f32,
+    /// Memory of the per-slot hit counts. Bars.
+    pub scatter_bars: f32,
+    /// At full density an accent needs a strength above this running percentile of its stream's recent
+    /// hit strengths (so only the top hits fire). 0..1 (0 = off).
+    pub gate_percentile: f32,
+    /// Recent hit strengths per stream for that percentile. Count, 4..64.
+    pub gate_history: usize,
+    /// With a locked beat clock, a hit this close to a beat or an 8th is on the grid. Milliseconds.
+    pub grid_tol_ms: f32,
+    /// At full density an off-grid hit fires an accent only above this running percentile (exceptionally
+    /// strong); otherwise it drives only subtle things (zigzag, laser flicks, beam jitter). 0..1.
+    pub offgrid_percentile: f32,
+    /// Most accents (flares, spotlights, spot beams, split lasers) on screen at once: sparse / dense. Count.
+    pub max_active_sparse: u32,
+    /// See `max_active_sparse`. Count.
+    pub max_active_dense: u32,
+    /// How long an accent counts as on screen for that cap. Seconds.
+    pub active_s: f32,
+    /// The groove's anchors, a kick on a beat and a snare on a backbeat (locked clock), skip the density
+    /// gate and the cap, and a backbeat snare at least this strong always gets its spot beam (same slot →
+    /// same beam every bar). 0..1 (> 1 = no anchor beams).
+    pub anchor_beam_strength: f32,
+    /// A real onset within this of a pattern hit of the same stream (a prediction fired ahead) is merged
+    /// into it: impulse = max of both, no second spawn. Milliseconds.
+    pub merge_ms: f32,
 }
 
 /// `[director.springs]`: critically damped spring stiffness (angular frequency), 1/s.
