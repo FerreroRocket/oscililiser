@@ -312,7 +312,7 @@ flash_level = 1.0              # requested level × strength (0 = no impact flas
 min_gap_bars = 2.0             # at most one impact flash per 2 bars…
 extreme_strength = 0.95        # …unless this strong
 section_strength = 0.9         # this strong re-arms the drop-flash window…
-window_bars = 1                # …for this many bars
+window_bars = 0                # …for this many bars
 song_change_silence_s = 1.5    # Resume after this much silence resets density/drop state (new song)
 
 [director.springs]             # critically damped stiffness, 1/s (higher = snappier)
