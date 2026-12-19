@@ -128,7 +128,7 @@ and `delta = fast − slow`, which flags "something new happening". This one pat
 - `section`: enum {Intro, Groove, Breakdown, BuildUp, Drop, Outro} from a small state machine over tension, sub presence and novelty.
 
 **Events** (queued, timestamped, with strength): `Kick, Snare, Hat, Crash, DropStart, BreakdownStart, BuildUpStart, SectionChange,
-SubReturn` (sub comes back after ≥2 bars away; usually *the* moment), and `Silence/Resume`.
+SubReturn` (sub comes back after ≥2 bars away, or since Phase 10E an impact: the low end jumps well above the recent bars after a short gap; usually *the* moment), and `Silence/Resume`.
 
 ### 2.4 Interpolation and anticipation
 - The render side holds the two most recent analysis states and interpolates by timestamp, so motion is smooth at 144 Hz+.

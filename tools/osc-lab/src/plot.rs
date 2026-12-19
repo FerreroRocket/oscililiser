@@ -296,7 +296,8 @@ fn lanes(
                 .filter(|e| dur.contains(&e.0))
                 .map(|&(t, k, s)| {
                     let lane = k.lane() as f64;
-                    let c = LANE_COLORS[k.lane()].mix(0.35 + 0.65 * f64::from(s.clamp(0.0, 1.0)));
+                    let c = LANE_COLORS[k.lane() % LANE_COLORS.len()]
+                        .mix(0.35 + 0.65 * f64::from(s.clamp(0.0, 1.0)));
                     PathElement::new(vec![(t, lane - 0.42), (t, lane + 0.42)], c.stroke_width(2))
                 }),
         )
@@ -397,7 +398,10 @@ fn feature_panel(
 
     chart
         .draw_series(structural.iter().map(|&(t, k)| {
-            PathElement::new(vec![(t, lo), (t, hi)], LANE_COLORS[k.lane()].mix(0.45))
+            PathElement::new(
+                vec![(t, lo), (t, hi)],
+                LANE_COLORS[k.lane() % LANE_COLORS.len()].mix(0.45),
+            )
         }))
         .map_err(|e| anyhow!("{e}"))?;
     for (pts, color) in series {

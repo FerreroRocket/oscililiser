@@ -1713,3 +1713,170 @@ fn gate_and_merge_are_deterministic() {
     let b = run_cluttered(&mut Director::new(&config()), 8.0);
     assert_eq!(a, b);
 }
+
+// ---------------------------------------------------------------------------------------- Phase 10E
+
+/// Run `secs` of a locked groove (no hits) at 120 fps, delivering `events` (time, kind, strength) at
+/// their time; returns every frame with its flash requests.
+fn run_with(
+    d: &mut Director,
+    section: Section,
+    secs: f64,
+    events: &[(f64, EventKind, f32)],
+) -> Vec<(SceneParams, Vec<(FlashRequest, FlashSource)>)> {
+    let dt = 1.0 / 120.0;
+    let mut out = Vec::new();
+    let mut next = 0;
+    for i in 0..(secs / dt) as usize {
+        let t = i as f64 * dt;
+        let mut ev_now = Vec::new();
+        while next < events.len() && events[next].0 <= t {
+            let (at, kind, st) = events[next];
+            ev_now.push(ev(kind, st, at));
+            next += 1;
+        }
+        let p = d.direct(&locked(t, section), &ev_now, t, dt as f32);
+        out.push((p, d.flash_requests().to_vec()));
+    }
+    out
+}
+
+/// A strong impact flashes full-screen in a groove (not only in a drop), on its own time.
+#[test]
+fn impact_flashes_outside_a_drop() {
+    let cfg = config();
+    let mut d = Director::new(&cfg);
+    let frames = run_with(
+        &mut d,
+        Section::Groove,
+        6.0,
+        &[(4.0, EventKind::SubReturn, 0.9)],
+    );
+    let first = frames
+        .iter()
+        .find(|(p, _)| p.strobe.level > 0.0)
+        .map(|(p, _)| p.time)
+        .expect("impact flashed");
+    assert!((first - 4.0).abs() < 0.02, "flash at {first}");
+    let impacts: usize = frames
+        .iter()
+        .flat_map(|(_, r)| r)
+        .filter(|r| r.1 == FlashSource::Impact)
+        .count();
+    assert_eq!(impacts, 1);
+}
+
+/// Impacts closer than `min_gap_bars` don't all flash, unless extreme; every flash still obeys the limiter.
+#[test]
+fn impact_flashes_are_rate_limited() {
+    let cfg = config();
+    let bar = 4.0 * 60.0 / 174.0;
+    let moderate: Vec<_> = (0..20)
+        .map(|k| (1.0 + 0.5 * k as f64, EventKind::SubReturn, 0.7))
+        .collect();
+    let mut d = Director::new(&cfg);
+    let frames = run_with(&mut d, Section::Groove, 12.0, &moderate);
+    let times: Vec<f64> = frames
+        .iter()
+        .flat_map(|(_, r)| r)
+        .filter(|r| r.1 == FlashSource::Impact)
+        .map(|r| r.0.at)
+        .collect();
+    assert!(times.len() >= 2, "{times:?}");
+    for w in times.windows(2) {
+        assert!(
+            w[1] - w[0] >= cfg.director.impact.min_gap_bars as f64 * bar - 1e-6,
+            "{times:?}"
+        );
+    }
+    // Extreme impacts skip the rate limit (the FlashLimiter still caps what is shown).
+    let extreme: Vec<_> = (0..8)
+        .map(|k| (1.0 + 0.5 * k as f64, EventKind::SubReturn, 1.0))
+        .collect();
+    let mut d = Director::new(&cfg);
+    let frames = run_with(&mut d, Section::Groove, 6.0, &extreme);
+    let n = frames
+        .iter()
+        .flat_map(|(_, r)| r)
+        .filter(|r| r.1 == FlashSource::Impact)
+        .count();
+    assert_eq!(n, 8);
+    let mut prev = 0.0f32;
+    let mut onsets = Vec::new();
+    for (p, _) in &frames {
+        assert!(p.strobe.level <= cfg.flash.max_level + 1e-6);
+        if p.strobe.level > prev + 1e-3 && prev <= 1e-3 {
+            onsets.push(p.time);
+        }
+        prev = p.strobe.level;
+    }
+    for (i, &t) in onsets.iter().enumerate() {
+        let in_window = onsets[i..].iter().take_while(|&&u| u - t < 1.0).count();
+        assert!(in_window <= cfg.flash.max_per_second as usize);
+    }
+}
+
+/// The FlashLimiter is the only strobe writer: every request goes through `request_flash`, which hands
+/// it to the limiter, and `Strobe::level` comes only from `limiter.step`.
+#[test]
+fn flash_limiter_is_the_only_strobe_writer() {
+    let src = include_str!("lib.rs");
+    assert_eq!(
+        src.matches(".request(").count(),
+        1,
+        "one call into the limiter"
+    );
+    assert_eq!(src.matches("self.limiter.request(req)").count(), 1);
+    assert_eq!(
+        src.matches("Strobe {").count(),
+        1,
+        "one place builds the strobe"
+    );
+    let strobe = &src[src
+        .find("let level = self.limiter.step(")
+        .expect("limiter step")..];
+    let built = &strobe[..strobe.find("Strobe {").unwrap() + 200];
+    assert!(
+        built.contains("level,"),
+        "the strobe level is the limiter's output"
+    );
+}
+
+/// A long silence then Resume is a new song: the density gate goes back to its start-up state.
+/// A short gap keeps it.
+#[test]
+fn song_change_resets_density_but_a_short_gap_does_not() {
+    let mut cfg = config();
+    cfg.director.accents.scatter_min = 0.15;
+    cfg.director.accents.scatter_max = 0.3;
+    for (gap, reset) in [(3.0, true), (0.8, false)] {
+        let mut d = Director::new(&cfg);
+        run_cluttered(&mut d, 20.0);
+        let dense = d.accent_density();
+        let dt = 1.0 / 120.0;
+        let quiet = |t: f64| MusicState {
+            silent: true,
+            ..locked(t, Section::Groove)
+        };
+        let t0 = 20.0;
+        d.direct(
+            &quiet(t0),
+            &[ev(EventKind::Silence, 1.0, t0)],
+            t0,
+            dt as f32,
+        );
+        let t1 = t0 + gap;
+        d.direct(
+            &locked(t1, Section::Groove),
+            &[ev(EventKind::Resume, 1.0, t1)],
+            t1,
+            gap as f32,
+        );
+        let after = d.accent_density();
+        if reset {
+            assert!(dense > 0.0 && after == 0.0, "dense {dense} → {after}");
+        } else {
+            assert!(after > 0.0, "dense {dense} → {after}");
+        }
+    }
+}

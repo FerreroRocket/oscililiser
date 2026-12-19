@@ -128,7 +128,22 @@ pub(crate) struct CharacterTracker {
     sub_absent_since: Option<f64>,
     silent_since: Option<f64>,
     had_groove: bool,
+    /// Phase 10E: a song change waiting for its first drum hit (see [`CharacterTracker::restart`]).
+    resumed: Option<Resumed>,
 }
+
+/// A song change not yet confirmed: when the music resumed, when the silence began, and the section state
+/// (section, since, had_groove, tension) from before it.
+#[derive(Clone, Copy)]
+struct Resumed {
+    at: f64,
+    silence_from: f64,
+    old: (Section, f64, bool, f32),
+}
+
+/// The first drum hit after a song-change silence within this many beats of the old grid means the same
+/// track resumed.
+const RESUME_GRID_TOL: f64 = 0.08;
 
 impl CharacterTracker {
     pub fn new(c: &CharacterConfig, s: &SectionConfig) -> CharacterTracker {
@@ -157,6 +172,64 @@ impl CharacterTracker {
             sub_absent_since: Some(0.0),
             silent_since: None,
             had_groove: false,
+            resumed: None,
+        }
+    }
+
+    /// Start afresh at stream time `t` (the music resumed after a long silence that began at
+    /// `silence_from`: probably a new song): sections, sub presence and the rolling windows as in a new
+    /// tracker whose clock starts at `t`. Exception: if the first drum hit after `t` lands on the beat
+    /// grid that the (flywheeling) beat clock kept through the silence, it was a silence-then-drop in the
+    /// same track: the old section state is restored, so a sub returning then is still a drop.
+    pub fn restart(&mut self, c: &CharacterConfig, s: &SectionConfig, t: f64, silence_from: f64) {
+        let old = (
+            self.section,
+            self.section_since,
+            self.had_groove,
+            self.tension,
+        );
+        *self = CharacterTracker::new(c, s);
+        self.section_since = t;
+        self.sub_absent_since = Some(t);
+        self.bar_start = t;
+        self.resumed = Some(Resumed {
+            at: t,
+            silence_from,
+            old,
+        });
+    }
+
+    /// Phase 10E: decide a pending song change at the first drum hit after the resume.
+    fn check_resume(&mut self, h: &HopInput<'_>, period: f64) {
+        let Some(r) = self.resumed else {
+            return;
+        };
+        if h.time - r.at > 2.0 * period * 4.0 {
+            self.resumed = None; // no drums for two bars: a new song
+            return;
+        }
+        let Some(e) = h
+            .events
+            .iter()
+            .find(|e| matches!(e.kind, EventKind::Kick | EventKind::Snare))
+        else {
+            return;
+        };
+        self.resumed = None;
+        let ph = h.beat_phase as f64 - (h.time - e.time) / period;
+        let err = (ph - ph.round()).abs();
+        if h.tempo_conf > 0.3 && err < RESUME_GRID_TOL {
+            // Same track: back to the section state from before the gap (sub absent since it began).
+            let (section, since, had_groove, tension) = r.old;
+            self.section = section;
+            self.section_since = since;
+            self.had_groove = had_groove;
+            self.tension = tension;
+            self.sub_absent_since = Some(r.silence_from.min(r.at));
+            if had_groove && section != Section::Breakdown && section != Section::Intro {
+                self.section = Section::Breakdown;
+                self.section_since = r.silence_from;
+            }
         }
     }
 
@@ -358,6 +431,9 @@ impl CharacterTracker {
         self.novelty *= (-(dt as f32) / 1.0).exp();
 
         // ------------------------------------------------------------ sections
+        if !h.silent {
+            self.check_resume(h, period);
+        }
         self.sections_update(h, t, bar_s, events_out);
 
         CharacterOut {

@@ -31,6 +31,8 @@ pub enum EventKind {
         to: Section,
     },
     /// The sub comes back after being absent for at least 2 bars. Usually *the* moment.
+    /// Phase 10E: also an *impact*: the low end jumps well above the recent bars after a short gap or stop
+    /// (a bass drop after a stop, the beat resuming after a break). `strength` 0.5..1 from the contrast.
     SubReturn,
     /// Input fell silent (below the silence threshold for `config.audio.silence_hold_s`).
     Silence,

@@ -276,6 +276,19 @@ loop_max = 6
 flat_oct = 0.25                # contours whose range is below this are flat
 
 # --------------------------------------------------------------------------------------- director
+[analysis.impact]              # Phase 10E: impacts → SubReturn (docs/PHASE10E.md); relative dB, drift-free
+enabled = true
+rise_db = 12.0                 # low-end (sub+bass) rise over the previous pre_ms that makes a candidate
+pre_ms = 350.0                 # the gap window before a hit
+post_ms = 60.0                 # low-end level averaged over this long after it (report lag)
+baseline_bars = 2.0            # bars of history the hit is compared with (90th percentile)
+min_void_db = 15.0             # hit over the gap before it
+min_contrast_db = 6.0          # hit over the loudest of the last bars…
+min_stop_db = 10.0             # …or the whole mix stopped in the gap by this much (beat resumes)
+extreme_db = 15.0              # strength 1 and no rate limit from here
+min_gap_bars = 2.0             # at most one impact per 2 bars unless extreme
+song_change_silence_s = 1.5    # Resume after this much silence = new song: normalisers + sections restart
+
 [director]
 palette = "phosphor_green"     # phosphor_green | amber | prodigy | mono_white
 mood_crossfade_s = 1.5
@@ -293,6 +306,14 @@ drop_flash_bars = 4            # flashes only for the first bars of a drop, so t
 shatter_novelty = 0.35         # novelty.delta that shatters the repetition ghosts
 late_grace_ms = 10.0           # Phase 10A: a late event's spawns start no earlier than this before the frame
 instant_attack = true          # Phase 10A: hit-driven springs jump up at once, spring only on release
+
+[director.impact]              # Phase 10E: what an impact (SubReturn) does; always via the FlashLimiter
+flash_level = 1.0              # requested level × strength (0 = no impact flashes)
+min_gap_bars = 2.0             # at most one impact flash per 2 bars…
+extreme_strength = 0.95        # …unless this strong
+section_strength = 0.9         # this strong re-arms the drop-flash window…
+window_bars = 1                # …for this many bars
+song_change_silence_s = 1.5    # Resume after this much silence resets density/drop state (new song)
 
 [director.springs]             # critically damped stiffness, 1/s (higher = snappier)
 lasers = 60.0

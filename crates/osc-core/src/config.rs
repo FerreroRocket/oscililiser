@@ -125,6 +125,61 @@ pub struct AnalysisConfig {
     pub sweeps: SweepConfig,
     /// Sounds recognised by the shape of their spectrogram (`Shape { id, contour }`), Phase 10.
     pub shapes: ShapeConfig,
+    /// Phase 10E: impacts (a big jump in low-end level after a gap; reported as `SubReturn`) and
+    /// song-change handling. Optional in user configs (defaults apply).
+    #[serde(default)]
+    pub impact: ImpactConfig,
+}
+
+/// `[analysis.impact]` (Phase 10E). All contrasts are relative dB of the raw (gain-compensated) band
+/// levels, never the 30 s-normalised ones, so they don't drift with the adaptive normalisers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ImpactConfig {
+    /// Detect impacts at all.
+    pub enabled: bool,
+    /// A hop whose low-end (sub + bass) level rises this far above the power mean of the previous
+    /// `pre_ms` is a candidate. dB.
+    pub rise_db: f32,
+    /// The "gap" window before a candidate. Milliseconds.
+    pub pre_ms: f32,
+    /// The low-end level is averaged over this long after the candidate. Milliseconds (adds this much
+    /// report lag; sync-out hides it).
+    pub post_ms: f32,
+    /// Bars of history the hit is compared with (its 90th percentile); 2–4.
+    pub baseline_bars: f32,
+    /// Post level over the pre-gap level needed. dB.
+    pub min_void_db: f32,
+    /// Post level over the baseline's 90th percentile needed (louder than anything in the last bars). dB.
+    pub min_contrast_db: f32,
+    /// Or: the broadband level dropped this far below the baseline's 90th percentile in the gap (the
+    /// whole mix stopped) and the hit is about as loud as the recent bars. dB.
+    pub min_stop_db: f32,
+    /// Contrast at which strength reaches 1 and the rate limit is skipped. dB.
+    pub extreme_db: f32,
+    /// At most one impact per this many bars (unless extreme).
+    pub min_gap_bars: f32,
+    /// A `Resume` after at least this much silence is treated as a new song: the adaptive normalisers,
+    /// the section state and the impact history start afresh. Seconds (0 = never).
+    pub song_change_silence_s: f32,
+}
+
+impl Default for ImpactConfig {
+    fn default() -> Self {
+        ImpactConfig {
+            enabled: true,
+            rise_db: 12.0,
+            pre_ms: 350.0,
+            post_ms: 60.0,
+            baseline_bars: 2.0,
+            min_void_db: 15.0,
+            min_contrast_db: 6.0,
+            min_stop_db: 10.0,
+            extreme_db: 15.0,
+            min_gap_bars: 2.0,
+            song_change_silence_s: 1.5,
+        }
+    }
 }
 
 /// `[analysis.envelope]`
@@ -710,6 +765,42 @@ pub struct DirectorConfig {
     pub springs: SpringConfig,
     /// Phase 8: small-drum spotlights, split lasers and busyness; Phase 9: sound-driven sweeps.
     pub accents: AccentConfig,
+    /// Phase 10E: impact flashes (`SubReturn`) and song changes. Optional (defaults apply).
+    #[serde(default)]
+    pub impact: DirectorImpactConfig,
+}
+
+/// `[director.impact]` (Phase 10E): what an impact (`SubReturn`) does. The flash still goes through the
+/// FlashLimiter like every other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct DirectorImpactConfig {
+    /// Requested flash level at strength 1 (scaled by strength). 0..1; 0 = impacts never flash.
+    pub flash_level: f32,
+    /// At most one impact flash per this many bars, unless its strength ≥ `extreme_strength`.
+    pub min_gap_bars: f32,
+    /// Strength at which the rate limit is skipped. 0..1.
+    pub extreme_strength: f32,
+    /// An impact at least this strong is section-scale: it (re-)arms the drop-flash window. 0..1.
+    pub section_strength: f32,
+    /// Length of that window. Bars.
+    pub window_bars: u32,
+    /// A `Resume` after at least this much silence resets the Director's density / drop state (new song).
+    /// Seconds; 0 = never.
+    pub song_change_silence_s: f32,
+}
+
+impl Default for DirectorImpactConfig {
+    fn default() -> Self {
+        DirectorImpactConfig {
+            flash_level: 1.0,
+            min_gap_bars: 2.0,
+            extreme_strength: 0.95,
+            section_strength: 0.9,
+            window_bars: 1,
+            song_change_silence_s: 1.5,
+        }
+    }
 }
 
 /// `[director.accents]` (Phase 8): spotlights for small drums, split lasers for motifs and accented hats,

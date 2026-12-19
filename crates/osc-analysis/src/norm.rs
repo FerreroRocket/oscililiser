@@ -92,6 +92,16 @@ impl Normaliser {
         self.map(raw)
     }
 
+    /// Forget the history (a new song): the next value learned starts afresh, as in a new normaliser.
+    pub(crate) fn reset(&mut self) {
+        self.pos = 0;
+        self.filled = 0;
+        self.since_update = 0;
+        self.lo = 0.0;
+        self.hi = 1.0;
+        self.fresh = true;
+    }
+
     /// The current mapping, without learning.
     pub(crate) fn map(&self, raw: f32) -> f32 {
         if !raw.is_finite() {

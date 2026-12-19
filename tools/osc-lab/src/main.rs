@@ -14,6 +14,7 @@ mod eval_character;
 mod eval_patterns;
 mod eval_shapes;
 mod eval_sweeps;
+mod impact;
 mod labels;
 mod latency;
 mod plot;
@@ -146,6 +147,34 @@ enum Cmd {
         /// Print every detected sweep.
         #[arg(long)]
         list: bool,
+    },
+    /// Phase 10E: shown full-screen flashes at the labelled impact moments, fully live (no annotation
+    /// input), each track fresh and after another track plus silence (playlist).
+    Impact {
+        #[arg(long, default_value = "testdata/annotations")]
+        annotations: PathBuf,
+        #[arg(long, default_value = "testdata/tracks")]
+        tracks: PathBuf,
+        /// Only tracks whose file name contains this.
+        #[arg(long)]
+        only: Option<String>,
+        #[arg(long, default_value_t = 60.0)]
+        fps: f64,
+        /// Sync-out delay D (events arrive this much ahead of the frame clock); 0 = plain live mode. ms.
+        #[arg(long, default_value_t = 120.0)]
+        sync_ms: f64,
+        /// A flash within this of a moment is a hit. ms.
+        #[arg(long, default_value_t = 80.0)]
+        tol_ms: f64,
+        /// Seconds of the previous track played before the gap.
+        #[arg(long, default_value_t = 60.0)]
+        prefix_s: f64,
+        /// Silence between the tracks. Seconds.
+        #[arg(long, default_value_t = 3.0)]
+        gap_s: f64,
+        /// Print each moment's diagnosis and every shown flash.
+        #[arg(long)]
+        detail: bool,
     },
     /// Phase 10A: analysis report lag per event kind, and the Director's attack lag (hit → visual peak).
     Latency {
@@ -413,6 +442,33 @@ fn main() -> Result<()> {
         } => {
             let config = load_config(cli.config.as_deref())?;
             latency::run(&config, audio.as_deref(), seconds, fps)
+        }
+        Cmd::Impact {
+            annotations,
+            tracks,
+            only,
+            fps,
+            sync_ms,
+            tol_ms,
+            prefix_s,
+            gap_s,
+            detail,
+        } => {
+            let config = load_config(cli.config.as_deref())?;
+            impact::run(
+                &config,
+                &impact::Opts {
+                    annotations: &annotations,
+                    tracks: &tracks,
+                    only: only.as_deref(),
+                    fps,
+                    sync_ms,
+                    tol_ms,
+                    prefix_s,
+                    gap_s,
+                    detail,
+                },
+            )
         }
         Cmd::Render(args) => render::render(args, load_config(cli.config.as_deref())?),
     }

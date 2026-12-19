@@ -14,6 +14,7 @@
 mod character;
 mod envelope;
 pub mod fixtures;
+mod impact;
 mod loudness;
 mod motif;
 mod norm;
@@ -123,6 +124,16 @@ pub struct Analyzer {
 
     silence_threshold_db: f32,
     silence_hold_s: f64,
+    /// Phase 10E: impacts (`SubReturn`) on relative low-end contrast.
+    impact: impact::ImpactDetector,
+    /// Phase 10E: a `Resume` after at least this much silence restarts the adaptive state. Seconds.
+    song_change_silence_s: f64,
+    /// When the current silence began (stream time), while silent.
+    silent_from: Option<f64>,
+    /// Until this stream time the onset gain stays where it was before a song change. Seconds.
+    gain_hold_until: f64,
+    character_cfg: osc_core::config::CharacterConfig,
+    sections_cfg: osc_core::config::SectionConfig,
     /// Stream time at which the input last went below the silence threshold, while it stays below.
     quiet_since: Option<f64>,
 }
@@ -267,6 +278,16 @@ impl Analyzer {
             silence_threshold_db: config.audio.silence_threshold_db,
             silence_hold_s: f64::from(config.audio.silence_hold_s),
             quiet_since: None,
+            impact: impact::ImpactDetector::new(
+                &a.impact,
+                hop_s,
+                fft_size as f64 / f64::from(sample_rate),
+            ),
+            song_change_silence_s: f64::from(a.impact.song_change_silence_s.max(0.0)),
+            silent_from: None,
+            gain_hold_until: f64::NEG_INFINITY,
+            character_cfg: a.character.clone(),
+            sections_cfg: a.sections.clone(),
         }
     }
 
@@ -340,13 +361,20 @@ impl Analyzer {
         let total = (mid + side) / hop as f64;
         let slot = frame as usize % self.ms_energy.len();
         self.ms_energy[slot] = (mid, side);
-        let silent = self.detect_silence(total, start_time, time);
+        let (silent, new_song) = self.detect_silence(total, start_time, time);
         let learn = !silent;
+        if let Some(from) = new_song {
+            self.new_song(start_time, from);
+        }
 
         // ---- main spectrum
         let size = self.spectrum.size();
         self.mid.latest(&mut self.spectrum.input_mut()[..size]);
-        let gain_db = if self.loud.norm.learned() {
+        let gain_db = if time < self.gain_hold_until {
+            // Just after a song change the loudness normaliser is re-learning: keep the onset front
+            // end's gain steady meanwhile (a jump would cost the first kicks of a silence-then-drop).
+            self.raw.onset_gain_db
+        } else if self.loud.norm.learned() {
             (self.onset_reference_lufs - self.loud.norm.hi())
                 .clamp(-self.onset_max_gain_db, self.onset_max_gain_db)
         } else {
@@ -408,6 +436,13 @@ impl Analyzer {
             &mut self.phase8_events,
         );
         let bar_s = (r.tempo_bpm > 0.0).then(|| 240.0 / f64::from(r.tempo_bpm));
+        self.impact.update(
+            time,
+            &spec.band_db.map(|x| x - gain_db),
+            silent,
+            bar_s,
+            &mut self.phase8_events,
+        );
         if !silent {
             self.motif.update(
                 time,
@@ -516,18 +551,47 @@ impl Analyzer {
         self.update_waveform(time);
     }
 
-    /// Silence detection on the RMS of both channels; pushes `Silence`/`Resume` events.
-    fn detect_silence(&mut self, mean_square: f64, start_time: f64, time: f64) -> bool {
+    /// Phase 10E: the music resumed after a long silence; treat it as a new song. The adaptive
+    /// normalisers forget the previous song (they re-learn as from a cold start, rather than stretching
+    /// the new song to the old one's range), and the section state, sub presence and impact history
+    /// restart. Tempo, onset thresholds and pattern memory already adapt within a few bars.
+    fn new_song(&mut self, t: f64, silence_from: f64) {
+        for f in self.bands.iter_mut().chain([
+            &mut self.loud,
+            &mut self.centroid,
+            &mut self.rolloff,
+            &mut self.flatness,
+            &mut self.width,
+        ]) {
+            f.norm.reset();
+        }
+        self.character
+            .restart(&self.character_cfg, &self.sections_cfg, t, silence_from);
+        self.impact.reset();
+        self.gain_hold_until = t + GAIN_HOLD_S;
+    }
+
+    /// Silence detection on the RMS of both channels; pushes `Silence`/`Resume` events. Returns
+    /// (silent, `Some(silence start)` when this hop resumes after at least `song_change_silence_s` of
+    /// silence: a new song).
+    fn detect_silence(
+        &mut self,
+        mean_square: f64,
+        start_time: f64,
+        time: f64,
+    ) -> (bool, Option<f64>) {
         let level_db = if mean_square > 0.0 {
             (10.0 * (2.0 * mean_square).log10()) as f32
         } else {
             f32::NEG_INFINITY
         };
         let mut silent = self.state.silent;
+        let mut new_song = None;
         if level_db < self.silence_threshold_db {
             let since = *self.quiet_since.get_or_insert(start_time);
             if !silent && time - since >= self.silence_hold_s {
                 silent = true;
+                self.silent_from = Some(since);
                 self.events.push(Event {
                     kind: EventKind::Silence,
                     strength: 1.0,
@@ -538,6 +602,12 @@ impl Analyzer {
             self.quiet_since = None;
             if silent {
                 silent = false;
+                let from = self.silent_from.take().unwrap_or(start_time);
+                if self.song_change_silence_s > 0.0
+                    && start_time - from >= self.song_change_silence_s
+                {
+                    new_song = Some(from);
+                }
                 self.events.push(Event {
                     kind: EventKind::Resume,
                     strength: 1.0,
@@ -545,7 +615,7 @@ impl Analyzer {
                 });
             }
         }
-        silent
+        (silent, new_song)
     }
 
     fn update_waveform(&mut self, time: f64) {
@@ -572,6 +642,9 @@ fn size_scale(sample_rate: u32) -> f64 {
 /// (kick, snare, hat, other). Measured as the mean detection offset on the synthetic fixtures (2048-point
 /// window at 48 kHz: 10.8, 15.7, 17.9 and 11.7 ms) and checked by `tests/fixtures.rs`. Event times
 /// subtract it, so they mark the musical onset. This is a calibration of the detector, not a feel knob.
+/// After a song change the onset gain is held this long while the loudness normaliser re-learns. Seconds.
+const GAIN_HOLD_S: f64 = 4.0;
+
 const ONSET_DELAY_FRACTION: [f64; 4] = [0.143, 0.368, 0.419, 0.274];
 
 #[cfg(test)]
@@ -596,6 +669,77 @@ mod tests {
             events.extend(e);
         }
         (states, events)
+    }
+
+    /// States after `skip` seconds of `prefix` (time-shifted to start at 0) and all events after it.
+    fn run_after(cfg: &Config, prefix: &[f32], track: &[f32]) -> (Vec<MusicState>, Vec<Event>) {
+        let mut a = Analyzer::new(48_000, cfg);
+        let off = prefix.len() as f64 / 2.0 / 48_000.0;
+        a.process(prefix);
+        let (mut states, mut events) = (Vec::new(), Vec::new());
+        for block in track.chunks(512) {
+            let (mut s, e) = a.process(block);
+            s.time -= off;
+            if states
+                .last()
+                .is_none_or(|l: &MusicState| l.frame != s.frame)
+            {
+                states.push(s);
+            }
+            events.extend(e.into_iter().map(|e| Event {
+                time: e.time - off,
+                ..e
+            }));
+        }
+        (states, events)
+    }
+
+    /// Phase 10E: a quiet track played after a loud one and a 3 s gap reads (roughly) as it does fresh.
+    #[test]
+    fn playlist_matches_fresh_after_a_song_change() {
+        let loud = fixtures::jungle_170(48_000).samples;
+        let quiet: Vec<f32> = fixtures::halftime_174(48_000)
+            .samples
+            .iter()
+            .map(|x| 0.12 * x)
+            .collect();
+        let mut prefix = loud.clone();
+        prefix.extend(std::iter::repeat_n(0.0, 2 * 3 * 48_000));
+        let diff = |cfg: &Config| {
+            let (fresh, _) = run_after(cfg, &[], &quiet);
+            let (after, _) = run_after(cfg, &prefix, &quiet);
+            let (mut d, mut n, mut sect) = (0.0f32, 0usize, 0usize);
+            for (x, y) in fresh.iter().zip(&after).filter(|(x, _)| x.time > 3.0) {
+                d += (x.loudness.value - y.loudness.value).abs()
+                    + (x.bands[0].value - y.bands[0].value).abs()
+                    + (x.bands[1].value - y.bands[1].value).abs();
+                sect += usize::from(x.section != y.section);
+                n += 1;
+            }
+            (d / (3 * n) as f32, sect as f32 / n as f32)
+        };
+        let (d, sect) = diff(&config());
+        // Roughly: a section switch may land a little apart (the tempo was learned on the old song).
+        assert!(
+            d < 0.05 && sect < 0.1,
+            "mean |Δ| {d}, sections differ {sect}"
+        );
+        // Without the song-change handling the quiet track is read against the loud one's range.
+        let mut off = config();
+        off.analysis.impact.song_change_silence_s = 0.0;
+        let (d_off, _) = diff(&off);
+        assert!(d_off > 2.0 * d, "with {d} vs without {d_off}");
+    }
+
+    /// The playlist run is deterministic, events included.
+    #[test]
+    fn playlist_run_is_deterministic() {
+        let mut prefix = fixtures::jungle_170(48_000).samples;
+        prefix.extend(std::iter::repeat_n(0.0, 2 * 2 * 48_000));
+        let track = fixtures::silence_drop(48_000).samples;
+        let a = run_after(&config(), &prefix, &track);
+        let b = run_after(&config(), &prefix, &track);
+        assert_eq!(a, b);
     }
 
     #[test]

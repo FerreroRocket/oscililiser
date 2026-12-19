@@ -39,6 +39,34 @@ pub struct FlashRequest {
     pub level: f32,
 }
 
+/// Why the Director asked for a flash (diagnostics only; every source goes through the limiter).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlashSource {
+    /// `DropStart` from the section state machine.
+    DropStart,
+    /// `SubReturn` (the sub back after an absence).
+    SubReturn,
+    /// A beat-locked downbeat inside the drop-flash window.
+    DropDownbeat,
+    /// A strong kick inside the drop-flash window, with the beat clock unlocked.
+    DropKick,
+    /// Phase 10E: an impact (a big jump in low-end level over the recent bars).
+    Impact,
+}
+
+impl FlashSource {
+    /// Short name for logs.
+    pub fn name(self) -> &'static str {
+        match self {
+            FlashSource::DropStart => "drop_start",
+            FlashSource::SubReturn => "sub_return",
+            FlashSource::DropDownbeat => "drop_downbeat",
+            FlashSource::DropKick => "drop_kick",
+            FlashSource::Impact => "impact",
+        }
+    }
+}
+
 /// The photosensitivity limiter. Deterministic; owns no clock.
 #[derive(Debug, Clone)]
 pub struct FlashLimiter {

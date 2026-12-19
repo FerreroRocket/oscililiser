@@ -34,7 +34,7 @@ use osc_core::{
 };
 
 use accents::{Accents, SeedTag, gap_s, pattern_seed};
-pub use flash::{FlashLimiter, FlashRequest};
+pub use flash::{FlashLimiter, FlashRequest, FlashSource};
 use gate::Gate;
 use spring::SpringBank;
 use sweeps::SweepState;
@@ -100,6 +100,13 @@ pub struct Director {
     /// merging a predicted hit with its real onset.
     last_pattern: [f64; 4],
     last_real: [f64; 4],
+    /// This frame's flash requests and why (diagnostics; cleared each frame).
+    flash_log: Vec<(FlashRequest, FlashSource)>,
+    /// Phase 10E: time of the last impact flash request, and when the current silence began.
+    last_impact: f64,
+    silence_at: Option<f64>,
+    /// The drop-flash window was armed by an impact (flashes downbeats outside a drop mood too).
+    impact_window: bool,
 }
 
 /// The onset kind of each pattern stream.
@@ -178,6 +185,10 @@ impl Director {
             gate: Gate::default(),
             last_pattern: [f64::NEG_INFINITY; 4],
             last_real: [f64::NEG_INFINITY; 4],
+            flash_log: Vec::with_capacity(8),
+            last_impact: f64::NEG_INFINITY,
+            silence_at: None,
+            impact_window: false,
         }
     }
 
@@ -196,9 +207,37 @@ impl Director {
 
     /// Start the drop-flash window: `drop_flash_bars` downbeats, or as many seconds' worth of kicks.
     fn arm_drop_flashes(&mut self, beat: &osc_core::scene::BeatClock) {
+        self.impact_window = false;
         let bars = self.cfg.drop_flash_bars;
         self.drop_bars_left = bars;
         self.drop_secs_left = bars as f32 * self.beats_per_bar as f32 * beat.beat_period;
+    }
+
+    /// Phase 10E: a new song after a long silence. The density gate, busyness, drop window and beat hold
+    /// go back to their start-up state (not the previous song's extremes); the moods, springs, queue and
+    /// the FlashLimiter (its rate window must never reopen) carry on.
+    fn new_song(&mut self) {
+        self.gate = Gate::default();
+        self.accents = Accents::default();
+        self.drop_bars_left = 0;
+        self.drop_secs_left = 0.0;
+        self.held_tempo = 0.0;
+        self.held_until = f64::NEG_INFINITY;
+        self.last_pattern = [f64::NEG_INFINITY; 4];
+        self.last_real = [f64::NEG_INFINITY; 4];
+        self.last_impact = f64::NEG_INFINITY;
+        self.impact_window = false;
+    }
+
+    /// Ask the one [`FlashLimiter`] for a flash (the only way the Director asks for one; rule 6).
+    fn request_flash(&mut self, req: FlashRequest, source: FlashSource) {
+        self.flash_log.push((req, source));
+        self.limiter.request(req);
+    }
+
+    /// This frame's flash requests and their sources (what was *asked*; the limiter decides what shows).
+    pub fn flash_requests(&self) -> &[(FlashRequest, FlashSource)] {
+        &self.flash_log
     }
 
     /// Phase 10D: the accent gate's current density, 0 (sparse, ungated) ..1 (dense), from busyness.
@@ -259,6 +298,10 @@ impl Director {
             gate: Gate::default(),
             last_pattern: [f64::NEG_INFINITY; 4],
             last_real: [f64::NEG_INFINITY; 4],
+            flash_log: Vec::with_capacity(8),
+            last_impact: f64::NEG_INFINITY,
+            silence_at: None,
+            impact_window: false,
         };
         std::mem::swap(self, &mut fresh);
     }
@@ -284,6 +327,7 @@ impl Director {
             self.reset();
         }
         self.last_time = Some(time);
+        self.flash_log.clear();
         let dt = if dt.is_finite() {
             dt.clamp(0.0, 0.5)
         } else {
@@ -509,10 +553,13 @@ impl Director {
                         && self.drop_secs_left > 0.0
                         && strength >= c.kick_flash_min_strength
                     {
-                        self.limiter.request(FlashRequest {
-                            at: e.time,
-                            level: c.beat_flash_level * strength,
-                        });
+                        self.request_flash(
+                            FlashRequest {
+                                at: e.time,
+                                level: c.beat_flash_level * strength,
+                            },
+                            FlashSource::DropKick,
+                        );
                     }
                     // Kick flares only in the first bars of a drop, like the strobe, so they don't wash out the glass.
                     if drop_now > 0.5
@@ -729,19 +776,42 @@ impl Director {
                     self.drop_impulse = 1.0;
                     self.arm_drop_flashes(&beat);
                     let at = snap_to_beat(e.time, &beat);
-                    self.limiter.request(FlashRequest {
-                        at,
-                        level: c.drop_flash_level * strength.max(0.6),
-                    });
+                    self.request_flash(
+                        FlashRequest {
+                            at,
+                            level: c.drop_flash_level * strength.max(0.6),
+                        },
+                        FlashSource::DropStart,
+                    );
                     spawns.push(spawn(SpawnKind::Flare, 1.0, vis(at), seed));
                 }
                 EventKind::SubReturn => {
-                    self.drop_impulse = self.drop_impulse.max(0.8);
-                    let at = snap_to_beat(e.time, &beat);
-                    self.limiter.request(FlashRequest {
-                        at,
-                        level: 0.8 * c.drop_flash_level * strength.max(0.6),
-                    });
+                    // Phase 10E: an impact (or the structural sub return). Rate-limited so it stays
+                    // special; a section-scale one re-arms a short drop-flash window.
+                    let im = &c.impact;
+                    let bar = f64::from(beat.beat_period * self.beats_per_bar as f32);
+                    let gap = f64::from(im.min_gap_bars.max(0.0)) * bar;
+                    self.drop_impulse = self.drop_impulse.max(0.8 * strength);
+                    if e.time - self.last_impact >= gap || strength >= im.extreme_strength {
+                        self.last_impact = e.time;
+                        self.request_flash(
+                            FlashRequest {
+                                at: e.time,
+                                level: im.flash_level * strength,
+                            },
+                            FlashSource::Impact,
+                        );
+                        if strength >= im.section_strength && im.window_bars > 0 {
+                            let bars = im.window_bars;
+                            if self.drop_bars_left < bars {
+                                self.drop_bars_left = bars;
+                                self.impact_window = true;
+                            }
+                            self.drop_secs_left = self
+                                .drop_secs_left
+                                .max(bars as f32 * self.beats_per_bar as f32 * beat.beat_period);
+                        }
+                    }
                 }
                 EventKind::SectionChange { .. } => {
                     // Predictions made for the old section's groove are void.
@@ -752,10 +822,16 @@ impl Director {
                         spawns.push(spawn(SpawnKind::ShatterGhosts, 1.0, vis(e.time), seed));
                     }
                 }
-                EventKind::BreakdownStart
-                | EventKind::BuildUpStart
-                | EventKind::Silence
-                | EventKind::Resume => {}
+                EventKind::BreakdownStart | EventKind::BuildUpStart => {}
+                EventKind::Silence => self.silence_at = Some(e.time),
+                EventKind::Resume => {
+                    // Phase 10E: after a long silence, a new song: forget the old one's density and drop state.
+                    let gap = self.silence_at.take().map_or(0.0, |s| e.time - s);
+                    let limit = f64::from(c.impact.song_change_silence_s);
+                    if limit > 0.0 && gap >= limit {
+                        self.new_song();
+                    }
+                }
                 // Phase 9: sweeping sounds switch the sweep beams on and off (no spring).
                 EventKind::SweepStart { rising } => {
                     self.sweeps.start(e.time, time, strength, rising);
@@ -1089,11 +1165,20 @@ impl Director {
         let wrapped = self.started && self.last_bar_phase > 0.75 && beat.bar_phase < 0.25;
         if wrapped && self.drop_bars_left > 0 {
             self.drop_bars_left -= 1;
+            // An impact's window flashes its downbeats whatever the section mood says.
+            let impact_w = if self.impact_window { 0.8 } else { 0.0 };
+            let drop_w = drop_w.max(impact_w);
+            if self.drop_bars_left == 0 {
+                self.impact_window = false;
+            }
             if beat.lock > 0.5 && drop_w > 0.5 {
-                self.limiter.request(FlashRequest {
-                    at: time,
-                    level: c.beat_flash_level * drop_w,
-                });
+                self.request_flash(
+                    FlashRequest {
+                        at: time,
+                        level: c.beat_flash_level * drop_w,
+                    },
+                    FlashSource::DropDownbeat,
+                );
             }
         }
         self.last_bar_phase = beat.bar_phase;
