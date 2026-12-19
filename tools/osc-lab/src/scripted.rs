@@ -388,6 +388,33 @@ pub fn hybrid(script: &Script, analysed: Vec<MusicState>, analysed_events: Vec<E
     }
 }
 
+/// Overlay the annotation-derived fields (what Phase 4 will compute) onto a real state at time `t`.
+pub fn overlay(script: &Script, s: &mut MusicState, t: f64) {
+    if script.states.is_empty() {
+        return;
+    }
+    let i = ((t * HOP_RATE) as usize).saturating_sub(1).min(script.states.len() - 1);
+    let x = &script.states[i];
+    s.jitter = x.jitter;
+    s.flow = x.flow;
+    s.harshness = x.harshness;
+    s.repetition = x.repetition;
+    s.novelty = x.novelty;
+    s.tension = x.tension;
+    s.section = x.section;
+    s.section_time = x.section_time;
+}
+
+/// The script's structural (non-percussive) events with `t0 < time ≤ t1`.
+pub fn structural_events(script: &Script, t0: f64, t1: f64) -> Vec<Event> {
+    script
+        .events
+        .iter()
+        .filter(|e| !e.kind.is_percussive() && e.time > t0 && e.time <= t1)
+        .copied()
+        .collect()
+}
+
 fn ev(kind: EventKind, strength: f32, time: f64) -> Event {
     Event {
         kind,

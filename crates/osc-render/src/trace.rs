@@ -159,9 +159,23 @@ fn push_polyline(
 
 /// Build every beam segment for one frame. Clears `out` first.
 pub fn build(scene: &SceneParams, wave: &Waveform, view: View, out: &mut Vec<Segment>) {
+    let mut scope = Vec::new();
+    build_with_scope(scene, wave, view, out, &mut scope);
+}
+
+/// [`build`], also returning the scope polyline (px) in `scope` (empty when the scope is off), for the
+/// elements that ride it. `master` is not applied here: the CRT pass applies it once, via exposure.
+pub fn build_with_scope(
+    scene: &SceneParams,
+    wave: &Waveform,
+    view: View,
+    out: &mut Vec<Segment>,
+    scope: &mut Vec<[f32; 2]>,
+) {
     out.clear();
+    scope.clear();
     let place = Placement::new(scene, view);
-    let k = scene.beam.k * scene.master;
+    let k = scene.beam.k;
     let color = scene.colors.beam;
     let mono: Vec<f32> = wave
         .left
@@ -206,6 +220,7 @@ pub fn build(scene: &SceneParams, wave: &Waveform, view: View, out: &mut Vec<Seg
         // shows REFERENCE_LIGHT · k · intensity.
         let energy = REFERENCE_LIGHT * k * s.intensity * span / n as f32;
         push_polyline(out, &points, color, energy, s.thickness.max(1.0));
+        scope.extend_from_slice(&points);
     }
 
     // ---- Lissajous / XY: left vs right, rotated.

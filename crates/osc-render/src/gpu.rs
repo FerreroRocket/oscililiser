@@ -6,6 +6,7 @@
 //! 2. **bloom**: downsample (fast + slow) through `bloom_levels` half-size levels, then tent-upsample back up, additively.
 //! 3. **crt**: curvature, chromatic aberration, bloom/halation/haze, scanlines, mask, vignette, grain, strobe, tonemap.
 
+use crate::elements::Elements;
 use crate::shaders::ShaderSource;
 use crate::trace::{self, Segment, View};
 use bytemuck::{Pod, Zeroable};
@@ -142,6 +143,8 @@ pub struct Renderer {
     segments: Vec<Segment>,
     segment_buf: wgpu::Buffer,
     segment_capacity: usize,
+    elements: Elements,
+    scope_points: Vec<[f32; 2]>,
 }
 
 const ADDITIVE: wgpu::BlendState = wgpu::BlendState {
@@ -285,6 +288,8 @@ impl Renderer {
             segments: Vec::with_capacity(segment_capacity),
             segment_buf: segment_buffer(device, segment_capacity),
             segment_capacity,
+            elements: Elements::default(),
+            scope_points: Vec::new(),
         })
     }
 
@@ -319,6 +324,7 @@ impl Renderer {
         if let Some(t) = &mut self.targets {
             t.needs_clear = true;
         }
+        self.elements.reset();
     }
 
     /// (Re)create the accumulators and bloom chain for a target of `width` × `height`.
@@ -408,7 +414,21 @@ impl Renderer {
             width: t.size[0] as f32,
             height: t.size[1] as f32,
         };
-        trace::build(scene, wave, view, &mut self.segments);
+        trace::build_with_scope(
+            scene,
+            wave,
+            view,
+            &mut self.segments,
+            &mut self.scope_points,
+        );
+        self.elements.update(scene, &self.scope_points);
+        self.elements.build(
+            scene,
+            &self.scope_points,
+            view.width,
+            view.height,
+            &mut self.segments,
+        );
         if self.segments.len() > self.segment_capacity {
             self.segment_capacity = self.segments.len().next_power_of_two();
             self.segment_buf = segment_buffer(device, self.segment_capacity);

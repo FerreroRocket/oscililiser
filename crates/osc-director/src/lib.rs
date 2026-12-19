@@ -562,7 +562,8 @@ impl Director {
 
         let p = r.post;
         let post = Post {
-            exposure: (p.exposure * master).max(0.0),
+            // The renderer multiplies exposure by `master` itself (once); don't fold it in here too.
+            exposure: p.exposure.max(0.0),
             bloom: b
                 .go(
                     p.bloom * (0.8 + 0.5 * drop_w + 0.3 * flow_w + 0.4 * kick_drop),

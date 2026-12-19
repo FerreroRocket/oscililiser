@@ -9,8 +9,9 @@
 //! - [`player`]: **provisional** stand-in for the Phase 6 Director (features → `SceneParams`).
 //!
 //! The renderer only reads `SceneParams` + `Waveform`; it never looks at `MusicState`.
-//! Elements beyond the scope and XY traces (zigzags, lasers, harsh split, echoes, spawns) arrive in Phase 6.
+//! - [`elements`]: Phase 6b zigzag bursts, laser fans, flares, harsh split and repetition ghosts (spawn lifetimes).
 
+pub mod elements;
 pub mod gpu;
 pub mod offscreen;
 pub mod player;

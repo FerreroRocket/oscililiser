@@ -2,16 +2,18 @@
 //!
 //! Input is a WAV (analysed on the fly; real waveform for the scope/XY traces) or a features.csv
 //! from `osc-lab analyze` (waveform synthesised from the features). Scenes come from the
-//! **provisional** `osc_render::player::FakePlayer` until the Director lands in Phase 6.
+//! the Director (Phase 6). For audio input with an annotation (`--annotation`, or `<stem>.toml` beside the
+//! audio or in testdata/annotations), sections and character come from the annotation until Phase 4 lands.
 //! Phosphor history is real: rendering starts `--history` seconds before the requested time.
 
 use crate::wav;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use osc_analysis::Analyzer;
-use osc_core::{Config, MusicState, Waveform};
+use osc_core::{Config, Event, MusicState, SceneParams, Waveform};
+use osc_director::Director;
 use osc_render::Offscreen;
-use osc_render::player::{self, FakePlayer, FakePlayerConfig, FeatureTrack};
+use osc_render::player::{self, FakePlayerConfig, FeatureTrack};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -43,9 +45,34 @@ pub struct RenderArgs {
     /// Seconds rendered before the first output frame, so phosphor trails have history.
     #[arg(long, default_value_t = 3.0)]
     history: f64,
-    /// Fake-player knobs (default: the built-in config/fake_player.toml).
+        /// Synthetic-waveform knobs for features.csv input (default: the built-in config/fake_player.toml).
     #[arg(long)]
     player: Option<PathBuf>,
+    /// Annotation whose sections/character/drops stand in for Phase 4 (default: found by file stem).
+    #[arg(long)]
+    annotation: Option<PathBuf>,
+    /// Don't look for an annotation: the Director gets the analyser's output only.
+    #[arg(long)]
+    no_annotation: bool,
+}
+
+/// MusicState + events → Director → SceneParams, one frame at a time.
+struct Driver {
+    director: Director,
+    script: Option<crate::scripted::Script>,
+    prev_t: f64,
+}
+
+impl Driver {
+    fn scene(&mut self, source: &mut Source, t: f64, dt: f32) -> (SceneParams, Waveform) {
+        let (mut state, wave, mut events): (MusicState, Waveform, Vec<Event>) = source.at(t);
+        if let Some(sc) = &self.script {
+            crate::scripted::overlay(sc, &mut state, t);
+            events.extend(crate::scripted::structural_events(sc, self.prev_t, t));
+        }
+        self.prev_t = t;
+        (self.director.direct(&state, &events, t, dt), wave)
+    }
 }
 
 /// Where per-frame `MusicState` + `Waveform` come from.
@@ -68,7 +95,7 @@ impl Source {
             .extension()
             .map(|e| e.to_string_lossy().to_ascii_lowercase());
         match ext.as_deref() {
-            Some("wav") => {
+                        Some("wav" | "flac") => {
                 let audio = wav::read(path)?;
                 let analyzer = Box::new(Analyzer::new(audio.sample_rate, config));
                 Ok(Source::Wav {
@@ -98,8 +125,8 @@ impl Source {
         }
     }
 
-    /// State and waveform at stream time `t`. WAV input only moves forward.
-    fn at(&mut self, t: f64) -> (MusicState, Waveform) {
+        /// State, waveform and new events at stream time `t`. Audio input only moves forward.
+    fn at(&mut self, t: f64) -> (MusicState, Waveform, Vec<Event>) {
         match self {
             Source::Wav {
                 audio,
@@ -109,18 +136,24 @@ impl Source {
             } => {
                 let total = audio.samples.len() / 2;
                 let target = ((t * f64::from(audio.sample_rate)) as usize).min(total);
+                                let mut events = Vec::new();
                 if target > *fed_frames {
-                    let (s, _) = analyzer.process(&audio.samples[*fed_frames * 2..target * 2]);
+                    let (s, ev) = analyzer.process(&audio.samples[*fed_frames * 2..target * 2]);
                     **state = s;
+                    events = ev;
                     *fed_frames = target;
                 }
-                (**state, analyzer.waveform().clone())
+                (**state, analyzer.waveform().clone(), events)
             }
             Source::Csv { track, knobs } => {
                 let s = track.at(t);
                 // Phase the synthetic waveform by the frame time, not the hop time, so it moves smoothly.
                 let s_now = MusicState { time: t, ..s };
-                (s, player::synth_waveform(&s_now, knobs, 48_000.0))
+                                (
+                    s,
+                    player::synth_waveform(&s_now, knobs, 48_000.0),
+                    Vec::new(),
+                )
             }
         }
     }
@@ -191,7 +224,27 @@ pub fn render(args: RenderArgs, config: Config) -> Result<()> {
         );
     }
 
-    let player = FakePlayer::new(config.clone(), knobs);
+        let audio_input = matches!(source, Source::Wav { .. });
+    let ann_path = if args.no_annotation || !audio_input {
+        None
+    } else {
+        args.annotation
+            .clone()
+            .or_else(|| crate::annotation::Annotation::find_for(&args.input))
+    };
+    let script = match &ann_path {
+        Some(p) => {
+            let a = crate::annotation::Annotation::load(p)?;
+            println!("sections and character from {}", p.display());
+            Some(crate::scripted::build(&a, &p.to_string_lossy()))
+        }
+        None => None,
+    };
+    let mut driver = Driver {
+        director: Director::new(&config),
+        script,
+        prev_t: f64::NEG_INFINITY,
+    };
     let mut off = Offscreen::new(args.width, args.height, &config.render)
         .map_err(|e| anyhow!("can't start the renderer: {e}"))?;
     let dt = 1.0 / args.fps;
@@ -219,8 +272,8 @@ pub fn render(args: RenderArgs, config: Config) -> Result<()> {
         if t < 0.0 {
             continue;
         }
-        let (state, wave) = source.at(t);
-        off.step(&player.scene(&state, dt as f32), &wave);
+                let (scene, wave) = driver.scene(&mut source, t, dt as f32);
+        off.step(&scene, &wave);
         warm_frames += 1;
     }
     off.wait();
@@ -232,8 +285,8 @@ pub fn render(args: RenderArgs, config: Config) -> Result<()> {
     }
 
     if !clip {
-        let (state, wave) = source.at(start);
-        let rgba = off.frame(&player.scene(&state, dt as f32), &wave);
+                let (scene, wave) = driver.scene(&mut source, start, dt as f32);
+        let rgba = off.frame(&scene, &wave);
         write_png(&args.out, args.width, args.height, &rgba)?;
         println!("wrote {}", args.out.display());
         return Ok(());
@@ -271,8 +324,8 @@ pub fn render(args: RenderArgs, config: Config) -> Result<()> {
     let mut stdin = child.stdin.take().expect("piped stdin");
     let t0 = Instant::now();
     for n in 0..=last {
-        let (state, wave) = source.at(frame_at(n));
-        let rgba = off.frame(&player.scene(&state, dt as f32), &wave);
+                let (scene, wave) = driver.scene(&mut source, frame_at(n), dt as f32);
+        let rgba = off.frame(&scene, &wave);
         stdin.write_all(&rgba).context("writing frames to ffmpeg")?;
     }
     drop(stdin);
