@@ -94,6 +94,8 @@ pub struct AnalysisConfig {
     pub patterns: PatternConfig,
     /// Pitch glides and filter sweeps (`SweepStart`/`SweepEnd`), Phase 9.
     pub sweeps: SweepConfig,
+    /// Sounds recognised by the shape of their spectrogram (`Shape { id, contour }`), Phase 10.
+    pub shapes: ShapeConfig,
 }
 
 /// `[analysis.envelope]`
@@ -506,6 +508,99 @@ pub struct SweepConfig {
     pub vocal_min_travel_oct: f32,
 }
 
+/// `[analysis.shapes]` (Phase 10): sounds segmented at onsets in a log-frequency spectrogram, isolated from
+/// the running background, described by a pitch- and speed-invariant shape (dominant-frequency contour
+/// relative to its start, envelope, spectral profile around the dominant), and clustered online into
+/// `Shape { id, contour }`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShapeConfig {
+    /// Emit `Shape` events at all.
+    pub enabled: bool,
+    /// Log-frequency spectrogram range. Hz.
+    pub min_hz: f32,
+    /// Hz.
+    pub max_hz: f32,
+    /// Log-frequency bins per octave.
+    pub bins_per_octave: usize,
+    /// The background a sound is isolated from: per-bin median of this much audio before its onset. Seconds.
+    pub background_s: f32,
+    /// Foreground = power above this margin × the background. dB.
+    pub background_margin_db: f32,
+    /// Onsets this close to an open segment's start belong to it. Milliseconds.
+    pub merge_ms: f32,
+    /// Own onset detector (for tonal sounds the drum streams miss): the mean rise per log bin must
+    /// exceed this… dB.
+    pub onset_min_rise_db: f32,
+    /// …and this × its median over the last second.
+    pub onset_ratio: f32,
+    /// A segment ends when its foreground level stays this far below its peak… dB.
+    pub end_drop_db: f32,
+    /// …for this long. Milliseconds.
+    pub end_hold_ms: f32,
+    /// A segment ends at the next onset when it has already decayed this far below its peak. dB.
+    pub next_onset_drop_db: f32,
+    /// Sounds shorter than this are not described. Milliseconds.
+    pub min_dur_ms: f32,
+    /// Sounds are described over at most this long (longer ones are cut here). Seconds.
+    pub max_dur_s: f32,
+    /// The sound's foreground peak must reach this relative to the background's total power. dB.
+    pub min_salience_db: f32,
+    /// The dominant component may jump at most this far between frames while a comparable peak stays
+    /// near its previous position. Octaves.
+    pub max_jump_oct: f32,
+    /// A sound is tonal (its contour follows the dominant peak, else the foreground centroid) when the
+    /// peak's median prominence over the ±1-octave median is at least this. dB.
+    pub tonal_prominence_db: f32,
+    /// Distance weights of the contour, envelope and spectral-profile parts.
+    pub weight_contour: f32,
+    /// See `weight_contour`.
+    pub weight_envelope: f32,
+    /// See `weight_contour`.
+    pub weight_spectrum: f32,
+    /// Contour differences are measured in units of this. Octaves.
+    pub contour_scale_oct: f32,
+    /// Envelope differences in units of this (envelope in 30 dB units). 0..1.
+    pub envelope_scale: f32,
+    /// Spectral-profile differences in units of this (profile in 30 dB units). 0..1.
+    pub spectrum_scale: f32,
+    /// Time warp the contour comparison tolerates: DTW band, in steps of the 16-point contour.
+    pub dtw_band: usize,
+    /// Durations may differ by this factor without penalty (speed invariance). Ratio ≥ 1.
+    pub max_speed_ratio: f32,
+    /// A sound joins the nearest cluster within this distance, else starts a new one.
+    pub threshold: f32,
+    /// Early recognition: a known shape matched from the sound's first part within this distance…
+    pub prefix_threshold: f32,
+    /// …and at least this much closer than to any other known shape…
+    pub prefix_margin: f32,
+    /// …once at least this much of it has been heard. Milliseconds.
+    pub prefix_ms: f32,
+    /// …and at least this share of the (stretched) template is covered. 0..1.
+    pub prefix_min_frac: f32,
+    /// Early matching is tried until this long after the start; later, the sound is reported when it ends. Milliseconds.
+    pub report_by_ms: f32,
+    /// A cluster gets an id after this many occurrences within `memory_s`.
+    pub min_occurrences: usize,
+    /// Seconds.
+    pub memory_s: f32,
+    /// Candidate clusters kept (at most 32 hold an id).
+    pub candidates: usize,
+    /// Leave out plain drum-loop hits: segments started by a kick/snare/hat onset that last less than
+    /// `drum_max_ms`, and clusters that recur like a loop.
+    pub exclude_drums: bool,
+    /// Milliseconds.
+    pub drum_max_ms: f32,
+    /// …drum-triggered sounds that are noisy, and sounds whose dominant starts below this (a kick's body). Hz.
+    pub drum_min_hz: f32,
+    /// A cluster heard at least `loop_max` times within `loop_window_s` is a loop and is not reported. Seconds.
+    pub loop_window_s: f32,
+    /// See `loop_window_s`.
+    pub loop_max: usize,
+    /// Contours whose range is below this are flat. Octaves.
+    pub flat_oct: f32,
+}
+
 /// `[analysis.sections]`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -909,6 +1004,24 @@ impl Config {
             || w.noise_slow_s <= 0.0
         {
             errs.push("analysis.sweeps: need 0 < min_hz < max_hz, 0 < noise_min_hz < noise_max_hz, max_peaks ≥ 1 and positive durations".into());
+        }
+        let sh = &a.shapes;
+        if !(0.0 < sh.min_hz && sh.min_hz < sh.max_hz)
+            || sh.bins_per_octave == 0
+            || sh.bins_per_octave > 24
+            || sh.background_s <= 0.0
+            || sh.max_dur_s <= 0.0
+            || sh.min_dur_ms <= 0.0
+            || sh.threshold <= 0.0
+            || sh.candidates == 0
+            || sh.min_occurrences == 0
+            || sh.max_speed_ratio < 1.0
+            || sh.weight_contour + sh.weight_envelope + sh.weight_spectrum <= 0.0
+            || sh.contour_scale_oct <= 0.0
+            || sh.envelope_scale <= 0.0
+            || sh.spectrum_scale <= 0.0
+        {
+            errs.push("analysis.shapes: need 0 < min_hz < max_hz, 1..=24 bins_per_octave, positive durations, scales and threshold, candidates and min_occurrences ≥ 1, max_speed_ratio ≥ 1".into());
         }
         if a.pll.beats_per_bar != 4 {
             errs.push(

@@ -1797,6 +1797,7 @@ dependencies = [
  "osc-render",
  "plotters",
  "png 0.18.1",
+ "realfft",
  "serde",
  "toml",
 ]

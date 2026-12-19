@@ -62,3 +62,19 @@ The latency in the live chain adds up from several places:
 
 ### Stage 3: integration (me)
 Merge, check the whole chain, and deliver to the laptop with a test checklist.
+
+## 10C results (shape recognition, `crates/osc-analysis/src/shape.rs`, `osc-lab eval-shapes`)
+- Method: 1/8-octave log spectrogram (60 Hz–12 kHz) from the main FFT; segments at the analyser's onsets plus
+  its own log-spectral-flux onsets (the drum-tuned streams miss tonal attacks); foreground = power above the
+  per-bin median of the 0.5 s before the onset (and above what was sounding just before it); descriptor =
+  dominant-peak (or centroid) contour relative to its start, envelope and ±3-octave profile around the dominant,
+  16 points each; small-band DTW distance; online leader clustering (≤64 candidates, 32 ids, 3 occurrences);
+  early prefix match against stretched templates (7 speed factors) with an ambiguity margin. Config: `[analysis.shapes]`.
+- Synthetic tests pass (peows at 3 pitches × 2 speeds → one id, Falling; wops → another id, Dip; steady tone flat/none;
+  plain kicks none; deterministic).
+- Reference tracks (default config): 12.5 shapes/min; on the 42 repeat-sound labels recall 8/42 (19%) vs 19%
+  expected by chance at that event rate, same-id agreement 1/6 pairs (chance 15%). Motif: 4/42 (chance 13%).
+  **Not clearly better than Motif on the labels; don't switch the director yet.** Spot checks: some clusters are
+  coherent (Thunder id 0, a repeated falling bass sweep; the Out of Space two-note stab is most of its id 0),
+  others mix unrelated sounds or kick tails. Report lag median 221 ms, p90 363 ms, max 627 ms (sounds up to
+  `max_dur_s` = 0.6 s are reported when they end unless matched early).
