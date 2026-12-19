@@ -1749,10 +1749,15 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "cpal",
+ "osc-analysis",
  "osc-core",
+ "osc-director",
+ "osc-render",
  "pollster",
  "realfft",
  "rtrb",
+ "toml",
+ "triple_buffer",
  "wgpu",
  "windows 0.101.0",
  "winit",
@@ -2639,6 +2644,15 @@ checksum = "1ad61aed86bc3faea4300c7aee358b4c6d0c8d6ccc36524c96e4c92ccf26e77e"
 dependencies = [
  "num-integer",
  "strength_reduce",
+]
+
+[[package]]
+name = "triple_buffer"
+version = "9.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ebd806b3ef7a896384cf1e718e7c010e49a80394df74f94a67f6a3037a5749c"
+dependencies = [
+ "crossbeam-utils",
 ]
 
 [[package]]

@@ -13,7 +13,17 @@ workspace = true
 
 [dependencies]
 osc-core.workspace = true
+osc-analysis.workspace = true
+osc-director.workspace = true
+osc-render.workspace = true
 anyhow.workspace = true
+cpal.workspace = true
+rtrb.workspace = true
+triple_buffer.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+pollster.workspace = true
+toml.workspace = true
 
 # Phase 0 spikes (examples/). Throwaway; see docs/SPIKES.md.
 [dev-dependencies]
