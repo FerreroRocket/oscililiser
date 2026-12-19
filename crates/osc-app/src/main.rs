@@ -13,16 +13,25 @@
 //! `--edge`: edge mode (Windows): a transparent, click-through, always-on-top overlay that draws only a
 //! frame band around the primary monitor, so you can keep working underneath. Ctrl+C in the console quits.
 //!
+//! `--sync-out` (Phase 10B, docs/SYNC_OUT.md): capture a virtual cable that Windows plays into, analyse
+//! it at once, and play it on to the real speakers (`--output "<name part>"`) `D` ms later through the
+//! `osc_audio::sync_out` delay line. Snapshots are held back by `D` + the output latency, so the frame
+//! clock is the *heard* stream time, while events arrive `D` early and the Director fires each one at
+//! its `time`. `--list-devices` prints the audio endpoints.
+//!
 //! Keys (window focused): Esc quit · F11/F fullscreen · S strobe on/off · P next palette ·
-//! ↑/↓ latency offset ±10 ms · D one-line debug readout.
+//! ↑/↓ latency offset ±10 ms · [/] sync-out delay ±10 ms · D one-line debug readout.
+//! In sync-out mode, typing `[` or `]` + Enter in the console also works (edge mode takes no keys).
 //! Not yet: edge mode, tray icon, global hotkeys, settings UI, device-change handling (Phase 7).
 
 use anyhow::{Context, Result, bail};
 
 #[cfg(windows)]
 mod edge;
+mod sync;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use osc_analysis::Analyzer;
+use osc_audio::sync_out::{self, CaptureSide, StateDelay, SyncParams};
 use osc_core::{Config, Event, MusicState, Waveform};
 use osc_director::Director;
 use osc_render::Renderer;
@@ -81,14 +90,21 @@ fn load_config() -> Result<Config> {
     Ok(config)
 }
 
-/// Open the loopback stream with `cfg`; each attempt gets its own ring (the callback owns the producer).
+/// Open the capture stream with `cfg`; each attempt gets its own ring (the callback owns the producer).
+/// In sync-out mode the callback also feeds the delay line; its `CaptureSide` is handed over through a
+/// one-slot ring only once the stream was built, so a refused attempt leaves it in `sync` for the next.
 fn open_capture(
     device: &cpal::Device,
     cfg: &cpal::StreamConfig,
     channels: usize,
     ring_len: usize,
+    sync: &mut Option<CaptureSide>,
+    epoch: Instant,
+    failed: Arc<AtomicBool>,
 ) -> Result<(cpal::Stream, rtrb::Consumer<f32>)> {
     let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(ring_len);
+    let (mut hand_tx, mut hand_rx) = rtrb::RingBuffer::<CaptureSide>::new(1);
+    let mut delay_in: Option<CaptureSide> = None;
     let stream = device
         .build_input_stream::<f32, _, _>(
             *cfg,
@@ -100,11 +116,21 @@ fn open_capture(
                 if let Ok(chunk) = producer.write_chunk_uninit(n) {
                     chunk.fill_from_iter(data.iter().copied());
                 }
+                // Sync-out: the same samples into the delay line (also copy-only, no allocation).
+                if delay_in.is_none() {
+                    delay_in = hand_rx.pop().ok();
+                }
+                if let Some(d) = &mut delay_in {
+                    d.push(data, epoch.elapsed().as_secs_f64());
+                }
             },
-            |_err| {}, // audio thread: no printing
+            move |_err| failed.store(true, Ordering::Relaxed), // audio thread: no printing
             None,
         )
-        .context("build_input_stream on the output device (loopback)")?;
+        .context("build_input_stream (capture / loopback)")?;
+    if let Some(side) = sync.take() {
+        let _ = hand_tx.push(side);
+    }
     stream.play().context("stream.play")?;
     Ok((stream, consumer))
 }
@@ -130,23 +156,36 @@ fn capture_frames(
     })
 }
 
-/// Start loopback capture and the analysis thread. Returns the stream (keep it alive), the snapshot
-/// reader and the event ring.
+/// The running audio side: keep `streams` alive.
+struct Audio {
+    streams: Vec<cpal::Stream>,
+    snaps: triple_buffer::Output<Snapshot>,
+    events: rtrb::Consumer<Event>,
+    sync: Option<sync::SyncCtl>,
+}
+
+/// Start capture (loopback of the default output, or in sync-out mode the cable, plus playback to the
+/// speakers) and the analysis thread.
 fn start_audio(
     config: &Config,
     stop: Arc<AtomicBool>,
-) -> Result<(
-    cpal::Stream,
-    triple_buffer::Output<Snapshot>,
-    rtrb::Consumer<Event>,
-)> {
-    let host = cpal::default_host();
-    let device = host
-        .default_output_device()
-        .context("no default output device")?;
-    let supported = device
-        .default_output_config()
-        .context("default_output_config")?;
+    sync_devs: Option<sync::Devices>,
+) -> Result<Audio> {
+    let epoch = Instant::now();
+    let failed = Arc::new(AtomicBool::new(false));
+    let (device, supported, loopback) = match &sync_devs {
+        Some(d) => (d.capture.clone(), d.capture_config, d.loopback),
+        None => {
+            let host = cpal::default_host();
+            let device = host
+                .default_output_device()
+                .context("no default output device")?;
+            let supported = device
+                .default_output_config()
+                .context("default_output_config")?;
+            (device, supported, true)
+        }
+    };
     let sample_rate = supported.sample_rate();
     let channels = supported.channels() as usize;
     if supported.sample_format() != cpal::SampleFormat::F32 {
@@ -155,11 +194,34 @@ fn start_audio(
             supported.sample_format()
         );
     }
-    let name = device
-        .description()
-        .map(|d| d.name().to_owned())
-        .unwrap_or_else(|_| "<unknown>".into());
-    println!("capturing \"{name}\" (loopback): {sample_rate} Hz, {channels} ch");
+    let name = sync::device_name(&device);
+    println!(
+        "capturing \"{name}\" ({}): {sample_rate} Hz, {channels} ch",
+        if loopback { "loopback" } else { "recording" }
+    );
+
+    // Sync-out: the delay line between the capture and the playback callbacks.
+    let so = &config.audio.sync_out;
+    let (mut delay_in, delay_out, sync_ctl) = match &sync_devs {
+        Some(d) => {
+            let (cap, play, handle) = sync_out::delay_line(SyncParams {
+                in_rate: sample_rate,
+                in_channels: channels,
+                out_rate: d.output_config.sample_rate(),
+                out_channels: d.output_config.channels() as usize,
+                delay_s: f64::from(so.delay_ms) / 1000.0,
+                max_delay_s: 1.0,
+                resync_s: f64::from(so.resync_ms) / 1000.0,
+                max_correction: f64::from(so.max_correction_ppm) * 1e-6,
+            });
+            let ctl = sync::SyncCtl {
+                handle,
+                fallback_latency_s: f64::from(so.output_latency_ms) / 1000.0,
+            };
+            (Some(cap), Some(play), Some(ctl))
+        }
+        None => (None, None, None),
+    };
 
     // ~1 s of slack.
     let ring_len = sample_rate as usize * channels;
@@ -168,7 +230,15 @@ fn start_audio(
     let small = capture_frames(config, sample_rate, supported.buffer_size()).and_then(|frames| {
         let mut cfg = supported.config();
         cfg.buffer_size = cpal::BufferSize::Fixed(frames);
-        match open_capture(&device, &cfg, channels, ring_len) {
+        match open_capture(
+            &device,
+            &cfg,
+            channels,
+            ring_len,
+            &mut delay_in,
+            epoch,
+            failed.clone(),
+        ) {
             Ok(x) => {
                 println!(
                     "capture buffer: {frames} frames ({:.1} ms) requested",
@@ -184,8 +254,29 @@ fn start_audio(
     });
     let (stream, mut consumer) = match small {
         Some(x) => x,
-        None => open_capture(&device, &supported.config(), channels, ring_len)?,
+        None => open_capture(
+            &device,
+            &supported.config(),
+            channels,
+            ring_len,
+            &mut delay_in,
+            epoch,
+            failed.clone(),
+        )?,
     };
+    let mut streams = vec![stream];
+    if let (Some(d), Some(play), Some(ctl)) = (&sync_devs, delay_out, &sync_ctl) {
+        streams.push(sync::open_playback(
+            d,
+            so.output_buffer_ms,
+            play,
+            epoch,
+            failed.clone(),
+        )?);
+        ctl.print();
+        ctl.spawn_status(stop.clone(), failed);
+    }
+    let delayed = sync_ctl.clone();
 
     let (snap_in, snap_out) = triple_buffer::triple_buffer(&Snapshot::default());
     let (mut ev_in, ev_out) = rtrb::RingBuffer::<Event>::new(4096);
@@ -204,7 +295,25 @@ fn start_audio(
             let mut fed_frames = 0u64;
             let sr = f64::from(sample_rate);
             let hop = analyzer.hop_size() as u64;
+            // Sync-out: snapshots wait here until they are heard. At most one per 4 ms, 512 of them:
+            // covers 2 s (D ≤ 1 s + output latency), ~8 MB of waveforms.
+            let mut held: Option<(StateDelay<Snapshot>, sync::SyncCtl)> =
+                delayed.map(|c| (StateDelay::new(512, 0.004), c));
+            let mut published = f64::NAN;
+            let wall = |i: Instant| i.saturating_duration_since(epoch).as_secs_f64();
             while !stop.load(Ordering::Relaxed) {
+                if let Some((hist, ctl)) = &mut held {
+                    let delay = ctl.handle.heard_delay_s(ctl.fallback_latency_s);
+                    if let Some((snap, t, heard_at)) = hist.pick(wall(Instant::now()), delay)
+                        && t != published
+                    {
+                        published = t;
+                        snap_in.write(Snapshot {
+                            at: epoch + Duration::from_secs_f64(heard_at.max(0.0)),
+                            ..snap.clone()
+                        });
+                    }
+                }
                 let n = consumer.slots();
                 let arrived = Instant::now();
                 stereo.clear();
@@ -267,15 +376,24 @@ fn start_audio(
                 let at = arrived
                     .checked_sub(Duration::from_secs_f64(leftover))
                     .unwrap_or(arrived);
-                snap_in.write(Snapshot {
+                let snap = Snapshot {
                     state,
                     wave: analyzer.waveform().clone(),
                     at,
-                });
+                };
+                match &mut held {
+                    Some((hist, _)) => hist.push(state.time, wall(at), snap),
+                    None => snap_in.write(snap),
+                }
             }
         })
         .context("spawning the analysis thread")?;
-    Ok((stream, snap_out, ev_out))
+    Ok(Audio {
+        streams,
+        snaps: snap_out,
+        events: ev_out,
+        sync: sync_ctl,
+    })
 }
 
 /// Phase 10A: low-latency presentation. Picks the present mode from `display.present_mode` and what the
@@ -338,6 +456,8 @@ pub(crate) struct Live {
     last_frame: Instant,
     last_time: f64,
     pub latency_offset_s: f64,
+    /// Sync-out delay control (`[` / `]`), if running.
+    pub sync: Option<sync::SyncCtl>,
 }
 
 impl Live {
@@ -517,6 +637,10 @@ impl App {
             }
             Key::Character(ref s) => match s.to_ascii_lowercase().as_str() {
                 "f" => self.toggle_fullscreen(),
+                "[" | "]" => match &self.live.sync {
+                    Some(ctl) => ctl.nudge(if s.as_str() == "[" { -10.0 } else { 10.0 }),
+                    None => println!("[ / ] change the audio delay in --sync-out mode only"),
+                },
                 "s" => {
                     c.strobe_enabled = !c.strobe_enabled;
                     println!("strobe {}", if c.strobe_enabled { "ON" } else { "off" });
@@ -582,9 +706,85 @@ impl App {
     }
 }
 
+/// Command line. Everything else lives in the config file.
+#[derive(Default)]
+struct Args {
+    edge: bool,
+    sync_out: bool,
+    list_devices: bool,
+    output: Option<String>,
+    capture: Option<String>,
+    delay_ms: Option<f32>,
+}
+
+const USAGE: &str = "\
+usage: osc-app [--edge] [--sync-out [--output <name part>] [--capture <name part>] [--delay <ms>]]
+       osc-app --list-devices
+  --edge            frame-band overlay around the screen (Windows)
+  --sync-out        delay the audio through a virtual cable so the visuals land on the sound (docs/SYNC_OUT.md)
+  --output <name>   speakers/headphones for --sync-out (any part of the name, see --list-devices)
+  --capture <name>  the cable to capture (default \"CABLE\")
+  --delay <ms>      audio delay D for --sync-out (default 120; [ and ] change it live)
+  --list-devices    print the audio devices and exit";
+
+fn parse_args() -> Result<Args> {
+    let mut a = Args::default();
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        let (key, inline) = match arg.split_once('=') {
+            Some((k, v)) if k.starts_with("--") => (k.to_owned(), Some(v.to_owned())),
+            _ => (arg.clone(), None),
+        };
+        let mut value = |name: &str| -> Result<String> {
+            inline
+                .clone()
+                .or_else(|| it.next())
+                .with_context(|| format!("{name} needs a value\n{USAGE}"))
+        };
+        match key.as_str() {
+            "--edge" => a.edge = true,
+            "--sync-out" => a.sync_out = true,
+            "--list-devices" => a.list_devices = true,
+            "--output" => a.output = Some(value("--output")?),
+            "--capture" => a.capture = Some(value("--capture")?),
+            "--delay" => {
+                let v = value("--delay")?;
+                a.delay_ms = Some(
+                    v.trim_end_matches("ms")
+                        .parse()
+                        .with_context(|| format!("--delay {v}: not a number of milliseconds"))?,
+                );
+            }
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                std::process::exit(0);
+            }
+            other => bail!("unknown argument {other}\n{USAGE}"),
+        }
+    }
+    Ok(a)
+}
+
 fn main() -> Result<()> {
+    let args = parse_args()?;
+    if args.list_devices {
+        return sync::list_devices();
+    }
     println!("oscililiser {}", osc_core::VERSION);
-    let config = load_config()?;
+    let mut config = load_config()?;
+    {
+        let so = &mut config.audio.sync_out;
+        so.enabled |= args.sync_out;
+        if let Some(o) = &args.output {
+            so.output_device = o.clone();
+        }
+        if let Some(c) = &args.capture {
+            so.capture_device = c.clone();
+        }
+        if let Some(d) = args.delay_ms {
+            so.delay_ms = d.clamp(20.0, 1000.0);
+        }
+    }
     if config.flash.strobe_enabled {
         println!(
             "\n  ⚠  PHOTOSENSITIVITY WARNING: this visualiser flashes (at most {} flashes per second).\n     \
@@ -592,27 +792,54 @@ fn main() -> Result<()> {
             config.flash.max_per_second.floor()
         );
     }
-    println!(
-        "  keys: F11/F fullscreen · S strobe · P palette · ↑/↓ latency ±10 ms · D debug · Esc quit\n"
-    );
+    let sync_devs = if config.audio.sync_out.enabled {
+        sync::choose(&config.audio.sync_out)?
+    } else {
+        None
+    };
+    if sync_devs.is_some() {
+        println!("\n{}\n", sync::SILENCE_WARNING);
+        println!(
+            "  keys: F11/F fullscreen · S strobe · P palette · ↑/↓ latency ±10 ms · [/] audio delay ±10 ms \
+             (or type [ or ] + Enter here) · D debug · Esc quit\n"
+        );
+    } else {
+        println!(
+            "  keys: F11/F fullscreen · S strobe · P palette · ↑/↓ latency ±10 ms · D debug · Esc quit\n"
+        );
+    }
     let stop = Arc::new(AtomicBool::new(false));
-    let (_stream, snaps, events_in) = start_audio(&config, stop.clone())?;
-    let edge = std::env::args().any(|a| a == "--edge");
+    let audio = start_audio(&config, stop.clone(), sync_devs)?;
+    let _streams = audio.streams;
+    if let Some(ctl) = &audio.sync {
+        ctl.spawn_console_keys();
+    }
+    let sync_running = audio.sync.is_some();
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut live = Live {
         latency_offset_s: f64::from(config.audio.latency_offset_ms) / 1000.0,
         director: Director::new(&config),
-        snaps,
-        events_in,
+        snaps: audio.snaps,
+        events_in: audio.events,
         events: Vec::with_capacity(256),
         last_frame: Instant::now(),
         last_time: 0.0,
+        sync: audio.sync,
     };
-    if edge {
+    let farewell = || {
+        if sync_running {
+            println!(
+                "\n  sync-out stopped. Your sound is still routed to the cable: switch Windows' output back \
+                 to your speakers\n  (speaker icon in the taskbar, or Settings → System → Sound → Output).\n"
+            );
+        }
+    };
+    if args.edge {
         #[cfg(windows)]
         {
             let r = edge::run(&config, &mut live);
             stop.store(true, Ordering::Relaxed);
+            farewell();
             return r;
         }
         #[cfg(not(windows))]
@@ -626,6 +853,8 @@ fn main() -> Result<()> {
         live,
         stop,
     };
-    event_loop.run_app(&mut app)?;
+    let r = event_loop.run_app(&mut app);
+    farewell();
+    r?;
     Ok(())
 }

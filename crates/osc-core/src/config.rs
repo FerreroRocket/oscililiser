@@ -54,6 +54,35 @@ pub struct AudioConfig {
     /// Phase 10A: capture buffer to ask WASAPI for (shared-mode loopback), clamped to what the device
     /// supports; the default buffer is used if the request fails. Milliseconds; 0 = driver default.
     pub capture_buffer_ms: f32,
+    /// Phase 10B: sync-out mode (delayed audio through a virtual cable). See docs/SYNC_OUT.md.
+    pub sync_out: SyncOutConfig,
+}
+
+/// `[audio.sync_out]`: Windows plays to a virtual cable; the app captures the cable, analyses it at once
+/// and plays it on to the real speakers `delay_ms` later, so the visuals can land exactly on the sound.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncOutConfig {
+    /// Start in sync-out mode (also `--sync-out` on the command line).
+    pub enabled: bool,
+    /// Device to capture, by case-insensitive name substring. A recording endpoint ("CABLE Output")
+    /// is captured directly; a playback endpoint ("CABLE Input") through its loopback. If both match,
+    /// the recording endpoint wins.
+    pub capture_device: String,
+    /// Real speakers / headphones to play to, by case-insensitive name substring. Empty = the system
+    /// default output, unless that is the cable.
+    pub output_device: String,
+    /// Audio delay `D` (the analysis runs this far ahead of what you hear). Milliseconds, 20..1000.
+    pub delay_ms: f32,
+    /// Output-device latency to assume when the driver doesn't report one. Milliseconds.
+    pub output_latency_ms: f32,
+    /// Playback buffer to request. Milliseconds; 0 = driver default.
+    pub output_buffer_ms: f32,
+    /// A delay error larger than this (smoothed) resyncs at once (crossfaded skip, or a short silence)
+    /// rather than being slewed by the drift correction. Milliseconds.
+    pub resync_ms: f32,
+    /// Largest resampling-ratio change the clock-drift correction may use. Parts per million.
+    pub max_correction_ppm: f32,
 }
 
 // ------------------------------------------------------------------------------------------ analysis
@@ -934,6 +963,22 @@ impl Config {
         }
         if !(0.0..=100.0).contains(&self.audio.capture_buffer_ms) {
             errs.push("audio.capture_buffer_ms must be in 0..100".into());
+        }
+        let so = &self.audio.sync_out;
+        if !(20.0..=1000.0).contains(&so.delay_ms) {
+            errs.push("audio.sync_out.delay_ms must be in 20..1000".into());
+        }
+        if !(0.0..=1000.0).contains(&so.output_latency_ms) {
+            errs.push("audio.sync_out.output_latency_ms must be in 0..1000".into());
+        }
+        if !(0.0..=500.0).contains(&so.output_buffer_ms) {
+            errs.push("audio.sync_out.output_buffer_ms must be in 0..500".into());
+        }
+        if !(1.0..=500.0).contains(&so.resync_ms) {
+            errs.push("audio.sync_out.resync_ms must be in 1..500".into());
+        }
+        if !(0.0..=10_000.0).contains(&so.max_correction_ppm) {
+            errs.push("audio.sync_out.max_correction_ppm must be in 0..10000".into());
         }
         if !(1..=3).contains(&self.display.frame_latency) {
             errs.push("display.frame_latency must be 1, 2 or 3".into());
