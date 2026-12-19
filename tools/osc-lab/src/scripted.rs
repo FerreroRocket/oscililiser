@@ -369,7 +369,14 @@ pub fn hybrid(script: &Script, analysed: Vec<MusicState>, analysed_events: Vec<E
     let mut events: Vec<Event> = analysed_events
         .into_iter()
         .filter(|e| {
-            e.kind.is_percussive() || matches!(e.kind, EventKind::Silence | EventKind::Resume)
+            e.kind.is_percussive()
+                || matches!(
+                    e.kind,
+                    EventKind::Silence
+                        | EventKind::Resume
+                        | EventKind::PatternHit { .. }
+                        | EventKind::Motif { .. }
+                )
         })
         .collect();
     events.extend(
