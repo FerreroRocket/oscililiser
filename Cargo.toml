@@ -58,6 +58,7 @@ notify = "9.0.0"
 # misc
 anyhow = "1.0.105"
 # lab
+png = "0.18.1"
 clap = { version = "4.6.10", features = ["derive"] }
 plotters = { version = "0.3.7", default-features = false, features = [
     "bitmap_backend",

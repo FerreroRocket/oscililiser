@@ -4,6 +4,7 @@
 //! - `gen-fixtures [--out <dir>]`: the synthetic fixtures of PLAN §2.5 as WAV + annotation TOML.
 //! - `import-labels <labels.txt> --bpm <bpm>`: Audacity label export → annotation TOML.
 //! - `direct [<annotation.toml|dir>...] --out <dir>`: drive the Director with scripted MusicState (Phase 6a).
+//! - `render <wav|csv> --at <t> --out f.png` / `--clip a..b --out c.mp4`: offline frames and clips.
 
 mod analyze;
 mod annotation;
@@ -11,6 +12,7 @@ mod direct;
 mod eval;
 mod labels;
 mod plot;
+mod render;
 mod scripted;
 mod wav;
 
@@ -114,6 +116,8 @@ enum Cmd {
         #[arg(long)]
         audio: Option<PathBuf>,
     },
+    /// Render a frame (--at t) or a clip (--clip a..b) through the renderer.
+    Render(render::RenderArgs),
 }
 
 fn load_config(path: Option<&Path>) -> Result<Config> {
@@ -294,5 +298,6 @@ fn main() -> Result<()> {
             let config = load_config(cli.config.as_deref())?;
             direct::run_all(&paths, &out, &config, fps, audio.as_deref())
         }
+        Cmd::Render(args) => render::render(args, load_config(cli.config.as_deref())?),
     }
 }
