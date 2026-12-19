@@ -12,6 +12,7 @@ mod direct;
 mod eval;
 mod eval_character;
 mod eval_patterns;
+mod eval_shapes;
 mod eval_sweeps;
 mod labels;
 mod plot;
@@ -144,6 +145,23 @@ enum Cmd {
         /// Print every detected sweep.
         #[arg(long)]
         list: bool,
+    },
+    /// Phase 10 shapes: ids, events/min, contours, report lag; same-id agreement and purity on the
+    /// user's repeat-sound labels, compared with Motif. `--strips <dir>` writes spectrogram strips per id.
+    EvalShapes {
+        #[arg(long, default_value = "testdata/annotations")]
+        annotations: PathBuf,
+        #[arg(long, default_value = "testdata/tracks")]
+        tracks: PathBuf,
+        /// Only tracks whose file name contains this.
+        #[arg(long)]
+        only: Option<String>,
+        /// Write spectrogram strips of the most frequent ids' members (and of the labelled sounds) here.
+        #[arg(long)]
+        strips: Option<PathBuf>,
+        /// Print every label's match.
+        #[arg(long)]
+        verbose: bool,
     },
     /// Score Phase 4 (sections, drops, jitter/flow/harshness) against the annotations.
     EvalCharacter {
@@ -304,6 +322,23 @@ fn main() -> Result<()> {
         } => {
             let config = load_config(cli.config.as_deref())?;
             eval_sweeps::eval_sweeps(&config, &annotations, &tracks, only.as_deref(), list)
+        }
+        Cmd::EvalShapes {
+            annotations,
+            tracks,
+            only,
+            strips,
+            verbose,
+        } => {
+            let config = load_config(cli.config.as_deref())?;
+            eval_shapes::eval_shapes(
+                &config,
+                &annotations,
+                &tracks,
+                only.as_deref(),
+                strips.as_deref(),
+                verbose,
+            )
         }
         Cmd::EvalCharacter {
             annotations,

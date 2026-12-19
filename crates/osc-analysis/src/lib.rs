@@ -22,10 +22,12 @@ mod pattern;
 mod pitch;
 mod rhythm;
 mod ring;
+mod shape;
 mod spectrum;
 mod sweep;
 
 pub use envelope::EnvelopeFollower;
+pub use shape::ShapeLog;
 pub use spectrum::SpectralFrame;
 
 use norm::{Normaliser, Scale};
@@ -100,6 +102,7 @@ pub struct Analyzer {
     pattern: pattern::PatternMemory,
     motif: motif::MotifTracker,
     sweep: sweep::SweepTracker,
+    shape: shape::ShapeTracker,
     /// Scratch for this hop's PatternHit/Motif events (appended after the structural ones).
     phase8_events: Vec<Event>,
     /// Envelopes for jitter, flow, harshness, repetition, novelty, tension.
@@ -237,6 +240,13 @@ impl Analyzer {
                 sample_rate,
                 spectrum.power.len(),
             ),
+            shape: shape::ShapeTracker::new(
+                &a.shapes,
+                hop_s,
+                fft_size,
+                sample_rate,
+                spectrum.power.len(),
+            ),
             phase8_events: Vec::with_capacity(32),
             spectrum,
             pitch,
@@ -278,6 +288,17 @@ impl Analyzer {
     /// Raw front-end features of the latest hop.
     pub fn raw(&self) -> &RawFeatures {
         &self.raw
+    }
+
+    /// Record a [`ShapeLog`] for every sound segment the shape recogniser finishes (Phase 10 diagnostics
+    /// for the lab; allocates as it grows, so not for the live path).
+    pub fn enable_shape_log(&mut self) {
+        self.shape.enable_log();
+    }
+
+    /// The shape recogniser's per-segment diagnostics (empty unless enabled).
+    pub fn shape_log(&self) -> &[ShapeLog] {
+        self.shape.log()
     }
 
     /// How far the sub-pitch estimate lags `MusicState::time`. Seconds.
@@ -400,6 +421,13 @@ impl Analyzer {
         }
         self.sweep
             .update(time, &self.spectrum.power, silent, &mut self.phase8_events);
+        self.shape.update(
+            time,
+            &self.spectrum.power,
+            &self.events[first_new..],
+            silent,
+            &mut self.phase8_events,
+        );
 
         self.raw.onset_odf = self.onset.last_odf;
         self.raw.onset_envelope = env;

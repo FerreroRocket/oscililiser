@@ -211,6 +211,48 @@ vocal_min_hz = 150.0           # small glides entirely inside this range are sun
 vocal_max_hz = 700.0
 vocal_min_travel_oct = 0.45    # …unless they travel this far
 
+[analysis.shapes]              # sounds recognised by their spectrogram shape → Shape{id, contour} (Phase 10)
+enabled = true
+min_hz = 60.0                  # log-frequency spectrogram range
+max_hz = 12000.0
+bins_per_octave = 8
+background_s = 0.5             # foreground = power above the per-bin median of this much audio before the onset
+background_margin_db = 3.0
+merge_ms = 40.0                # onsets this close to an open segment's start belong to it
+onset_min_rise_db = 1.5        # own onset detector (tonal sounds): mean rise per log bin ≥ this…
+onset_ratio = 2.5              # …and ≥ this × its running median
+end_drop_db = 18.0             # a segment ends when it stays this far below its peak…
+end_hold_ms = 25.0             # …this long
+next_onset_drop_db = 6.0       # …or at the next onset once it has decayed this far
+min_dur_ms = 60.0              # shorter sounds are not described
+max_dur_s = 0.6                # longer ones are described over their first max_dur_s
+min_salience_db = 3.0          # foreground peak vs the background's total power
+max_jump_oct = 0.5             # dominant-peak continuity
+tonal_prominence_db = 6.0      # tonal: contour follows the peak; else the foreground centroid
+weight_contour = 2.0           # distance = weighted mean of contour / envelope / spectral-profile parts
+weight_envelope = 1.0
+weight_spectrum = 1.0
+contour_scale_oct = 0.25
+envelope_scale = 0.2
+spectrum_scale = 0.2
+dtw_band = 2                   # contour time-warp tolerance (steps of 16)
+max_speed_ratio = 2.5          # durations this far apart cost nothing (speed invariance)
+threshold = 0.7                # join the nearest cluster within this distance
+prefix_threshold = 0.4         # early recognition of a known shape from its first part…
+prefix_margin = 0.2            # …at least this much closer than to any other known shape…
+prefix_ms = 70.0               # …after this much of it…
+prefix_min_frac = 0.2          # …covering this share of the stretched template
+report_by_ms = 300.0           # early matching until this; later sounds are reported when they end
+min_occurrences = 3            # a cluster gets an id after this many occurrences within memory_s
+memory_s = 60.0
+candidates = 64
+exclude_drums = true           # plain drum hits (kick/snare/hat onsets shorter than drum_max_ms) and loops
+drum_max_ms = 200.0
+drum_min_hz = 200.0            # drum-triggered sounds must be tonal; no sound starting below this (kicks)
+loop_window_s = 4.0            # clusters heard loop_max times within this are a loop: no Shape
+loop_max = 6
+flat_oct = 0.25                # contours whose range is below this are flat
+
 # --------------------------------------------------------------------------------------- director
 [director]
 palette = "phosphor_green"     # phosphor_green | amber | prodigy | mono_white
