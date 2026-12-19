@@ -53,6 +53,7 @@ const COLUMNS: [&str; 26] = [
 /// Per-track results for the summary.
 pub struct TrackSummary {
     title: String,
+    mode: String,
     flashes: usize,
     max_flashes_per_s: usize,
     drop_flash_delay_ms: Vec<Option<f64>>,
@@ -60,7 +61,16 @@ pub struct TrackSummary {
 }
 
 /// Run every annotation in `paths` (files, or directories of `*.toml`).
-pub fn run_all(paths: &[PathBuf], out: &Path, config: &Config, fps: f64) -> Result<()> {
+///
+/// With `audio`, each annotation's `file` is looked up in that folder; when found, the run is
+/// **hybrid**: real analysis (Phases 2–3) plus the annotation for what Phase 4 will compute.
+pub fn run_all(
+    paths: &[PathBuf],
+    out: &Path,
+    config: &Config,
+    fps: f64,
+    audio: Option<&Path>,
+) -> Result<()> {
     let mut files = Vec::new();
     for p in paths {
         if p.is_dir() {
@@ -85,7 +95,15 @@ pub fn run_all(paths: &[PathBuf], out: &Path, config: &Config, fps: f64) -> Resu
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let s = run_one(&a, &name, &out.join(safe(&name)), config, fps)?;
+        let audio_path = audio.map(|d| d.join(&a.file)).filter(|p| p.exists());
+        let s = run_one(
+            &a,
+            &name,
+            &out.join(safe(&name)),
+            config,
+            fps,
+            audio_path.as_deref(),
+        )?;
         print_summary(&s);
         summaries.push(s);
     }
@@ -113,9 +131,23 @@ fn run_one(
     dir: &Path,
     config: &Config,
     fps: f64,
+    audio: Option<&Path>,
 ) -> Result<TrackSummary> {
     std::fs::create_dir_all(dir)?;
-    let script = scripted::build(a, name);
+    let mut script = scripted::build(a, name);
+    let mut mode = "scripted".to_string();
+    if let Some(path) = audio {
+        let audio = crate::wav::read(path)?;
+        let run = crate::analyze::run(&audio, config);
+        let states: Vec<osc_core::MusicState> = run
+            .rows
+            .iter()
+            .filter_map(|r| osc_core::MusicState::from_row(r))
+            .collect();
+        let tempo = median_tempo(&states);
+        script = scripted::hybrid(&script, states, run.events);
+        mode = format!("hybrid, analysed tempo {tempo:.1}");
+    }
     let frames = drive(&script, config, fps);
 
     // scene.csv
@@ -134,7 +166,8 @@ fn run_one(
     }
     std::fs::write(dir.join("scene.csv"), csv)?;
 
-    let summary = summarise(a, name, &frames, &script);
+    let mut summary = summarise(a, name, &frames, &script);
+    summary.mode = mode;
     plot(a, &summary, &frames, &script, &dir.join("director.png"))?;
     println!("{:>28}: {}", name, dir.join("director.png").display());
     Ok(summary)
@@ -273,6 +306,7 @@ fn summarise(a: &Annotation, name: &str, frames: &[Frame], _script: &Script) -> 
         } else {
             a.title.clone()
         },
+        mode: String::new(),
         flashes: onsets.len(),
         max_flashes_per_s: max_per_s,
         drop_flash_delay_ms: drop_delay,
@@ -287,8 +321,9 @@ fn print_summary(s: &TrackSummary) {
         .map(|d| d.map_or("none".into(), |d| format!("{d:+.0} ms")))
         .collect();
     println!(
-        "{:>28}  flashes {:4}  max/s {}  drop flash: [{}]",
+        "{:>28}  {}  flashes {:4}  max/s {}  drop flash: [{}]",
         "",
+        s.mode,
         s.flashes,
         s.max_flashes_per_s,
         delays.join(", ")
@@ -303,8 +338,11 @@ fn summary_md(all: &[TrackSummary], fps: f64) -> String {
          Scripted from `testdata/annotations/*.toml` by `osc-lab direct`: not real analysis.\n\
          Flash timing is relative to the annotated drop; `max/s` must never exceed `flash.max_per_second`.\n"
     );
-    let _ = writeln!(md, "| Track | Flashes | Max/s | Drop flashes (delay) |");
-    let _ = writeln!(md, "|---|---|---|---|");
+    let _ = writeln!(
+        md,
+        "| Track | Mode | Flashes | Max/s | Drop flashes (delay) |"
+    );
+    let _ = writeln!(md, "|---|---|---|---|---|");
     for s in all {
         let delays: Vec<String> = s
             .drop_flash_delay_ms
@@ -313,8 +351,9 @@ fn summary_md(all: &[TrackSummary], fps: f64) -> String {
             .collect();
         let _ = writeln!(
             md,
-            "| {} | {} | {} | {} |",
+            "| {} | {} | {} | {} | {} |",
             s.title,
+            s.mode,
             s.flashes,
             s.max_flashes_per_s,
             if delays.is_empty() {
@@ -453,8 +492,8 @@ fn plot(
 
     e(root.draw(&Text::new(
         format!(
-            "{} — Director on scripted state — {} flashes, max {}/s",
-            s.title, s.flashes, s.max_flashes_per_s
+            "{} — Director ({}) — {} flashes, max {}/s",
+            s.title, s.mode, s.flashes, s.max_flashes_per_s
         ),
         (LEFT, 12),
         ("sans-serif", 20).into_font().color(&TEXT),
@@ -590,4 +629,18 @@ fn plot(
     }
     root.present().map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(())
+}
+
+/// Median of the analyser's non-zero tempo estimates. BPM.
+fn median_tempo(states: &[osc_core::MusicState]) -> f32 {
+    let mut v: Vec<f32> = states
+        .iter()
+        .map(|s| s.tempo_bpm)
+        .filter(|t| *t > 0.0)
+        .collect();
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(f32::total_cmp);
+    v[v.len() / 2]
 }

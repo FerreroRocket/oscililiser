@@ -345,6 +345,49 @@ pub fn build(a: &Annotation, name: &str) -> Script {
     }
 }
 
+/// Hybrid script (6c bridge): **real** analyser output for everything Phases 2–3 compute (bands,
+/// loudness, tone, onsets, tempo, beat clock, percussive events), with the fields Phase 4 will compute
+/// (`jitter`, `flow`, `harshness`, `repetition`, `novelty`, `tension`, `section`, `section_time`) and the
+/// structural events (drops, sub returns, section changes) taken from the annotation's script.
+pub fn hybrid(script: &Script, analysed: Vec<MusicState>, analysed_events: Vec<Event>) -> Script {
+    let mut states = analysed;
+    let mut j = 0;
+    for s in states.iter_mut() {
+        while j + 1 < script.states.len() && script.states[j + 1].time <= s.time {
+            j += 1;
+        }
+        let Some(x) = script.states.get(j) else { break };
+        s.jitter = x.jitter;
+        s.flow = x.flow;
+        s.harshness = x.harshness;
+        s.repetition = x.repetition;
+        s.novelty = x.novelty;
+        s.tension = x.tension;
+        s.section = x.section;
+        s.section_time = x.section_time;
+    }
+    let mut events: Vec<Event> = analysed_events
+        .into_iter()
+        .filter(|e| {
+            e.kind.is_percussive() || matches!(e.kind, EventKind::Silence | EventKind::Resume)
+        })
+        .collect();
+    events.extend(
+        script
+            .events
+            .iter()
+            .filter(|e| !e.kind.is_percussive())
+            .copied(),
+    );
+    events.sort_by(|x, y| x.time.total_cmp(&y.time));
+    let duration = states.last().map_or(script.duration, |s| s.time);
+    Script {
+        states,
+        events,
+        duration,
+    }
+}
+
 fn ev(kind: EventKind, strength: f32, time: f64) -> Event {
     Event {
         kind,

@@ -109,6 +109,10 @@ enum Cmd {
         /// Render frame rate to simulate. Hz.
         #[arg(long, default_value_t = 60.0)]
         fps: f64,
+        /// Folder with the annotated audio (e.g. testdata/tracks). When a track is found, run hybrid:
+        /// real analysis for energy/onsets/tempo/beats, the annotation for what Phase 4 will compute.
+        #[arg(long)]
+        audio: Option<PathBuf>,
     },
 }
 
@@ -281,9 +285,14 @@ fn main() -> Result<()> {
             out,
             force,
         } => import_labels(&labels, bpm, &genre, title, audio, half_time, out, force),
-        Cmd::Direct { paths, out, fps } => {
+        Cmd::Direct {
+            paths,
+            out,
+            fps,
+            audio,
+        } => {
             let config = load_config(cli.config.as_deref())?;
-            direct::run_all(&paths, &out, &config, fps)
+            direct::run_all(&paths, &out, &config, fps, audio.as_deref())
         }
     }
 }

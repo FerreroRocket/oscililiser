@@ -1,6 +1,6 @@
 # Phase 6a: Director + FlashLimiter (built in parallel with Phase 3)
 
-Branch `phase-6a-director`, based on `main` (Phase 1 contracts). It touches only:
+Branch `phase-6a-director`, rebased onto `phase-3-rhythm` (so it includes Phases 2, 2b and 3). It touches only:
 
 - `crates/osc-director/`: the whole Director (new).
 - `crates/osc-core/src/config.rs` + `config/default.toml`: **additive** `[director]` keys plus validation. No frozen type changed.
@@ -35,6 +35,7 @@ Notable ones:
 ```
 cargo run -p osc-lab --release -- direct                    # all of testdata/annotations
 cargo run -p osc-lab --release -- direct testdata/annotations/Prodigy-Omen.toml --fps 144
+cargo run -p osc-lab --release -- direct --audio testdata/tracks   # hybrid: real analysis where audio exists
 ```
 
 It builds a **scripted MusicState** from each annotation (`scripted.rs`): a beat grid from `bpm`, DnB two-step or four-on-the-floor drums, ghost snares from the jitter rating, snare rolls late in build-ups, sub absent in breakdowns and build-ups, character from the 1–5 ratings, tension ramps and novelty spikes at section changes. Then it runs the Director at the given frame rate exactly as the app will. Output goes to `target/lab/direct/<track>/scene.csv`, `director.png` and `target/lab/direct/summary.md`.
@@ -59,6 +60,31 @@ This is **not analysis**. It exists so the Director can be built and tuned befor
 The larger delays are not lag. The annotations have no `first_downbeat_s`, so the scripted beat grid starts at 0 s and isn't aligned to the music. The Director snaps the drop flash to the nearest predicted beat, which can be up to ¼ beat from the hand label. With real beat tracking, or a `first_downbeat_s` in the annotation, they become ≤ 1 frame.
 
 Mean master per section across all tracks: breakdown ≈0.55, build-up ≈0.60, groove ≈0.80, drop ≈0.92.
+
+### Hybrid mode: real analysis on the actual tracks (after rebasing onto Phase 3)
+
+`osc-lab direct --audio testdata/tracks` runs the **real analyser** (Phases 2–3: bands, onsets, tempo, PLL beat clock,
+percussive events) on each track. It takes only what Phase 4 will compute (sections, jitter/flow/harshness, tension,
+repetition/novelty, drop events) from the annotation. This is the bridge to 6c.
+
+| Track | Analysed tempo | Flashes | Max/s | Drop flash delay vs. annotation |
+|---|---|---|---|---|
+| Disconnect | 175.0 | 11 | 2 | +13, +7, +50 ms |
+| Liquor & Cigarettes | 175.1 | 20 | 1 | +0, +3, +10, +3 ms |
+| Halcyon | 128.0 | 0 | 0 | no drops |
+| Breathe | 130.0 | 11 | 3 | +13, +10 ms |
+| Omen | 140.1 | 10 | 2 | +3, +3 ms |
+| Out of Space | 147.1 | 20 | 2 | +3, +0, +3, +0 ms |
+| Thunder | 134.1 | 17 | 3 | +13, +3, +3 ms |
+
+With the real beat clock and the annotations' `first_downbeat_s`, drop flashes land within about one 60 fps frame.
+
+![Thunder, hybrid](img/phase6a/thunder-hybrid.png)
+
+**Finding for Phase 3 (not changed here):** `tempo_conf` (so `beat.lock`) falls to 0 during breakdowns and takes
+≈2 s to recover after the drop, e.g. Thunder 80–88 s and 205–212 s. That is the moment beat-locked visuals matter most:
+the first drop's downbeat flashes fall back to reactive kick flashes, which bunch up at the 3/s limit. Suggest a longer
+`analysis.pll.flywheel_decay_s`, or holding confidence while the tempo estimate is unchanged through a breakdown.
 
 ## Tuning knobs (all in `config/default.toml`, hot-reloadable)
 
