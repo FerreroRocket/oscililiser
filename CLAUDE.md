@@ -33,7 +33,10 @@ tools/
 - `cargo check --workspace` / `cargo clippy --workspace -- -D warnings`
 - `cargo test --workspace` (analysis + director tests run on any OS)
 - `cargo run -p osc-lab -- gen-fixtures` writes the synthetic fixtures (WAV + truth TOML) to target/lab/fixtures/
-- `cargo run -p osc-lab -- analyze <file.wav> --out target/lab/<name>` writes features.csv, events.csv and plots.png
+- `cargo run -p osc-lab -- import-labels testdata/annotations/<name>.txt --bpm 174 --genre dnb` converts an Audacity
+  label export to an annotation TOML (refuses to overwrite a hand-edited one without `--force`)
+- `cargo run -p osc-lab -- analyze <file.wav|flac> --out target/lab/<name> [--range 60..68]` writes features.csv,
+  events.csv, raw.csv (unnormalised internals: onset ODFs/thresholds, band dB, pitch) and plots.png (`--range` zooms the plot)
   (draws `<stem>.toml` beside the WAV or in testdata/annotations/ as a truth lane)
 - `cargo run -p osc-lab -- render <file.wav> --at 62.5 --out frame.png` (offline frame render)
 - `cargo run -p osc-app --release` (live, Windows only)

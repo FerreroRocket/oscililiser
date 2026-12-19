@@ -33,6 +33,7 @@ osc-render = { path = "crates/osc-render" }
 cpal = "0.18.2"
 wasapi = "0.28.0"
 hound = "3.5.1"
+claxon = "0.4.3"
 # dsp
 realfft = "3.5.1"
 # threads / ipc

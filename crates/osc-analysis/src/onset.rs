@@ -60,25 +60,30 @@ struct Stream {
     prev_thr: f32,
     /// Decaying recent peak, for masking.
     mask: f32,
+    /// Stream time of the first frame of the current run of non-zero detection values.
+    rise_start: f64,
     last_onset: f64,
     strength: Normaliser,
 }
 
 impl Stream {
-    /// median + max(k·MAD, rel·median) of the history; ∞ until there are a few values.
-    fn statistical_threshold(&mut self, k: f32, rel: f32) -> f32 {
+    /// max(median + max(k·MAD, rel·median), mean_ratio·mean) of the history; ∞ until there are a
+    /// few values. The mean term matters on dense music: a rectified flux is zero most frames, so
+    /// median and MAD collapse to 0 while a moving bassline keeps producing small peaks.
+    fn statistical_threshold(&mut self, k: f32, rel: f32, mean_ratio: f32) -> f32 {
         let n = self.filled;
         if n < 3 {
             return f32::INFINITY;
         }
         let s = &mut self.scratch[..n];
         s.copy_from_slice(&self.history[..n]);
+        let mean = s.iter().sum::<f32>() / n as f32;
         let median = *s.select_nth_unstable_by(n / 2, f32::total_cmp).1;
         for x in s.iter_mut() {
             *x = (*x - median).abs();
         }
         let mad = *s.select_nth_unstable_by(n / 2, f32::total_cmp).1;
-        median + (k * mad).max(rel * median)
+        (median + (k * mad).max(rel * median)).max(mean_ratio * mean)
     }
 
     fn learn(&mut self, x: f32) {
@@ -92,6 +97,22 @@ impl Stream {
         ((x - thr) / (self.strength.hi() - thr).max(1e-6)).clamp(0.0, 1.0)
     }
 }
+
+/// A sub/bass group counts as rising for the kick's breadth when its log level rose by more than
+/// this in one hop (≈1 dB at full level). A kick lifts the whole low end at once; a bass note lifts
+/// only the groups around its partials.
+const KICK_GROUP_RISE: f32 = 0.1;
+
+/// A sub/bass group has headroom for the kick's breadth when it sits this far below its recent peak.
+/// Log-level units (≈3 dB at full level).
+const KICK_HEADROOM: f32 = 0.35;
+
+/// The recent peak falls by `KICK_HEADROOM` over this long. Seconds.
+const KICK_PEAK_HOLD_S: f64 = 0.25;
+
+/// A kick is dated from the start of its rise when that is at most this long before its peak.
+/// Seconds.
+const KICK_MAX_BACKDATE_S: f64 = 0.06;
 
 /// Stream index (priority order) of an onset kind.
 pub(crate) fn stream_index(kind: EventKind) -> usize {
@@ -119,6 +140,9 @@ pub(crate) struct Onset {
 
 pub(crate) struct OnsetDetector {
     prev_group_level: Vec<f32>,
+    /// Recent peak of each group's log level, decaying by `peak_decay` per hop (kick breadth).
+    group_peak: Vec<f32>,
+    peak_decay: f32,
     prev_band_power: [f32; NUM_BANDS],
     band_flux: [f32; NUM_BANDS],
     /// Group counts of the presence and air bands (hat stream weights).
@@ -161,6 +185,7 @@ impl OnsetDetector {
             prev2: 0.0,
             prev_thr: f32::INFINITY,
             mask: 0.0,
+            rise_start: 0.0,
             last_onset: f64::NEG_INFINITY,
             strength: Normaliser::new(
                 strength_hops,
@@ -175,6 +200,8 @@ impl OnsetDetector {
         let count = |b: Band| spec.groups.iter().filter(|g| g.0 == b as usize).count() as f32;
         OnsetDetector {
             prev_group_level: vec![0.0; spec.groups.len()],
+            group_peak: vec![0.0; spec.groups.len()],
+            peak_decay: KICK_HEADROOM * (hop_s / KICK_PEAK_HOLD_S) as f32,
             prev_band_power: [0.0; NUM_BANDS],
             band_flux: [0.0; NUM_BANDS],
             hat_groups: (count(Band::Presence), count(Band::Air)),
@@ -197,14 +224,27 @@ impl OnsetDetector {
     fn detection_functions(&mut self, spec: &Spectrum) -> ([f32; 4], [f32; 4]) {
         let mut sum = [0.0f32; NUM_BANDS];
         let mut count = [0usize; NUM_BANDS];
-        for ((&(band, _, _), &lvl), prev) in spec
+        // Of the sub+bass groups that had headroom (sat below their recent peak, or rose), how many
+        // rose by more than `KICK_GROUP_RISE` this frame. Groups held up by a sustained tone can't
+        // rise and don't count against a kick.
+        let (mut low_rose, mut low_groups) = (0usize, 0usize);
+        for (((&(band, _, _), &lvl), prev), peak) in spec
             .groups
             .iter()
             .zip(&spec.group_level)
             .zip(&mut self.prev_group_level)
+            .zip(&mut self.group_peak)
         {
             sum[band] += (lvl - *prev).max(0.0);
             count[band] += 1;
+            if band <= Band::Bass as usize {
+                let rose = lvl - *prev > KICK_GROUP_RISE;
+                if rose || *prev < *peak - KICK_HEADROOM {
+                    low_groups += 1;
+                    low_rose += usize::from(rose);
+                }
+            }
+            *peak = lvl.max(*peak - self.peak_decay);
             *prev = lvl;
         }
         for ((f, s), c) in self.band_flux.iter_mut().zip(sum).zip(count) {
@@ -232,7 +272,11 @@ impl OnsetDetector {
             power[Band::Bass as usize],
             self.prev_band_power[Band::Bass as usize],
         );
-        let kick = (level(bass) - level(prev_bass)).max(0.0) * share(&[Band::Sub, Band::Bass]);
+        let breadth = low_rose as f32 / low_groups.max(1) as f32;
+        let kick = (level(bass) - level(prev_bass)).max(0.0)
+            * share(&[Band::Sub, Band::Bass])
+            * breadth
+            * breadth;
         let snare_share = share(&[Band::LowMid, Band::HighMid]);
         let hat_share = share(&[Band::Presence, Band::Air]).sqrt();
         self.prev_band_power = power;
@@ -286,7 +330,7 @@ impl OnsetDetector {
         for (i, st) in self.streams.iter_mut().enumerate() {
             st.mask *= self.mask_decay;
             thr[i] = st
-                .statistical_threshold(c.threshold_k, c.threshold_rel)
+                .statistical_threshold(c.threshold_k, c.threshold_rel, c.threshold_mean_ratio)
                 .max(c.flux_floor)
                 .max(c.min_peak_ratio * st.strength.hi())
                 .max(c.mask_ratio * st.mask);
@@ -310,11 +354,21 @@ impl OnsetDetector {
                 continue;
             }
             st.last_onset = prev_time;
+            // A kick's low end builds over tens of ms after its click, so its flux peaks late:
+            // date it from the start of its rise (bounded). On modern productions the rise itself
+            // still trails the click by ~10–25 ms; dating from the broadband rise instead picks up
+            // the hat or snare just before the kick in busy patterns, so that is left to the
+            // beat clock (Phase 3).
+            let time = if i == 0 && prev_time - st.rise_start <= KICK_MAX_BACKDATE_S {
+                st.rise_start
+            } else {
+                prev_time
+            };
             let prev_dom = self.dominance[((n - 1) % ring) as usize][i];
             self.pending.push(Pending {
                 stream: i,
                 frame: n - 1,
-                time: prev_time,
+                time,
                 strength: st.strength_of(st.prev, st.prev_thr).max(0.05),
                 dominance: prev_dom,
             });
@@ -350,6 +404,9 @@ impl OnsetDetector {
         });
 
         for (i, st) in self.streams.iter_mut().enumerate() {
+            if odf[i] > 0.0 && st.prev <= 0.0 {
+                st.rise_start = time;
+            }
             st.prev2 = st.prev;
             st.prev = odf[i];
             st.prev_thr = thr[i];

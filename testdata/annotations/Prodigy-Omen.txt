@@ -1,0 +1,33 @@
+0.208333	0.208333	opens with stong vocal track
+1.625000	1.625000	vocals are distorted into artificial sound loop
+3.625000	3.625000	Break, iconic beat plays
+9.958333	9.958333	thumping bassy beat introduced, iconic beat stays underneath it
+16.500000	16.500000	hickup in flow
+17.375000	17.375000	resumes
+23.750000	23.750000	strange zigzag decreasing tone sound effect
+29.416667	29.416667	vocal from beginning
+36.291667	36.291667	decreasing bass tone sound
+37.958333	37.958333	breakdown, most stripped away
+44.791667	44.791667	strong vocals come in
+54.625000	54.625000	main beat returns but building up
+58.625000	58.625000	iconic electronic laser like  beat plays underneath
+64.541667	64.541667	hickup
+65.500000	65.500000	resumes
+89.458333	89.458333	decreasing bass tone again
+96.295247	96.295247	decreasing bass tone again
+99.789634	99.789634	breakdown, most of song stripped away
+103.081300	103.081300	interuption beat
+106.539634	106.539634	strong vocals come in, over a broken jittery beat, chime beat after vocal beat ends
+118.497967	118.497967	increasing pitch buildup tones
+119.331300	119.331300	hickup
+120.164634	120.164634	flowing electronic beat
+130.419960	130.419960	main beat buildup return again
+133.979363	133.979363	iconic electronic laser like beat underneath
+139.907555	139.907555	hickup
+140.782555	140.782555	resumes
+152.865889	152.865889	decreasing bass tone
+161.365889	161.365889	beat stripped away, leaving simple vocal loop
+164.324222	164.324222	beat returns
+170.824222	170.824222	hickup
+171.657555	171.657555	resumes
+178.490889	178.490889	everything stripped away apart from chime beat

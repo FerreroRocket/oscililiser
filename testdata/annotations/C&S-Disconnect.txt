@@ -1,0 +1,9 @@
+22.342472	22.342472	Vocals double up, buildup to beat drop
+32.415693	32.415693	beat drop
+44.206521	44.206521	Start of second drop buildup
+55.310432	55.310432	Main beat drop, flowing beat start
+77.333333	77.333333	flowing beat stop
+82.513733	82.513733	flowing beat start
+92.164402	92.164402	buildup to drop start
+103.740252	103.740252	flowing beat stops
+106.954335	106.954335	beat drop, flowing drums start

@@ -1,0 +1,184 @@
+# The Prodigy – Omen
+# Built from your Audacity labels (original labels kept at the bottom).
+# BPM: Measured 140.01 from the file; matches published 139-140.
+# jitter/flow/harshness ratings are Claude's first guesses from your label notes. Check and adjust them.
+# first_downbeat_s is left out: it needs checking by ear.
+
+file = "Prodigy-Omen.wav"
+title = "The Prodigy – Omen"
+genre = "breakbeat"
+bpm = 140.0
+half_time = false
+drops = [58.63, 133.98]
+
+[[breakdowns]]
+start_s = 37.96
+end_s = 54.63
+
+[[breakdowns]]
+start_s = 99.79
+end_s = 106.54
+
+[[breakdowns]]
+start_s = 161.37
+end_s = 164.32
+
+[[sections]]
+start_s = 0.00
+end_s = 9.96
+kind = "intro"
+jitter = 2
+flow = 2
+harshness = 3
+note = "vocal, vocal loop, iconic beat from 3.6"
+
+[[sections]]
+start_s = 9.96
+end_s = 37.96
+kind = "groove"
+jitter = 4
+flow = 2
+harshness = 4
+note = "thumping bass beat; hiccup 16.5; zigzag falling-tone sfx 23.8"
+
+[[sections]]
+start_s = 37.96
+end_s = 54.63
+kind = "breakdown"
+jitter = 1
+flow = 2
+harshness = 2
+note = "vocals 44.8"
+
+[[sections]]
+start_s = 54.63
+end_s = 58.63
+kind = "build_up"
+jitter = 3
+flow = 2
+harshness = 3
+note = "main beat returns, building"
+
+[[sections]]
+start_s = 58.63
+end_s = 99.79
+kind = "drop"
+jitter = 4
+flow = 2
+harshness = 5
+note = "laser-like beat; hiccup 64.5; falling bass tones 89.5/96.3"
+
+[[sections]]
+start_s = 99.79
+end_s = 106.54
+kind = "breakdown"
+jitter = 2
+flow = 1
+harshness = 2
+note = "interruption beat 103.1"
+
+[[sections]]
+start_s = 106.54
+end_s = 118.50
+kind = "groove"
+jitter = 5
+flow = 1
+harshness = 3
+note = "vocals over broken jittery beat, chime"
+
+[[sections]]
+start_s = 118.50
+end_s = 120.16
+kind = "build_up"
+jitter = 3
+flow = 2
+harshness = 3
+note = "rising pitch tones"
+
+[[sections]]
+start_s = 120.16
+end_s = 130.42
+kind = "groove"
+jitter = 2
+flow = 4
+harshness = 3
+note = "flowing electronic beat"
+
+[[sections]]
+start_s = 130.42
+end_s = 133.98
+kind = "build_up"
+jitter = 3
+flow = 2
+harshness = 3
+
+[[sections]]
+start_s = 133.98
+end_s = 161.37
+kind = "drop"
+jitter = 4
+flow = 2
+harshness = 5
+note = "laser beat; hiccup 139.9; falling bass 152.9"
+
+[[sections]]
+start_s = 161.37
+end_s = 164.32
+kind = "breakdown"
+jitter = 1
+flow = 2
+harshness = 2
+note = "vocal loop only"
+
+[[sections]]
+start_s = 164.32
+end_s = 178.49
+kind = "groove"
+jitter = 4
+flow = 2
+harshness = 4
+note = "hiccup 170.8"
+
+[[sections]]
+start_s = 178.49
+end_s = 194.03
+kind = "outro"
+jitter = 1
+flow = 2
+harshness = 1
+note = "chime only"
+
+# ---- Original labels (time s | your note) ----
+#     0.21 | opens with stong vocal track
+#     1.62 | vocals are distorted into artificial sound loop
+#     3.62 | Break, iconic beat plays
+#     9.96 | thumping bassy beat introduced, iconic beat stays underneath it
+#    16.50 | hickup in flow
+#    17.38 | resumes
+#    23.75 | strange zigzag decreasing tone sound effect
+#    29.42 | vocal from beginning
+#    36.29 | decreasing bass tone sound
+#    37.96 | breakdown, most stripped away
+#    44.79 | strong vocals come in
+#    54.62 | main beat returns but building up
+#    58.62 | iconic electronic laser like  beat plays underneath
+#    64.54 | hickup
+#    65.50 | resumes
+#    89.46 | decreasing bass tone again
+#    96.30 | decreasing bass tone again
+#    99.79 | breakdown, most of song stripped away
+#   103.08 | interuption beat
+#   106.54 | strong vocals come in, over a broken jittery beat, chime beat after vocal beat ends
+#   118.50 | increasing pitch buildup tones
+#   119.33 | hickup
+#   120.16 | flowing electronic beat
+#   130.42 | main beat buildup return again
+#   133.98 | iconic electronic laser like beat underneath
+#   139.91 | hickup
+#   140.78 | resumes
+#   152.87 | decreasing bass tone
+#   161.37 | beat stripped away, leaving simple vocal loop
+#   164.32 | beat returns
+#   170.82 | hickup
+#   171.66 | resumes
+#   178.49 | everything stripped away apart from chime beat

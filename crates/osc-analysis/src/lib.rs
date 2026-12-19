@@ -115,7 +115,13 @@ impl Analyzer {
         assert!(sample_rate > 0, "sample rate must be positive");
         let a = &config.analysis;
         let n = &a.normalisation;
-        let hop = a.hop_size.max(1);
+        // Sizes in config are for 48 kHz. Scale them by the power of two nearest sr/48 kHz, so the
+        // window and frame rate stay roughly constant in time (at 96 kHz a 2048 window would be
+        // one sub-bass period long and the bass level would ripple with the waveform's phase).
+        let scale = size_scale(sample_rate);
+        let sized = |n: usize| ((n as f64 * scale).round() as usize).max(1);
+        let (fft_size, bass_fft_size) = (sized(a.fft_size), sized(a.bass_fft_size));
+        let hop = sized(a.hop_size);
         let hop_s = hop as f64 / f64::from(sample_rate);
         let hops_per_s = (1.0 / hop_s) as f32;
         let window_hops = (n.window_s * hops_per_s).round() as usize;
@@ -154,19 +160,19 @@ impl Analyzer {
         let mut planner = realfft::RealFftPlanner::new();
         let spectrum = spectrum::Spectrum::new(
             &mut planner,
-            a.fft_size,
+            fft_size,
             sample_rate,
             &a.band_edges_hz,
             a.onset.compression,
         );
         let pitch = pitch::SubPitch::new(
             &mut planner,
-            a.bass_fft_size,
+            bass_fft_size,
             sample_rate,
             &a.sub_pitch,
             n.floor_db,
         );
-        let fft_hops = (a.fft_size / hop).max(1);
+        let fft_hops = (fft_size / hop).max(1);
         Analyzer {
             sample_rate,
             hop,
@@ -180,14 +186,14 @@ impl Analyzer {
                 sample_rate: sample_rate as f32,
                 ..Waveform::default()
             }),
-            mid: Ring::new(a.fft_size.max(a.bass_fft_size)),
+            mid: Ring::new(fft_size.max(bass_fft_size)),
             loudness: loudness::Loudness::new(sample_rate, hop, a.loudness_window_s),
             onset: onset::OnsetDetector::new(&spectrum, hop_s, &a.onset, n),
             onset_reference_lufs: a.onset.reference_lufs,
             span_db: n.span_db,
             onset_max_gain_db: a.onset.max_gain_db,
             onset_delay_s: ONSET_DELAY_FRACTION
-                .map(|f| f * a.fft_size as f64 / f64::from(sample_rate)),
+                .map(|f| f * fft_size as f64 / f64::from(sample_rate)),
             spectrum,
             pitch,
             pitch_every: a.bass_fft_every.max(1),
@@ -406,11 +412,17 @@ impl Analyzer {
     }
 }
 
+/// Factor applied to the configured FFT and hop sizes (which are for 48 kHz): the power of two
+/// nearest `sample_rate / 48 000` in log terms, so 44.1/48 kHz → 1, 88.2/96 kHz → 2, 192 kHz → 4.
+fn size_scale(sample_rate: u32) -> f64 {
+    2f64.powi((f64::from(sample_rate) / 48_000.0).log2().round() as i32)
+}
+
 /// Each stream's flux peaks when the attack has travelled this fraction of the FFT window into it
 /// (kick, snare, hat, other). Measured as the mean detection offset on the synthetic fixtures (2048-point
 /// window at 48 kHz: 10.8, 15.7, 17.9 and 11.7 ms) and checked by `tests/fixtures.rs`. Event times
 /// subtract it, so they mark the musical onset. This is a calibration of the detector, not a feel knob.
-const ONSET_DELAY_FRACTION: [f64; 4] = [0.253, 0.368, 0.419, 0.274];
+const ONSET_DELAY_FRACTION: [f64; 4] = [0.143, 0.368, 0.419, 0.274];
 
 #[cfg(test)]
 mod tests {

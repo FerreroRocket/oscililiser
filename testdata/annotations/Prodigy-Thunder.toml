@@ -1,0 +1,178 @@
+# The Prodigy – Thunder
+# Built from your Audacity labels (original labels kept at the bottom).
+# BPM: Measured 133.99 from the file; matches published 134 (one site says 130).
+# jitter/flow/harshness ratings are Claude's first guesses from your label notes. Check and adjust them.
+# first_downbeat_s is left out: it needs checking by ear.
+
+file = "Prodigy-Thunder.flac"
+title = "The Prodigy – Thunder"
+genre = "breakbeat"
+bpm = 134.0
+half_time = false
+drops = [86.32, 114.98, 215.33]
+
+[[breakdowns]]
+start_s = 21.00
+end_s = 36.13
+
+[[breakdowns]]
+start_s = 65.19
+end_s = 86.32
+
+[[breakdowns]]
+start_s = 112.94
+end_s = 114.98
+
+[[breakdowns]]
+start_s = 170.64
+end_s = 172.22
+
+[[sections]]
+start_s = 0.00
+end_s = 21.00
+kind = "intro"
+jitter = 3
+flow = 3
+harshness = 3
+note = "strong bassy beat, rising tension"
+
+[[sections]]
+start_s = 21.00
+end_s = 36.13
+kind = "breakdown"
+jitter = 1
+flow = 3
+harshness = 1
+note = "power-down, vocal sample"
+
+[[sections]]
+start_s = 36.13
+end_s = 65.19
+kind = "groove"
+jitter = 3
+flow = 3
+harshness = 3
+note = "hiccup 50.4; bell lead 63.9"
+
+[[sections]]
+start_s = 65.19
+end_s = 86.32
+kind = "breakdown"
+jitter = 2
+flow = 4
+harshness = 2
+note = "throbbing bass; fast drum loop lead 85.2"
+
+[[sections]]
+start_s = 86.32
+end_s = 112.94
+kind = "drop"
+jitter = 3
+flow = 3
+harshness = 3
+
+[[sections]]
+start_s = 112.94
+end_s = 114.98
+kind = "breakdown"
+jitter = 1
+flow = 2
+harshness = 2
+
+[[sections]]
+start_s = 114.98
+end_s = 141.83
+kind = "drop"
+jitter = 3
+flow = 3
+harshness = 5
+note = "harsher"
+
+[[sections]]
+start_s = 141.83
+end_s = 143.70
+kind = "groove"
+jitter = 5
+flow = 1
+harshness = 4
+note = "glitchy loops"
+
+[[sections]]
+start_s = 143.70
+end_s = 170.64
+kind = "groove"
+jitter = 3
+flow = 3
+harshness = 3
+note = "original bass, less harsh"
+
+[[sections]]
+start_s = 170.64
+end_s = 172.22
+kind = "breakdown"
+jitter = 2
+flow = 2
+harshness = 4
+note = "harsh screech 171.3"
+
+[[sections]]
+start_s = 172.22
+end_s = 200.87
+kind = "groove"
+jitter = 2
+flow = 4
+harshness = 3
+note = "throbbing bass + melody"
+
+[[sections]]
+start_s = 200.87
+end_s = 215.33
+kind = "build_up"
+jitter = 3
+flow = 3
+harshness = 3
+note = "sample + melody; fast drum loop 214.3"
+
+[[sections]]
+start_s = 215.33
+end_s = 243.96
+kind = "drop"
+jitter = 3
+flow = 3
+harshness = 3
+
+[[sections]]
+start_s = 243.96
+end_s = 249.49
+kind = "outro"
+jitter = 1
+flow = 2
+harshness = 1
+note = "quiet remnant"
+
+# ---- Original labels (time s | your note) ----
+#     1.92 | opens with strong bassy beat, increasing tension background sound
+#    21.00 | power down sound, beat stops
+#    21.75 | main vocal sample
+#    33.42 | vocal sample starts to loop and blend
+#    36.12 | blends into drum beat
+#    50.42 | hickup
+#    63.92 | bell sound lead
+#    65.19 | leads into stripped down version without more of a throbbing rather than thumping bass
+#    70.07 | melody lead to sample
+#    71.98 | main vocal sample
+#    83.98 | vocal sample loop and blend
+#    85.23 | fast drum loop lead
+#    86.32 | main bass starts again over vocal sample
+#   112.94 | break in main bass beat
+#   114.98 | resumes sounding harsher
+#   141.83 | glitchy sounding loops
+#   143.70 | back to original bass beat (less harsh) over the main vocal sample
+#   170.64 | breakdown
+#   171.30 | sudden harsh screeching sound
+#   172.22 | something reminiscant of original beat plays, with more throbbing bass and a melody
+#   200.87 | main sample plays with melody ontop
+#   212.71 | looping sample
+#   214.29 | fast drum loop
+#   215.33 | bask to main bass with sample still beneath
+#   243.96 | single channal very quiet remenant of one of the drops

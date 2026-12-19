@@ -1,0 +1,212 @@
+# The Prodigy – Out of Space
+# Built from your Audacity labels (original labels kept at the bottom).
+# BPM: Measured 147.09 from the file; matches published 147.
+# jitter/flow/harshness ratings are Claude's first guesses from your label notes. Check and adjust them.
+# first_downbeat_s is left out: it needs checking by ear.
+
+file = "Prodigy-OutofSpace.wav"
+title = "The Prodigy – Out of Space"
+genre = "rave"
+bpm = 147.1
+half_time = false
+drops = [81.83, 121.00, 215.68, 280.70]
+
+[[breakdowns]]
+start_s = 52.51
+end_s = 55.09
+
+[[breakdowns]]
+start_s = 107.96
+end_s = 121.00
+
+[[breakdowns]]
+start_s = 145.89
+end_s = 166.77
+
+[[breakdowns]]
+start_s = 186.31
+end_s = 188.18
+
+[[breakdowns]]
+start_s = 253.15
+end_s = 280.70
+
+[[sections]]
+start_s = 0.00
+end_s = 26.43
+kind = "intro"
+jitter = 1
+flow = 4
+harshness = 1
+note = "majestic pad building; scratch 12.3; chime melody 13.4"
+
+[[sections]]
+start_s = 26.43
+end_s = 52.51
+kind = "groove"
+jitter = 3
+flow = 3
+harshness = 2
+note = "main beat over chime; layer 39.3"
+
+[[sections]]
+start_s = 52.51
+end_s = 55.09
+kind = "breakdown"
+jitter = 1
+flow = 3
+harshness = 1
+note = "beat stops; boing 54.1"
+
+[[sections]]
+start_s = 55.09
+end_s = 81.83
+kind = "groove"
+jitter = 4
+flow = 2
+harshness = 3
+note = "vocal sample + distorted beat; layer 68.7"
+
+[[sections]]
+start_s = 81.83
+end_s = 107.96
+kind = "drop"
+jitter = 4
+flow = 3
+harshness = 3
+note = "main beat after scratch"
+
+[[sections]]
+start_s = 107.96
+end_s = 121.00
+kind = "breakdown"
+jitter = 2
+flow = 3
+harshness = 2
+note = "vocal hook; squeaky beat 114.8"
+
+[[sections]]
+start_s = 121.00
+end_s = 145.89
+kind = "drop"
+jitter = 4
+flow = 3
+harshness = 3
+note = "hiccup/scratch 132.4"
+
+[[sections]]
+start_s = 145.89
+end_s = 166.77
+kind = "breakdown"
+jitter = 2
+flow = 4
+harshness = 2
+note = "majestic + chime; scratches; horn loop 160.1"
+
+[[sections]]
+start_s = 166.77
+end_s = 186.31
+kind = "groove"
+jitter = 3
+flow = 3
+harshness = 3
+note = "beat drops out 173.3-179.8"
+
+[[sections]]
+start_s = 186.31
+end_s = 188.18
+kind = "breakdown"
+jitter = 1
+flow = 4
+harshness = 1
+
+[[sections]]
+start_s = 188.18
+end_s = 215.68
+kind = "groove"
+jitter = 4
+flow = 2
+harshness = 3
+note = "vocal sample + distorted beat; layer 202.7"
+
+[[sections]]
+start_s = 215.68
+end_s = 253.15
+kind = "drop"
+jitter = 4
+flow = 3
+harshness = 3
+note = "squeaky loop 228.9; hiccup 247.1, boing 248.0"
+
+[[sections]]
+start_s = 253.15
+end_s = 280.70
+kind = "breakdown"
+jitter = 2
+flow = 3
+harshness = 2
+note = "hook; partial beat 254.9; intermittent kick from 267.7"
+
+[[sections]]
+start_s = 280.70
+end_s = 293.91
+kind = "drop"
+jitter = 4
+flow = 3
+harshness = 3
+
+[[sections]]
+start_s = 293.91
+end_s = 302.11
+kind = "outro"
+jitter = 1
+flow = 3
+harshness = 2
+note = "hook only; bass noise 297.3"
+
+# ---- Original labels (time s | your note) ----
+#     0.72 | smooth madjectic sound, building in tension
+#    12.30 | dj disk scratch sound
+#    13.43 | iconic chime melody
+#    24.68 | vocal hook
+#    26.43 | main beat starts over iconic chime melody
+#    39.34 | another layer is added, more tension
+#    52.51 | beat stops, leaving residual madjestic sound
+#    54.05 | goofy boing sound
+#    55.09 | main vocal sample with distorted beat
+#    68.72 | layer of beat increasing intensity added, along with madjestic sound
+#    80.25 | dj disk scratch
+#    81.83 | main beat resumes over vocal sample
+#    95.00 | another layer of tension
+#   107.96 | breakdown, vocal hook
+#   114.79 | sqeeky electronic beat added
+#   121.00 | main beat resumes
+#   132.37 | hickup, dj disk scratch
+#   133.92 | resumes
+#   134.00 | iconic chime melody comes back
+#   145.89 | breakdown, most stripped away
+#   147.10 | madjectic sound and iconic chime melody resume
+#   153.44 | dj disk scratch (there are others which arent labeled)
+#   158.23 | dj disk scratch
+#   160.14 | looped horn noise layer added
+#   166.77 | main beat
+#   173.26 | main beat removed, back to horn nouse, chime melody and madjestic noise
+#   179.81 | main beat resumes
+#   186.31 | all stripped excspt madjestic noise
+#   188.18 | main vocal sample with distorted beat
+#   202.68 | layer added to increase intensity
+#   214.14 | dj disk scratch
+#   215.68 | main beat resumes over vocal sample
+#   228.93 | small squeeky repeat beat introduced
+#   240.35 | main vocal sample ends
+#   241.76 | vocal hook
+#   247.10 | hickup
+#   247.99 | goofy boing sound to resume main beat+ squeeky beat
+#   253.15 | breakdown
+#   253.74 | vocal hook
+#   254.86 | some of main beat returns + continued vocal hook
+#   266.07 | breakdown
+#   267.67 | madjestic sounds + synth melody + intermittant bass drum
+#   280.70 | main beat resumes
+#   293.91 | song stripped to only vocal hook again
+#   297.27 | repeat bass noise

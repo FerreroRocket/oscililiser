@@ -1,0 +1,45 @@
+0.719272	0.719272	smooth madjectic sound, building in tension
+12.302605	12.302605	dj disk scratch sound
+13.427605	13.427605	iconic chime melody
+24.677605	24.677605	vocal hook
+26.427605	26.427605	main beat starts over iconic chime melody
+39.344272	39.344272	another layer is added, more tension
+52.510939	52.510939	beat stops, leaving residual madjestic sound
+54.052605	54.052605	goofy boing sound
+55.094272	55.094272	main vocal sample with distorted beat
+68.719272	68.719272	layer of beat increasing intensity added, along with madjestic sound
+80.248876	80.248876	dj disk scratch
+81.832209	81.832209	main beat resumes over vocal sample
+94.998876	94.998876	another layer of tension
+107.957209	107.957209	breakdown, vocal hook
+114.790543	114.790543	sqeeky electronic beat added
+120.998876	120.998876	main beat resumes
+132.373876	132.373876	hickup, dj disk scratch
+133.915543	133.915543	resumes
+133.998876	133.998876	iconic chime melody comes back
+145.894630	145.894630	breakdown, most stripped away
+147.102963	147.102963	madjectic sound and iconic chime melody resume
+153.436296	153.436296	dj disk scratch (there are others which arent labeled)
+158.227963	158.227963	dj disk scratch
+160.144630	160.144630	looped horn noise layer added
+166.769630	166.769630	main beat
+173.264144	173.264144	main beat removed, back to horn nouse, chime melody and madjestic noise
+179.805810	179.805810	main beat resumes
+186.305810	186.305810	all stripped excspt madjestic noise
+188.180810	188.180810	main vocal sample with distorted beat
+202.680810	202.680810	layer added to increase intensity
+214.139144	214.139144	dj disk scratch
+215.680810	215.680810	main beat resumes over vocal sample
+228.930810	228.930810	small squeeky repeat beat introduced
+240.347477	240.347477	main vocal sample ends
+241.764144	241.764144	vocal hook
+247.097477	247.097477	hickup
+247.987558	247.987558	goofy boing sound to resume main beat+ squeeky beat
+253.154225	253.154225	breakdown
+253.737558	253.737558	vocal hook
+254.862558	254.862558	some of main beat returns + continued vocal hook
+266.070892	266.070892	breakdown
+267.673609	267.673609	madjestic sounds + synth melody + intermittant bass drum
+280.701750	280.701750	main beat resumes
+293.910083	293.910083	song stripped to only vocal hook again
+297.274331	297.274331	repeat bass noise

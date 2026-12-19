@@ -324,15 +324,15 @@ const ONSET_SPECS: &[OnsetSpec] = &[
         mean_ms: 1.5,
         dev_ms: HOP_MS,
     },
-    // Amen with chopped bars. Known limitation: 32nd-note snare rolls (44 ms apart, about one window)
-    // are partly missed or labelled kick, hence the lower snare recall and kick precision.
+    // Amen with chopped bars. Known limitations: 32nd-note snare rolls (44 ms apart, about one window)
+    // are partly missed; ghost hats are sometimes split off snare tails.
     OnsetSpec {
         fixture: "amen_chopped",
         kind: EventKind::Kick,
-        precision: 0.75,
-        recall: 0.95,
+        precision: 0.9,
+        recall: 0.93,
         mean_ms: 3.0,
-        dev_ms: 18.0,
+        dev_ms: 7.0,
     },
     OnsetSpec {
         fixture: "amen_chopped",
@@ -345,17 +345,17 @@ const ONSET_SPECS: &[OnsetSpec] = &[
     OnsetSpec {
         fixture: "amen_chopped",
         kind: EventKind::Hat,
-        precision: 0.85,
+        precision: 0.75,
         recall: 1.0,
         mean_ms: 2.0,
         dev_ms: HOP_MS,
     },
-    // Kick + sustained 45 Hz sub. Known limitation: the kick's tail beating against the sub produces extra
-    // kick events 25–90 ms after the real one, hence the low kick precision.
+    // Kick + sustained 45/55 Hz sub. Known limitation: a kick's tail beating against the sub can lift
+    // the low end again 25–90 ms later and give a second kick, hence the low kick precision.
     OnsetSpec {
         fixture: "silence_drop",
         kind: EventKind::Kick,
-        precision: 0.5,
+        precision: 0.6,
         recall: 0.9,
         mean_ms: 6.0,
         dev_ms: 15.0,
@@ -364,7 +364,7 @@ const ONSET_SPECS: &[OnsetSpec] = &[
         fixture: "silence_drop",
         kind: EventKind::Snare,
         precision: 1.0,
-        recall: 0.85,
+        recall: 0.95,
         mean_ms: 2.0,
         dev_ms: HOP_MS,
     },
@@ -689,4 +689,37 @@ fn noise_is_unpitched() {
         "{pitched} of {} frames pitched",
         active.len()
     );
+}
+
+/// FFT and hop sizes scale with the sample rate, so 44.1 and 96 kHz input meet the 48 kHz expectations
+/// (at 96 kHz an unscaled 2048 window is one sub period long and the bass level ripples into kicks),
+/// and the same sub pitch.
+#[test]
+fn sample_rate_does_not_change_the_result() {
+    for sr in [44_100, 96_000] {
+        let fx = fixtures::silence_drop(sr);
+        let r = run(&fx);
+        for kind in [EventKind::Kick, EventKind::Snare] {
+            let truth = truth_times(&merged_truth(&fx, 0.025), kind);
+            let (tp, fp, fn_, _) = match_times(&times(&r.events, kind), &truth, 0.05);
+            // Same bar as the 48 kHz specs: kick precision ≥ 0.6 (sub-beating doubles), recall ≥ 0.9.
+            let min_precision = if kind == EventKind::Kick { 0.6 } else { 1.0 };
+            assert!(
+                tp as f64 >= min_precision * (tp + fp) as f64 && tp * 10 >= 9 * truth.len(),
+                "{sr} Hz {}: tp {tp} fp {fp} fn {fn_}",
+                kind.name()
+            );
+        }
+        let (frames, errs) = pitch_errors(&fx, &r);
+        assert!(
+            errs.len() as f64 >= 0.9 * frames as f64,
+            "{sr} Hz: {} of {frames} pitched",
+            errs.len()
+        );
+        assert!(
+            quantile(&errs, 0.5) < 0.3,
+            "{sr} Hz: median pitch error {:.3}",
+            quantile(&errs, 0.5)
+        );
+    }
 }

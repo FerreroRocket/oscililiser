@@ -1,0 +1,38 @@
+0.666667	0.666667	kicks off with iconic beat, lights flashing along
+13.958333	13.958333	drum beat plays, almost introducing main beat
+15.291667	15.291667	main beat comes in
+26.208333	26.208333	distant wail getting louder, building up so something
+29.291667	29.291667	wail stops, hickup in beat
+40.791667	40.791667	distant wail again
+43.916667	43.916667	wail streight to main vocal hook
+44.958333	44.958333	hickup in beat
+47.166667	47.166667	double drum bash
+55.288095	55.288095	wail starts again
+58.746429	58.746429	wail stops, drum beat intro to vocals
+59.907540	59.907540	layers come away, melody plays followed by vocals
+74.282540	74.282540	different, harsher vocals, needing almost a flash for the start of each word
+81.657540	81.657540	harsher vocals again
+89.199206	89.199206	iconic beat again
+92.074206	92.074206	drum intro
+92.865873	92.865873	most of song stripped away, breakdown
+106.449206	106.449206	drum intro
+107.615873	107.615873	main beat resumes, this whole followring section is very similar to the last
+151.965079	151.965079	iconic beat again
+160.935714	160.935714	repeated whip sounds, they form a little loop with two other sounds, this is a loop which happens a lot throughout the song
+181.352381	181.352381	Tension increase as layer added + vocals
+209.185714	209.185714	drum intro to breakdown
+211.060714	211.060714	breakdown, most of song stripped away
+226.939683	226.939683	one of the main melodys gets louder as tension increases
+233.242857	233.242857	Impending sound effect
+248.367857	248.367857	impending sound effect again
+259.201190	259.201190	whip sound again
+262.617857	262.617857	iconic beat
+268.617857	268.617857	drum intro beat
+269.992857	269.992857	main beat resumes
+277.451190	277.451190	whip sound
+284.826190	284.826190	whip sound
+285.954365	285.954365	after whip sound 1
+287.119444	287.119444	after whip sound 2 (double symbol)
+299.577778	299.577778	harsher sound effect
+300.161111	300.161111	vocals again
+329.049206	329.049206	elements stripped away

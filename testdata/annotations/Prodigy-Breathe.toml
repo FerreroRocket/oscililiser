@@ -1,0 +1,157 @@
+# The Prodigy – Breathe
+# Built from your Audacity labels (original labels kept at the bottom).
+# BPM: Measured 130.01 from the file; matches published 130.
+# jitter/flow/harshness ratings are Claude's first guesses from your label notes. Check and adjust them.
+# first_downbeat_s is left out: it needs checking by ear.
+
+file = "Prodigy-Breathe.flac"
+title = "The Prodigy – Breathe"
+genre = "breakbeat"
+bpm = 130.0
+half_time = false
+drops = [107.62, 269.99]
+
+[[breakdowns]]
+start_s = 92.87
+end_s = 107.62
+
+[[breakdowns]]
+start_s = 211.06
+end_s = 226.94
+
+[[sections]]
+start_s = 0.00
+end_s = 15.29
+kind = "intro"
+jitter = 3
+flow = 2
+harshness = 3
+note = "iconic riff, lights flashing along"
+
+[[sections]]
+start_s = 15.29
+end_s = 59.91
+kind = "groove"
+jitter = 4
+flow = 2
+harshness = 4
+note = "main beat; wails, hiccups 29.3/45.0, double drum bash 47.2"
+
+[[sections]]
+start_s = 59.91
+end_s = 92.87
+kind = "groove"
+jitter = 3
+flow = 3
+harshness = 4
+note = "melody + vocals; harsher vocals 74.3/81.7 want a flash per word"
+
+[[sections]]
+start_s = 92.87
+end_s = 107.62
+kind = "breakdown"
+jitter = 1
+flow = 3
+harshness = 2
+
+[[sections]]
+start_s = 107.62
+end_s = 151.97
+kind = "drop"
+jitter = 4
+flow = 2
+harshness = 4
+note = "main beat resumes"
+
+[[sections]]
+start_s = 151.97
+end_s = 181.35
+kind = "groove"
+jitter = 4
+flow = 2
+harshness = 4
+note = "iconic riff; whip-sound loop from 160.9"
+
+[[sections]]
+start_s = 181.35
+end_s = 211.06
+kind = "build_up"
+jitter = 3
+flow = 3
+harshness = 4
+note = "layer + vocals add tension"
+
+[[sections]]
+start_s = 211.06
+end_s = 226.94
+kind = "breakdown"
+jitter = 1
+flow = 4
+harshness = 2
+
+[[sections]]
+start_s = 226.94
+end_s = 269.99
+kind = "build_up"
+jitter = 2
+flow = 3
+harshness = 3
+note = "melody rises; impending sfx 233.2/248.4; iconic riff 262.6"
+
+[[sections]]
+start_s = 269.99
+end_s = 329.05
+kind = "drop"
+jitter = 4
+flow = 2
+harshness = 4
+note = "whips 277.5/284.8, double cymbal 287.1, harsh sfx 299.6"
+
+[[sections]]
+start_s = 329.05
+end_s = 334.80
+kind = "outro"
+jitter = 1
+flow = 2
+harshness = 2
+note = "elements stripped"
+
+# ---- Original labels (time s | your note) ----
+#     0.67 | kicks off with iconic beat, lights flashing along
+#    13.96 | drum beat plays, almost introducing main beat
+#    15.29 | main beat comes in
+#    26.21 | distant wail getting louder, building up so something
+#    29.29 | wail stops, hickup in beat
+#    40.79 | distant wail again
+#    43.92 | wail streight to main vocal hook
+#    44.96 | hickup in beat
+#    47.17 | double drum bash
+#    55.29 | wail starts again
+#    58.75 | wail stops, drum beat intro to vocals
+#    59.91 | layers come away, melody plays followed by vocals
+#    74.28 | different, harsher vocals, needing almost a flash for the start of each word
+#    81.66 | harsher vocals again
+#    89.20 | iconic beat again
+#    92.07 | drum intro
+#    92.87 | most of song stripped away, breakdown
+#   106.45 | drum intro
+#   107.62 | main beat resumes, this whole followring section is very similar to the last
+#   151.97 | iconic beat again
+#   160.94 | repeated whip sounds, they form a little loop with two other sounds, this is a loop which happens a lot throughout the song
+#   181.35 | Tension increase as layer added + vocals
+#   209.19 | drum intro to breakdown
+#   211.06 | breakdown, most of song stripped away
+#   226.94 | one of the main melodys gets louder as tension increases
+#   233.24 | Impending sound effect
+#   248.37 | impending sound effect again
+#   259.20 | whip sound again
+#   262.62 | iconic beat
+#   268.62 | drum intro beat
+#   269.99 | main beat resumes
+#   277.45 | whip sound
+#   284.83 | whip sound
+#   285.95 | after whip sound 1
+#   287.12 | after whip sound 2 (double symbol)
+#   299.58 | harsher sound effect
+#   300.16 | vocals again
+#   329.05 | elements stripped away

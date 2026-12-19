@@ -1,0 +1,97 @@
+# Orbital – Halcyon
+# Built from your Audacity labels (original labels kept at the bottom).
+# BPM: Measured 128.01 from the file. Online figures vary 125-127, so this edit may be faster than the album version.
+# jitter/flow/harshness ratings are Claude's first guesses from your label notes. Check and adjust them.
+# first_downbeat_s is left out: it needs checking by ear.
+
+file = "Orbital-Halcyon.wav"
+title = "Orbital – Halcyon"
+genre = "techno"
+bpm = 128.0
+half_time = false
+drops = []
+
+[[breakdowns]]
+start_s = 105.40
+end_s = 135.40
+
+[[sections]]
+start_s = 0.00
+end_s = 15.13
+kind = "intro"
+jitter = 1
+flow = 5
+harshness = 1
+note = "no drums"
+
+[[sections]]
+start_s = 15.13
+end_s = 60.38
+kind = "groove"
+jitter = 2
+flow = 5
+harshness = 1
+note = "smooth, flowing; layers added 30.3 and 45.5"
+
+[[sections]]
+start_s = 60.38
+end_s = 105.40
+kind = "groove"
+jitter = 2
+flow = 5
+harshness = 1
+note = "another layer; 'peow peow' double-flash cues from 75.4"
+
+[[sections]]
+start_s = 105.40
+end_s = 135.40
+kind = "breakdown"
+jitter = 1
+flow = 5
+harshness = 1
+note = "elements stripped, drums stay"
+
+[[sections]]
+start_s = 135.40
+end_s = 195.44
+kind = "groove"
+jitter = 2
+flow = 5
+harshness = 2
+note = "layers return; mystical sound 150.4, fast tick 158.0"
+
+[[sections]]
+start_s = 195.44
+end_s = 211.12
+kind = "outro"
+jitter = 1
+flow = 5
+harshness = 1
+note = "layers removed"
+
+[[sections]]
+start_s = 211.12
+end_s = 232.83
+kind = "outro"
+jitter = 1
+flow = 5
+harshness = 1
+note = "vocals only"
+
+# ---- Original labels (time s | your note) ----
+#     1.38 | Initially there is no drum beat
+#    15.12 | Main beat starts, smooth and flowy
+#    30.29 | Another layer of drum beats is added making it a bit more intense, it is still gentle however
+#    45.46 | Another layer of sound making it more intense, still quite gentle
+#    60.38 | Another layer added, still a calm track
+#    75.42 | A peow peow repeat sound effect comes up, a gentle double flash on beat with the sound would work well for this
+#    82.80 | peow peow sound effect
+#    90.30 | peow peow sound effect
+#   105.40 | breakdown, many elements stripped away, drums stay
+#   120.40 | Peow peow sound effect (this repeats throughout the song, i have not labelled them all)
+#   135.40 | Peow peow followed by further instraments being layered into song again
+#   150.44 | A mystical sound  is layered in
+#   158.02 | Another layer added, more of a fast tick
+#   195.44 | some layers removed
+#   203.99 | peow peow followed by more layers removed
+#   211.12 | peow peow then all layers gone except vocals

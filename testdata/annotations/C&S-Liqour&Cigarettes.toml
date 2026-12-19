@@ -1,0 +1,138 @@
+# Chase & Status, Hedex, ArrDee – Liquor & Cigarettes
+# Built from your Audacity labels (original labels kept at the bottom).
+# BPM: Measured 175.00 from the file; online listings give the half-time 87–87.3.
+# jitter/flow/harshness ratings are Claude's first guesses from your label notes. Check and adjust them.
+# first_downbeat_s is left out: it needs checking by ear.
+
+file = "C&S-Liqour&Cigarettes.flac"
+title = "Chase & Status, Hedex, ArrDee – Liquor & Cigarettes"
+genre = "dnb"
+bpm = 175.0
+half_time = false
+drops = [44.15, 88.18, 142.99, 165.03]
+
+[[breakdowns]]
+start_s = 109.85
+end_s = 120.89
+
+[[sections]]
+start_s = 0.00
+end_s = 11.17
+kind = "intro"
+jitter = 1
+flow = 3
+harshness = 1
+
+[[sections]]
+start_s = 11.17
+end_s = 24.46
+kind = "groove"
+jitter = 2
+flow = 3
+harshness = 1
+note = "simple drumbeat"
+
+[[sections]]
+start_s = 24.46
+end_s = 44.15
+kind = "build_up"
+jitter = 3
+flow = 3
+harshness = 2
+note = "extra drum layer fades in at 32.4, starts to flow"
+
+[[sections]]
+start_s = 44.15
+end_s = 65.92
+kind = "drop"
+jitter = 5
+flow = 2
+harshness = 4
+note = "stripped impact, beat picks up 46.8; stop/starts 55.3-57.8; 'wop wop' laser cues"
+
+[[sections]]
+start_s = 65.92
+end_s = 71.58
+kind = "groove"
+jitter = 3
+flow = 4
+harshness = 2
+note = "smoother, less harsh"
+
+[[sections]]
+start_s = 71.58
+end_s = 88.18
+kind = "build_up"
+jitter = 3
+flow = 3
+harshness = 3
+note = "climax ~83.0"
+
+[[sections]]
+start_s = 88.18
+end_s = 109.85
+kind = "drop"
+jitter = 4
+flow = 3
+harshness = 4
+note = "stop + bass drop, beat resumes 90.7"
+
+[[sections]]
+start_s = 109.85
+end_s = 120.89
+kind = "breakdown"
+jitter = 1
+flow = 3
+harshness = 1
+note = "drums stripped"
+
+[[sections]]
+start_s = 120.89
+end_s = 142.99
+kind = "build_up"
+jitter = 3
+flow = 3
+harshness = 3
+note = "drums creep back"
+
+[[sections]]
+start_s = 142.99
+end_s = 165.03
+kind = "drop"
+jitter = 4
+flow = 3
+harshness = 4
+note = "bass resumes 145.6"
+
+[[sections]]
+start_s = 165.03
+end_s = 189.26
+kind = "drop"
+jitter = 4
+flow = 3
+harshness = 4
+note = "quick mini drop; nothing labelled after"
+
+# ---- Original labels (time s | your note) ----
+#    11.17 | Actual song starts, simple drumbeat begins
+#    24.46 | buildup starts
+#    32.38 | another layer of drum beats fades in, starting to flow
+#    44.15 | bass drop, repeated important sound effect with all else stripped away, big impact
+#    46.79 | Bass drop picks up beat, massive impact
+#    50.00 | repeated wop wop wop sound effect perfect for a wobbly spread of lasers
+#    52.75 | wop  wop wop sound again
+#    55.29 | beat stops
+#    56.06 | beat resumes unexpectedly
+#    57.47 | another stop
+#    57.81 | beat resumes
+#    60.95 | wop wop wop sound again (repeats throughout song)
+#    65.92 | Beat gets smoother and less harsh than before
+#    71.58 | tension encreases with background sound, build up
+#    83.03 | climax
+#    88.18 | Breakdown, bass drop
+#    90.72 | beat resumes
+#   109.85 | drum beat stripped away
+#   120.89 | drum beat slowly comes back, tension builds, buildup
+#   142.99 | breakdown bass drop
+#   145.62 | bass resumes
+#   165.03 | quick mini drop

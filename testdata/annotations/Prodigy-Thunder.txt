@@ -1,0 +1,25 @@
+1.916667	1.916667	opens with strong bassy beat, increasing tension background sound
+21.000000	21.000000	power down sound, beat stops
+21.750000	21.750000	main vocal sample
+33.416667	33.416667	vocal sample starts to loop and blend
+36.125000	36.125000	blends into drum beat
+50.416667	50.416667	hickup
+63.916667	63.916667	bell sound lead
+65.191673	65.191673	leads into stripped down version without more of a throbbing rather than thumping bass
+70.066673	70.066673	melody lead to sample
+71.983339	71.983339	main vocal sample
+83.983339	83.983339	vocal sample loop and blend
+85.233339	85.233339	fast drum loop lead
+86.316673	86.316673	main bass starts again over vocal sample
+112.939369	112.939369	break in main bass beat
+114.983339	114.983339	resumes sounding harsher
+141.829199	141.829199	glitchy sounding loops
+143.704199	143.704199	back to original bass beat (less harsh) over the main vocal sample
+170.638277	170.638277	breakdown
+171.304944	171.304944	sudden harsh screeching sound
+172.221611	172.221611	something reminiscant of original beat plays, with more throbbing bass and a melody
+200.870441	200.870441	main sample plays with melody ontop
+212.706747	212.706747	looping sample
+214.290080	214.290080	fast drum loop
+215.331747	215.331747	bask to main bass with sample still beneath
+243.956747	243.956747	single channal very quiet remenant of one of the drops

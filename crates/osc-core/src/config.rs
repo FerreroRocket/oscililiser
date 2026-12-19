@@ -138,6 +138,9 @@ pub struct OnsetConfig {
     /// The threshold is at least `median · (1 + threshold_rel)`: steady noise, whose averaged flux barely
     /// varies, must jump this far above its own level to count. Fraction ≥ 0.
     pub threshold_rel: f32,
+    /// The threshold is also at least this many times the window's mean detection value (dense
+    /// mixes, where median and MAD of the rectified flux are ≈0). Ratio.
+    pub threshold_mean_ratio: f32,
     /// Minimum time between two onsets of the same stream. Milliseconds.
     pub min_interval_ms: f32,
     /// λ in the log-magnitude compression `ln(1 + λ·|X|)` (|X| = 1 for a full-scale sine peak).

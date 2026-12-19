@@ -11,6 +11,7 @@ use anyhow::{Result, anyhow};
 use osc_core::{EventKind, Section};
 use plotters::coord::Shift;
 use plotters::prelude::*;
+use std::ops::Range;
 use std::path::Path;
 
 const WIDTH: u32 = 2400;
@@ -92,9 +93,16 @@ fn panels(columns: &[String]) -> Vec<Panel> {
 }
 
 /// Min/max decimation: at most two points per horizontal pixel, so transients survive.
+/// " (t0–t1 s)" when plotting a range.
+fn range_note(range: Option<&Range<f64>>) -> String {
+    range.map_or(String::new(), |r| {
+        format!(" (showing {:.1}–{:.1} s)", r.start, r.end)
+    })
+}
+
 fn decimate(
     points: impl Iterator<Item = (f64, f64)>,
-    t_max: f64,
+    x: &Range<f64>,
     buckets: usize,
 ) -> Vec<(f64, f64)> {
     let mut out = Vec::with_capacity(buckets * 2);
@@ -108,8 +116,9 @@ fn decimate(
             out.extend([hi, lo]);
         }
     };
-    for (t, y) in points.filter(|p| p.1.is_finite()) {
-        let b = ((t / t_max) * buckets as f64) as usize;
+    let span = x.end - x.start;
+    for (t, y) in points.filter(|p| p.1.is_finite() && x.contains(&p.0)) {
+        let b = (((t - x.start) / span) * buckets as f64) as usize;
         match &mut cur {
             Some((cb, lo, hi)) if *cb == b => {
                 if y < lo.1 {
@@ -139,7 +148,14 @@ fn font(size: u32) -> TextStyle<'static> {
 }
 
 /// Draw plots.png.
-pub fn plot(path: &Path, title: &str, run: &Run, ann: Option<&Annotation>) -> Result<()> {
+/// Plot `run` over `range` (seconds; default the whole run).
+pub fn plot(
+    path: &Path,
+    title: &str,
+    run: &Run,
+    ann: Option<&Annotation>,
+    range: Option<Range<f64>>,
+) -> Result<()> {
     let panels = panels(&run.columns);
     let lanes_h = EventKind::NAMES.len() as i32 * LANE_H + 16;
     let mut heights = vec![lanes_h];
@@ -155,12 +171,17 @@ pub fn plot(path: &Path, title: &str, run: &Run, ann: Option<&Annotation>) -> Re
     let (header, body) = root.split_vertically(HEADER_H);
     let subtitle = match ann {
         Some(a) => format!(
-            "{title}   ·   {:.1} s   ·   annotation: {} bpm {}",
+            "{title}   ·   {:.1} s{}   ·   annotation: {} bpm {}",
             run.duration,
+            range_note(range.as_ref()),
             a.file,
             a.bpm.map_or("–".into(), |b| b.to_string())
         ),
-        None => format!("{title}   ·   {:.1} s   ·   no annotation", run.duration),
+        None => format!(
+            "{title}   ·   {:.1} s{}   ·   no annotation",
+            run.duration,
+            range_note(range.as_ref())
+        ),
     };
     header
         .draw_text(&subtitle, &font(20), (12, 8))
@@ -174,7 +195,7 @@ pub fn plot(path: &Path, title: &str, run: &Run, ann: Option<&Annotation>) -> Re
     }
     let areas = body.split_by_breakpoints(&[] as &[i32], &breaks);
 
-    let dur = run.duration.max(1e-3);
+    let dur = range.clone().unwrap_or(0.0..run.duration.max(1e-3));
     let structural: Vec<(f64, EventKind)> = run
         .events
         .iter()
@@ -191,7 +212,7 @@ pub fn plot(path: &Path, title: &str, run: &Run, ann: Option<&Annotation>) -> Re
     lanes(
         &areas.next().unwrap(),
         "events (detected)",
-        dur,
+        &dur,
         &detected,
         &[],
     )?;
@@ -209,7 +230,7 @@ pub fn plot(path: &Path, title: &str, run: &Run, ann: Option<&Annotation>) -> Re
         lanes(
             &areas.next().unwrap(),
             "truth (annotation)",
-            dur,
+            &dur,
             &truth,
             &spans,
         )?;
@@ -218,7 +239,7 @@ pub fn plot(path: &Path, title: &str, run: &Run, ann: Option<&Annotation>) -> Re
     let t_idx = run.columns.iter().position(|c| c == "time").unwrap_or(0);
     let n = panels.len();
     for (k, (panel, area)) in panels.iter().zip(areas).enumerate() {
-        feature_panel(&area, panel, run, t_idx, dur, k + 1 == n, &structural)?;
+        feature_panel(&area, panel, run, t_idx, &dur, k + 1 == n, &structural)?;
     }
     root.present().map_err(|e| anyhow!("{e}"))?;
     Ok(())
@@ -227,7 +248,7 @@ pub fn plot(path: &Path, title: &str, run: &Run, ann: Option<&Annotation>) -> Re
 fn lanes(
     area: &DrawingArea<BitMapBackend<'_>, Shift>,
     title: &str,
-    dur: f64,
+    dur: &Range<f64>,
     events: &[(f64, EventKind, f32)],
     spans: &[(f64, f64, Section)],
 ) -> Result<()> {
@@ -236,7 +257,7 @@ fn lanes(
         .margin_right(16)
         .margin_top(4)
         .set_label_area_size(LabelAreaPosition::Left, LEFT)
-        .build_cartesian_2d(0.0..dur, -0.5..n - 0.5)
+        .build_cartesian_2d(dur.clone(), -0.5..n - 0.5)
         .map_err(|e| anyhow!("{e}"))?;
     chart
         .configure_mesh()
@@ -255,7 +276,8 @@ fn lanes(
         .axis_style(GRID)
         .draw()
         .map_err(|e| anyhow!("{e}"))?;
-    for &(a, b, s) in spans {
+    for &(a, b, s) in spans.iter().filter(|sp| sp.1 > dur.start && sp.0 < dur.end) {
+        let (a, b) = (a.max(dur.start), b.min(dur.end));
         let c = SECTION_COLORS[s.index()];
         chart
             .draw_series([Rectangle::new(
@@ -268,11 +290,16 @@ fn lanes(
             .map_err(|e| anyhow!("{e}"))?;
     }
     chart
-        .draw_series(events.iter().map(|&(t, k, s)| {
-            let lane = k.lane() as f64;
-            let c = LANE_COLORS[k.lane()].mix(0.35 + 0.65 * f64::from(s.clamp(0.0, 1.0)));
-            PathElement::new(vec![(t, lane - 0.42), (t, lane + 0.42)], c.stroke_width(2))
-        }))
+        .draw_series(
+            events
+                .iter()
+                .filter(|e| dur.contains(&e.0))
+                .map(|&(t, k, s)| {
+                    let lane = k.lane() as f64;
+                    let c = LANE_COLORS[k.lane()].mix(0.35 + 0.65 * f64::from(s.clamp(0.0, 1.0)));
+                    PathElement::new(vec![(t, lane - 0.42), (t, lane + 0.42)], c.stroke_width(2))
+                }),
+        )
         .map_err(|e| anyhow!("{e}"))?;
     area.draw_text(title, &font(13), (8, 2))
         .map_err(|e| anyhow!("{e}"))?;
@@ -284,7 +311,7 @@ fn feature_panel(
     panel: &Panel,
     run: &Run,
     t_idx: usize,
-    dur: f64,
+    dur: &Range<f64>,
     last: bool,
     structural: &[(f64, EventKind)],
 ) -> Result<()> {
@@ -337,13 +364,15 @@ fn feature_panel(
         .margin_top(4)
         .set_label_area_size(LabelAreaPosition::Left, LEFT)
         .set_label_area_size(LabelAreaPosition::Bottom, if last { AXIS_H } else { 0 })
-        .build_cartesian_2d(0.0..dur, lo..hi)
+        .build_cartesian_2d(dur.clone(), lo..hi)
         .map_err(|e| anyhow!("{e}"))?;
     chart
         .configure_mesh()
         .x_labels(24)
         .x_label_formatter(&|x| {
-            if last {
+            if last && dur.end - dur.start < 30.0 {
+                format!("{x:.1}s")
+            } else if last {
                 format!("{x:.0}s")
             } else {
                 String::new()
@@ -393,7 +422,7 @@ mod tests {
     #[test]
     fn decimate_keeps_extremes() {
         let pts = (0..10_000).map(|i| (i as f64 / 1000.0, if i == 5_001 { 9.0 } else { 0.0 }));
-        let d = decimate(pts, 10.0, 100);
+        let d = decimate(pts, &(0.0..10.0), 100);
         assert!(d.len() <= 200);
         assert!(d.iter().any(|p| p.1 == 9.0), "spike lost");
     }

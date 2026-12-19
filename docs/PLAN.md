@@ -63,13 +63,22 @@ and `delta = fast − slow`, which flags "something new happening". This one pat
   Each produces an `Event { kind, strength, time }`.
   *As built (Phase 2):* flux is computed on ⅓-octave groups of `ln(1 + λ·g·|X|)`, where `g` scales the
   music's adaptive loudness top to `reference_lufs`, so detection doesn't depend on mastering level.
-  Kick = bass-band level rise × sub+bass share of the new power; snare = √(lowmid·highmid flux) ×
+  Kick = bass-band level rise × sub+bass share of the new power × breadth², where breadth is the
+  fraction of low ⅓-octave groups with headroom that rose (a kick lifts the whole low end; a bass note
+  only its partials); kicks are dated from the start of their rise. Snare = √(lowmid·highmid flux) ×
   their share; hat = presence+air flux × √share; broadband = mean band flux. Threshold = max(median +
-  k·MAD, rel·median, floor, fraction of the stream's p99, decaying mask of recent peaks). One hit lifts
+  k·MAD, rel·median, `threshold_mean_ratio`·mean, floor, fraction of the stream's p99, decaying mask of
+  recent peaks). The mean term matters on dense mixes, where median and MAD of the rectified flux are ≈0.
+  FFT and hop sizes are for 48 kHz and scale by the nearest power of two of sr/48k. One hit lifts
   several streams, so each candidate waits `coincidence_ms` and is kept only if its stream owns the
   largest share of new power in that window. Event times are corrected per stream for the window lag
   (measured on fixtures) and land within one hop of the truth. Known limits: 32nd-note snare rolls are
   partly missed, and a kick tail beating against a sustained sub gives extra kicks (see `tests/fixtures.rs`).
+  *On reference tracks (Phase 2b):* with no per-hit truth, onsets are scored by alignment to the
+  annotated tempo's 16th-note grid. Snares and hats align 70–100 %. Kicks align 43–74 % (random would
+  be ≈35 %) and trail the grid by 10–25 ms on modern productions, whose low end builds after the
+  click. Recall on dense breakbeats is moderate, especially for hats; the continuous `onset_*`
+  strengths still carry those hits.
   `sub_pitch_hz` reports the lowest periodic component. With no bassline that can be a drum body (a kick
   sweep or snare tone), which is still the right period for the scope trigger.
 - `tempo_bpm`, `tempo_conf`: autocorrelation of the onset envelope, then a comb-filter bank with **genre priors**.

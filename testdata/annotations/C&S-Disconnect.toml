@@ -1,0 +1,118 @@
+# Becky Hill & Chase & Status – Disconnect
+# Built from your Audacity labels (original labels kept at the bottom).
+# BPM: Measured 175.00 from the file; no published figure found, but DnB sites list the original around 175 (some list half-time 87.5).
+# jitter/flow/harshness ratings are Claude's first guesses from your label notes. Check and adjust them.
+# first_downbeat_s is left out: it needs checking by ear.
+
+file = "C&S-Disconnect.flac"
+title = "Becky Hill & Chase & Status – Disconnect"
+genre = "dnb"
+bpm = 175.0
+half_time = false
+drops = [32.42, 55.31, 106.95]
+
+[[breakdowns]]
+start_s = 77.33
+end_s = 82.51
+
+[[breakdowns]]
+start_s = 103.74
+end_s = 106.95
+
+[[sections]]
+start_s = 0.00
+end_s = 22.34
+kind = "intro"
+jitter = 2
+flow = 3
+harshness = 1
+
+[[sections]]
+start_s = 22.34
+end_s = 32.42
+kind = "build_up"
+jitter = 3
+flow = 2
+harshness = 2
+note = "vocals double up"
+
+[[sections]]
+start_s = 32.42
+end_s = 44.21
+kind = "drop"
+jitter = 3
+flow = 3
+harshness = 3
+
+[[sections]]
+start_s = 44.21
+end_s = 55.31
+kind = "build_up"
+jitter = 3
+flow = 2
+harshness = 2
+note = "second drop build-up"
+
+[[sections]]
+start_s = 55.31
+end_s = 77.33
+kind = "drop"
+jitter = 3
+flow = 5
+harshness = 3
+note = "main drop, flowing beat"
+
+[[sections]]
+start_s = 77.33
+end_s = 82.51
+kind = "breakdown"
+jitter = 1
+flow = 3
+harshness = 1
+note = "flowing beat stops"
+
+[[sections]]
+start_s = 82.51
+end_s = 92.16
+kind = "groove"
+jitter = 3
+flow = 5
+harshness = 2
+note = "flowing beat back"
+
+[[sections]]
+start_s = 92.16
+end_s = 103.74
+kind = "build_up"
+jitter = 3
+flow = 3
+harshness = 2
+
+[[sections]]
+start_s = 103.74
+end_s = 106.95
+kind = "breakdown"
+jitter = 1
+flow = 2
+harshness = 1
+note = "short stop before the drop"
+
+[[sections]]
+start_s = 106.95
+end_s = 164.91
+kind = "drop"
+jitter = 3
+flow = 5
+harshness = 3
+note = "flowing drums; nothing labelled after ~107 s"
+
+# ---- Original labels (time s | your note) ----
+#    22.34 | Vocals double up, buildup to beat drop
+#    32.42 | beat drop
+#    44.21 | Start of second drop buildup
+#    55.31 | Main beat drop, flowing beat start
+#    77.33 | flowing beat stop
+#    82.51 | flowing beat start
+#    92.16 | buildup to drop start
+#   103.74 | flowing beat stops
+#   106.95 | beat drop, flowing drums start

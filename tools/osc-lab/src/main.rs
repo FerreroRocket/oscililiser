@@ -2,9 +2,11 @@
 //!
 //! - `analyze <wav> --out <dir>`: features.csv, events.csv and plots.png.
 //! - `gen-fixtures [--out <dir>]`: the synthetic fixtures of PLAN §2.5 as WAV + annotation TOML.
+//! - `import-labels <labels.txt> --bpm <bpm>`: Audacity label export → annotation TOML.
 
 mod analyze;
 mod annotation;
+mod labels;
 mod plot;
 mod wav;
 
@@ -27,7 +29,7 @@ struct Cli {
 enum Cmd {
     /// Analyse a WAV file: write features.csv, events.csv and plots.png.
     Analyze {
-        /// Input WAV (PCM int or 32-bit float, any sample rate, mono or stereo).
+        /// Input WAV (PCM int or 32-bit float) or FLAC; any sample rate, mono or stereo.
         wav: PathBuf,
         /// Output directory (created if missing), e.g. target/lab/<name>.
         #[arg(long)]
@@ -35,6 +37,35 @@ enum Cmd {
         /// Annotation TOML to draw as truth (default: <wav stem>.toml beside the WAV, then testdata/annotations/).
         #[arg(long)]
         annotation: Option<PathBuf>,
+        /// Plot only this time range, e.g. `60..68` (seconds). The CSVs always cover the whole file.
+        #[arg(long, value_parser = parse_range)]
+        range: Option<std::ops::Range<f64>>,
+    },
+    /// Convert an Audacity label export (File → Export → Export Labels) into an annotation TOML.
+    ImportLabels {
+        /// The label export (.txt).
+        labels: PathBuf,
+        /// Tempo of the beat a DJ would count. BPM.
+        #[arg(long)]
+        bpm: f32,
+        /// dnb | jungle | rave | hardcore | breakbeat | techno | other.
+        #[arg(long, default_value = "other")]
+        genre: String,
+        /// Free-text title (default: the label file's stem).
+        #[arg(long)]
+        title: Option<String>,
+        /// The audio, for its file name and length (default: testdata/tracks/<stem>.{flac,wav}).
+        #[arg(long)]
+        audio: Option<PathBuf>,
+        /// The groove is felt at half of --bpm.
+        #[arg(long)]
+        half_time: bool,
+        /// Output TOML (default: <stem>.toml beside the label file).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Overwrite an existing annotation (it may hold hand-entered ratings).
+        #[arg(long)]
+        force: bool,
     },
     /// Write the synthetic fixtures (WAV + annotation TOML each).
     GenFixtures {
@@ -89,6 +120,93 @@ fn gen_fixtures(out: &Path, sample_rate: u32) -> Result<()> {
     Ok(())
 }
 
+/// `a..b` in seconds, a < b.
+fn parse_range(s: &str) -> Result<std::ops::Range<f64>, String> {
+    let (a, b) = s.split_once("..").ok_or("expected a..b (seconds)")?;
+    let (a, b): (f64, f64) = (
+        a.trim().parse().map_err(|e| format!("{a}: {e}"))?,
+        b.trim().parse().map_err(|e| format!("{b}: {e}"))?,
+    );
+    if a < b && a >= 0.0 {
+        Ok(a..b)
+    } else {
+        Err(format!("need 0 ≤ a < b, got {s}"))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn import_labels(
+    labels_path: &Path,
+    bpm: f32,
+    genre: &str,
+    title: Option<String>,
+    audio: Option<PathBuf>,
+    half_time: bool,
+    out: Option<PathBuf>,
+    force: bool,
+) -> Result<()> {
+    if !(bpm > 0.0 && bpm < 400.0) {
+        anyhow::bail!("--bpm must be in 0..400, got {bpm}");
+    }
+    let stem = labels_path
+        .file_stem()
+        .context("label file has no name")?
+        .to_string_lossy()
+        .into_owned();
+    let audio = match audio {
+        Some(a) => a,
+        None => ["flac", "wav"]
+            .iter()
+            .map(|ext| Path::new("testdata/tracks").join(format!("{stem}.{ext}")))
+            .find(|p| p.exists())
+            .with_context(|| format!("no testdata/tracks/{stem}.flac or .wav; pass --audio"))?,
+    };
+    let duration = wav::duration(&audio)?;
+    let text = std::fs::read_to_string(labels_path)
+        .with_context(|| format!("reading {}", labels_path.display()))?;
+    let labels = labels::parse(&text)?;
+    let file = audio
+        .file_name()
+        .context("audio has no file name")?
+        .to_string_lossy()
+        .into_owned();
+    let title = title.unwrap_or_else(|| stem.clone());
+    let meta = labels::Meta {
+        file: &file,
+        title: &title,
+        genre,
+        bpm,
+        half_time,
+        duration,
+    };
+    let ann = labels::to_annotation(&labels, &meta);
+    let out = out.unwrap_or_else(|| labels_path.with_extension("toml"));
+    if out.exists() && !force {
+        anyhow::bail!(
+            "{} exists and may hold hand-entered ratings; pass --out elsewhere or --force",
+            out.display()
+        );
+    }
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&out, labels::render(&ann, &labels, labels_path)?)
+        .with_context(|| format!("writing {}", out.display()))?;
+    let summary: Vec<String> = ann
+        .sections
+        .iter()
+        .map(|s| format!("{:.0}s {}", s.start_s, s.kind.name()))
+        .collect();
+    println!(
+        "{}: {} labels -> {} sections [{}]",
+        out.display(),
+        labels.len(),
+        ann.sections.len(),
+        summary.join(", ")
+    );
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
@@ -96,10 +214,21 @@ fn main() -> Result<()> {
             wav,
             out,
             annotation,
+            range,
         } => {
             let config = load_config(cli.config.as_deref())?;
-            analyze::analyze(&wav, &out, &config, annotation)
+            analyze::analyze(&wav, &out, &config, annotation, range)
         }
         Cmd::GenFixtures { out, sample_rate } => gen_fixtures(&out, sample_rate),
+        Cmd::ImportLabels {
+            labels,
+            bpm,
+            genre,
+            title,
+            audio,
+            half_time,
+            out,
+            force,
+        } => import_labels(&labels, bpm, &genre, title, audio, half_time, out, force),
     }
 }

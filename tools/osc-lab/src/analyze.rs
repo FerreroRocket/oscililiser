@@ -19,6 +19,8 @@ pub struct Run {
     pub events: Vec<Event>,
     /// Input length. Seconds.
     pub duration: f64,
+    /// Unnormalised features per hop (same rows as `rows`), for raw.csv.
+    pub raw: Vec<osc_analysis::RawFeatures>,
 }
 
 /// Feed the audio to a fresh analyser one hop at a time.
@@ -28,6 +30,7 @@ pub fn run(audio: &wav::Audio, config: &Config) -> Run {
     let mut rows = Vec::with_capacity(audio.samples.len() / block + 1);
     let mut events = Vec::new();
     let mut last_frame = 0;
+    let mut raw = Vec::with_capacity(rows.capacity());
     for chunk in audio.samples.chunks(block) {
         let (state, ev) = analyzer.process(chunk);
         events.extend(ev);
@@ -36,6 +39,7 @@ pub fn run(audio: &wav::Audio, config: &Config) -> Run {
             let mut row = Vec::with_capacity(rows.first().map_or(0, Vec::len));
             state.write_row(&mut row);
             rows.push(row);
+            raw.push(*analyzer.raw());
         }
     }
     Run {
@@ -43,7 +47,55 @@ pub fn run(audio: &wav::Audio, config: &Config) -> Run {
         rows,
         events,
         duration: audio.duration(),
+        raw,
     }
+}
+
+/// raw.csv: the analyser's unnormalised internals per hop (onset detection functions, thresholds,
+/// new-power shares, band levels in dB, pitch), for tuning against real music.
+fn write_raw(path: &Path, run: &Run) -> Result<()> {
+    use std::fmt::Write as _;
+    let t = run.columns.iter().position(|c| c == "time").unwrap_or(0);
+    let streams = ["kick", "snare", "hat", "broadband"];
+    let mut out = String::from("time");
+    for p in ["odf", "thr", "share"] {
+        for st in streams {
+            write!(out, ",{p}_{st}")?;
+        }
+    }
+    for b in osc_core::Band::ALL {
+        write!(out, ",db_{}", b.name())?;
+    }
+    out.push_str(
+        ",onset_gain_db,lufs,width,centroid_hz,rolloff_hz,flatness,sub_pitch_hz,sub_pitch_conf\n",
+    );
+    for (row, r) in run.rows.iter().zip(&run.raw) {
+        write!(out, "{:.4}", row[t])?;
+        for v in r
+            .onset_odf
+            .iter()
+            .chain(&r.onset_threshold)
+            .chain(&r.onset_share)
+        {
+            write!(out, ",{v:.4}")?;
+        }
+        for v in r.spectral.band_db {
+            write!(out, ",{v:.2}")?;
+        }
+        writeln!(
+            out,
+            ",{:.2},{:.2},{:.4},{:.1},{:.1},{:.4},{:.2},{:.3}",
+            r.onset_gain_db,
+            r.loudness_lufs,
+            r.width,
+            r.spectral.centroid_hz,
+            r.spectral.rolloff_hz,
+            r.spectral.flatness,
+            r.sub_pitch_hz,
+            r.sub_pitch_conf
+        )?;
+    }
+    std::fs::write(path, out).with_context(|| format!("writing {}", path.display()))
 }
 
 /// The `analyze` command.
@@ -52,6 +104,7 @@ pub fn analyze(
     out: &Path,
     config: &Config,
     annotation: Option<PathBuf>,
+    range: Option<std::ops::Range<f64>>,
 ) -> Result<()> {
     let audio = wav::read(input)?;
     std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
@@ -62,13 +115,14 @@ pub fn analyze(
 
     write_features(&out.join("features.csv"), &run)?;
     write_events(&out.join("events.csv"), &run.events)?;
+    write_raw(&out.join("raw.csv"), &run)?;
 
     let ann_path = annotation.or_else(|| Annotation::find_for(input));
     let ann = ann_path.as_deref().map(Annotation::load).transpose()?;
     let title = input
         .file_name()
         .map_or_else(|| "?".into(), |n| n.to_string_lossy().into_owned());
-    plot::plot(&out.join("plots.png"), &title, &run, ann.as_ref())?;
+    plot::plot(&out.join("plots.png"), &title, &run, ann.as_ref(), range)?;
 
     println!(
         "{}: {:.1} s @ {} Hz -> {} hops, {} events in {:.2} s ({:.0}x realtime)",
@@ -91,7 +145,7 @@ pub fn analyze(
         println!("  annotation: {}", p.display());
     }
     println!(
-        "  wrote {}/{{features.csv, events.csv, plots.png}}",
+        "  wrote {}/{{features.csv, events.csv, raw.csv, plots.png}}",
         out.display()
     );
     Ok(())

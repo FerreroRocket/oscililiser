@@ -1,0 +1,22 @@
+11.166667	11.166667	Actual song starts, simple drumbeat begins
+24.458333	24.458333	buildup starts
+32.375000	32.375000	another layer of drum beats fades in, starting to flow
+44.151626	44.151626	bass drop, repeated important sound effect with all else stripped away, big impact
+46.794766	46.794766	Bass drop picks up beat, massive impact
+50.003100	50.003100	repeated wop wop wop sound effect perfect for a wobbly spread of lasers
+52.753100	52.753100	wop  wop wop sound again
+55.294766	55.294766	beat stops
+56.055791	56.055791	beat resumes unexpectedly
+57.472457	57.472457	another stop
+57.805791	57.805791	beat resumes
+60.952354	60.952354	wop wop wop sound again (repeats throughout song)
+65.915698	65.915698	Beat gets smoother and less harsh than before
+71.582364	71.582364	tension encreases with background sound, build up
+83.034559	83.034559	climax
+88.182241	88.182241	Breakdown, bass drop
+90.723907	90.723907	beat resumes
+109.848907	109.848907	drum beat stripped away
+120.890574	120.890574	drum beat slowly comes back, tension builds, buildup
+142.991070	142.991070	breakdown bass drop
+145.616070	145.616070	bass resumes
+165.032737	165.032737	quick mini drop

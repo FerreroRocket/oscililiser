@@ -13,9 +13,9 @@ silence_hold_s = 0.5           # stay below the threshold this long before Silen
 
 # --------------------------------------------------------------------------------------- analysis
 [analysis]
-fft_size = 2048                # samples
-hop_size = 256                 # samples; one MusicState per hop (≈5.3 ms at 48 kHz)
-bass_fft_size = 8192           # samples, for sub-pitch resolution
+fft_size = 2048                # samples at 48 kHz (scaled ×2 at 88.2/96 kHz, ×4 at 192 kHz)
+hop_size = 256                 # samples at 48 kHz (scaled likewise); one MusicState per hop (≈5.3 ms)
+bass_fft_size = 8192           # samples at 48 kHz (scaled likewise), for sub-pitch resolution
 bass_fft_every = 4             # hops
 loudness_window_s = 0.4        # short-term loudness integration (BS.1770 momentary = 0.4)
 # 8 edges = 7 bands: sub, bass, lowmid, mid, highmid, presence, air. Hz.
@@ -41,6 +41,7 @@ min_range_ratio = 0.25         # same for flatness / stereo width (these keep 0 
 threshold_window_s = 0.5       # median + k·MAD window
 threshold_k = 1.5
 threshold_rel = 1.0            # …and at least median·(1 + rel), so steady noise can't trigger
+threshold_mean_ratio = 3.0      # …and at least this × the window's mean flux (dense mixes)
 min_interval_ms = 30.0         # per-stream refractory period (32nds at 174 BPM are 43 ms)
 compression = 30.0            # λ in ln(1 + λ|X|)
 reference_lufs = -12.5        # |X| is scaled as if the music's loud parts sat at this loudness

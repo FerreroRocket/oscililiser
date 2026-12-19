@@ -1,0 +1,16 @@
+1.375000	1.375000	Initially there is no drum beat
+15.125000	15.125000	Main beat starts, smooth and flowy
+30.291667	30.291667	Another layer of drum beats is added making it a bit more intense, it is still gentle however
+45.458333	45.458333	Another layer of sound making it more intense, still quite gentle
+60.375000	60.375000	Another layer added, still a calm track
+75.416667	75.416667	A peow peow repeat sound effect comes up, a gentle double flash on beat with the sound would work well for this
+82.801148	82.801148	peow peow sound effect
+90.301148	90.301148	peow peow sound effect
+105.395067	105.395067	breakdown, many elements stripped away, drums stay
+120.395067	120.395067	Peow peow sound effect (this repeats throughout the song, i have not labelled them all)
+135.395067	135.395067	Peow peow followed by further instraments being layered into song again
+150.436733	150.436733	A mystical sound  is layered in
+158.020067	158.020067	Another layer added, more of a fast tick
+195.443410	195.443410	some layers removed
+203.993043	203.993043	peow peow followed by more layers removed
+211.118043	211.118043	peow peow then all layers gone except vocals
