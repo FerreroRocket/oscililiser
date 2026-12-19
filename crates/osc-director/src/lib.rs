@@ -255,7 +255,8 @@ impl Director {
                             level: c.beat_flash_level * strength,
                         });
                     }
-                    if drop_now > 0.5 && strength > 0.8 {
+                    // Flares only in the first bars of a drop, like the strobe, so they don't wash out the glass.
+                    if drop_now > 0.5 && strength > 0.85 && self.drop_secs_left > 0.0 {
                         spawns.push(spawn(SpawnKind::Flare, strength * drop_now, e.time, seed));
                     }
                 }
@@ -589,7 +590,7 @@ impl Director {
                 .go(p.chroma_aberration * (1.0 + 1.5 * harsh_w), sp.glow)
                 .max(0.0),
             haze: b
-                .go(p.haze * (1.0 + 1.5 * lasers.intensity * drop_w), sp.glow)
+                .go(p.haze * (1.0 + 0.6 * lasers.intensity * drop_w), sp.glow)
                 .clamp(0.0, 1.0),
         };
 

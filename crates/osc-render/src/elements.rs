@@ -21,7 +21,7 @@ const FLARE_LIFE: f32 = 0.35;
 /// Lasers are thin and bright: brightness relative to a scope beam at the reference speed.
 const LASER_GAIN: f32 = 2.2;
 /// Flares: brightness relative to a scope beam at the reference speed.
-const FLARE_GAIN: f32 = 3.0;
+const FLARE_GAIN: f32 = 1.5;
 /// Zigzag teeth brightness relative to the scope.
 const ZIGZAG_GAIN: f32 = 1.4;
 
