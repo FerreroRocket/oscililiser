@@ -393,7 +393,9 @@ pub fn overlay(script: &Script, s: &mut MusicState, t: f64) {
     if script.states.is_empty() {
         return;
     }
-    let i = ((t * HOP_RATE) as usize).saturating_sub(1).min(script.states.len() - 1);
+    let i = ((t * HOP_RATE) as usize)
+        .saturating_sub(1)
+        .min(script.states.len() - 1);
     let x = &script.states[i];
     s.jitter = x.jitter;
     s.flow = x.flow;

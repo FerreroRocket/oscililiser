@@ -11,6 +11,7 @@
 //!
 //! [`fixtures`] generates the synthetic test signals of PLAN §2.5 together with their exact expected outputs.
 
+mod character;
 mod envelope;
 pub mod fixtures;
 mod loudness;
@@ -92,6 +93,9 @@ pub struct Analyzer {
     /// How far each stream's flux peak lags the musical onset (kick, snare, hat, other). Seconds.
     onset_delay_s: [f64; 4],
     rhythm: rhythm::RhythmTracker,
+    character: character::CharacterTracker,
+    /// Envelopes for jitter, flow, harshness, repetition, novelty, tension.
+    character_env: [EnvelopeFollower; 6],
     onset_reference_lufs: f32,
     /// `normalisation.span_db`: bands this far below the loudest band read as empty. dB.
     span_db: f32,
@@ -197,6 +201,10 @@ impl Analyzer {
             span_db: n.span_db,
             onset_max_gain_db: a.onset.max_gain_db,
             rhythm: rhythm::RhythmTracker::new(&a.tempo, &a.pll, hop_s),
+            character: character::CharacterTracker::new(&a.character, &a.sections),
+            character_env: std::array::from_fn(|_| {
+                EnvelopeFollower::new(&a.envelope, hop_s as f32)
+            }),
             onset_delay_s: ONSET_DELAY_FRACTION
                 .map(|f| f * fft_size as f64 / f64::from(sample_rate)),
             spectrum,
@@ -379,7 +387,39 @@ impl Analyzer {
         s.time = time;
         s.frame = frame;
         s.silent = silent;
-        s.section_time = time as f32;
+
+        // ---- character and sections (Phase 4)
+        let mut structural = Vec::new();
+        let c = self.character.update(
+            &character::HopInput {
+                time,
+                silent,
+                bands: &s.bands,
+                loudness: s.loudness,
+                centroid: s.centroid,
+                spec: &spec,
+                onsets: strengths,
+                events: &self.events[first_new..],
+                tempo_bpm: r.tempo_bpm,
+                tempo_conf: r.tempo_conf,
+                beat_phase: r.beat_phase,
+                bar_phase: r.bar_phase,
+                lufs,
+                sub_pitch_conf: self.raw.sub_pitch_conf,
+            },
+            self.hop_s,
+            &mut structural,
+        );
+        let [ej, ef, eh, er, en, et] = &mut self.character_env;
+        s.jitter = ej.update(c.jitter);
+        s.flow = ef.update(c.flow);
+        s.harshness = eh.update(c.harshness);
+        s.repetition = er.update(c.repetition);
+        s.novelty = en.update(c.novelty);
+        s.tension = et.update(c.tension);
+        s.section = c.section;
+        s.section_time = c.section_time;
+        self.events.extend(structural);
 
         self.update_waveform(time);
     }
@@ -493,11 +533,35 @@ mod tests {
     }
 
     #[test]
+    fn silence_drop_has_a_drop() {
+        let fx = fixtures::silence_drop(48_000);
+        let (states, events) = run(&fx.samples, 512);
+        let drop_truth = fx.truth.event_time(EventKind::DropStart).unwrap();
+        for kind in [EventKind::DropStart, EventKind::SubReturn] {
+            let e = events.iter().find(|e| e.kind == kind).expect("event fired");
+            assert!(
+                (e.time - drop_truth).abs() < 0.15,
+                "{kind:?} at {} vs truth {drop_truth}",
+                e.time
+            );
+        }
+        // sections: groove before the silence, breakdown in it, drop after
+        let at = |t: f64| states.iter().find(|s| s.time >= t).unwrap().section;
+        for ts in &fx.truth.sections {
+            let mid = 0.5 * (ts.start + ts.end);
+            if ts.end - ts.start > 2.0 && mid > 4.0 {
+                assert_eq!(at(mid), ts.section, "section at {mid:.1} s");
+            }
+        }
+    }
+
+    #[test]
     fn silence_and_resume_fire_at_the_right_times() {
         let fx = fixtures::silence_drop(48_000);
         let (_, mut events) = run(&fx.samples, 512);
-        // Drum onsets are tested in tests/fixtures.rs; here only the structural events.
-        events.retain(|e| !e.kind.is_percussive());
+        // Drum onsets are tested in tests/fixtures.rs and sections/drops in `silence_drop_has_a_drop`;
+        // here only silence and resume.
+        events.retain(|e| matches!(e.kind, EventKind::Silence | EventKind::Resume));
         let kinds: Vec<_> = events.iter().map(|e| e.kind).collect();
         assert_eq!(kinds, [EventKind::Silence, EventKind::Resume]);
         let truth_silence = fx.truth.event_time(EventKind::Silence).unwrap();

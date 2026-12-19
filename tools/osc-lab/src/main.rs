@@ -10,6 +10,7 @@ mod analyze;
 mod annotation;
 mod direct;
 mod eval;
+mod eval_character;
 mod labels;
 mod plot;
 mod render;
@@ -118,6 +119,15 @@ enum Cmd {
     },
     /// Render a frame (--at t) or a clip (--clip a..b) through the renderer.
     Render(render::RenderArgs),
+    /// Score Phase 4 (sections, drops, jitter/flow/harshness) against the annotations.
+    EvalCharacter {
+        /// Annotation folder.
+        #[arg(long, default_value = "testdata/annotations")]
+        annotations: PathBuf,
+        /// Audio folder.
+        #[arg(long, default_value = "testdata/tracks")]
+        tracks: PathBuf,
+    },
 }
 
 fn load_config(path: Option<&Path>) -> Result<Config> {
@@ -252,6 +262,13 @@ fn import_labels(
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::EvalCharacter {
+            annotations,
+            tracks,
+        } => {
+            let config = load_config(cli.config.as_deref())?;
+            eval_character::eval_character(&config, &annotations, &tracks)
+        }
         Cmd::Analyze {
             wav,
             out,

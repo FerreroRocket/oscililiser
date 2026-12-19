@@ -354,9 +354,8 @@ impl OnsetDetector {
         self.dominance[(n % ring) as usize] = dom;
 
         // Peak-pick frame n−1 now that frame n is known; candidates wait for their decision.
-        for i in 0..4 {
-            let st = &mut self.streams[i];
-            let is_peak = st.prev > st.prev_thr && st.prev >= st.prev2 && st.prev > odf[i];
+        for (i, (st, &odf_i)) in self.streams.iter_mut().zip(&odf).enumerate() {
+            let is_peak = st.prev > st.prev_thr && st.prev >= st.prev2 && st.prev > odf_i;
             if !is_peak {
                 continue;
             }
