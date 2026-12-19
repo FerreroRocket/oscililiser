@@ -111,6 +111,44 @@ sub_return_min_bars = 2.0
 buildup_tension = 0.6
 min_section_s = 4.0
 
+[analysis.patterns]            # beat-grid pattern memory → PatternHit (Phase 8)
+enabled = true
+min_tempo_conf = 0.3           # beat clock confidence needed to learn or predict
+learn_bars = 3.0               # slot weights forget with this time constant (follows changes in ~2–4 bars)
+predict_threshold = 0.5        # slot weight needed to predict a hit
+hit_ratio_lo = 1.5             # slot peak / local floor where a slot starts to count as a hit…
+hit_ratio_hi = 3.0             # …and fully counts
+bar_median_ratio = 0.6         # …where the local floor is at least this × the median of the bar's slot peaks
+hit_min_rel = 0.08             # slot peaks below this × the stream's recent peak never count
+floor_odf = 0.02               # minimum local floor (detection-function units)
+min_match = 0.4                # stop predicting when < this share of expected hits arrived in the last bar
+collapse_ratio = 0.15          # stop when the stream's level falls below this × its long-term level…
+fast_beats = 1.0               # …recent level time constant (beats)
+slow_bars = 8.0                # …long-term level time constant (bars)
+dedupe_ms = 40.0               # no PatternHit within this of a detected onset of the same stream
+dedupe_any_stream = true       # an onset of any stream there means the slot isn't a gap
+decide_ms = 35.0               # a slot is decided this long after its time (report latency)
+
+[analysis.patterns.motif]      # recurring-sound recognition → Motif (Phase 8)
+enabled = true
+min_hz = 40.0                  # 24 log-spaced fingerprint bands over this range
+max_hz = 16000.0
+slice_ms = 21.0                # 4 time slices this far apart after the onset (capture ends at 4×)
+dead_zone_db = 3.0             # band changes vs the pre-onset frame smaller than this are ignored
+max_rise_db = 30.0
+max_fall_db = 12.0
+min_attack_db = 6.0            # onsets without a band rising this much are not fingerprinted
+similarity = 0.85              # cosine similarity to join a cluster
+centroid_rate = 0.1            # slow centroid update
+min_occurrences = 3            # …within memory_bars before a cluster becomes a motif
+memory_bars = 32.0
+loop_bars = 8.0                # clusters with ≥ loop_per_bar hits per bar over loop_bars are drum loop: no Motif
+loop_per_bar = 0.75
+drum_similarity = 0.6          # …nor do clusters this similar to a drum-loop cluster
+min_gap_ms = 30.0              # onsets closer than this to the previous fingerprint are skipped
+holdoff_ms = 150.0             # no motif within this of the previous one (a hit over a motif's tail)
+candidates = 48                # candidate clusters (16 motif ids)
+
 # --------------------------------------------------------------------------------------- director
 [director]
 palette = "phosphor_green"     # phosphor_green | amber | prodigy | mono_white

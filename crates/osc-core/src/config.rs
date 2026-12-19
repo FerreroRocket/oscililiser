@@ -87,6 +87,8 @@ pub struct AnalysisConfig {
     pub character: CharacterConfig,
     /// Section state machine.
     pub sections: SectionConfig,
+    /// Beat-grid pattern memory (`PatternHit`) and recurring-sound recognition (`Motif`), Phase 8.
+    pub patterns: PatternConfig,
 }
 
 /// `[analysis.envelope]`
@@ -278,6 +280,93 @@ pub struct CharacterConfig {
     pub repetition_bars: usize,
     /// Phrase length for tension slopes. Bars.
     pub phrase_bars: usize,
+}
+
+/// `[analysis.patterns]`: beat-grid pattern memory, which emits `PatternHit` on the 16th-note slots
+/// of the bar that have carried a hit in a stream for several bars, where no onset was detected.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PatternConfig {
+    /// Emit `PatternHit` events at all.
+    pub enabled: bool,
+    /// The beat clock must be at least this confident to learn or predict. 0..1.
+    pub min_tempo_conf: f32,
+    /// Time constant of a slot's pattern weight (exponential forgetting). Bars.
+    pub learn_bars: f32,
+    /// A slot is predicted when its pattern weight is at least this. 0..1.
+    pub predict_threshold: f32,
+    /// A slot counts as a hit when its peak detection value is at least this × the stream's local
+    /// floor (median over the last beat)… Ratio.
+    pub hit_ratio_lo: f32,
+    /// …and fully a hit from this ratio up (linear in between). Ratio.
+    pub hit_ratio_hi: f32,
+    /// The local floor is at least this × the median of the last bar's 16 slot peaks (so only slots
+    /// that stand out from the rest of the bar count). Ratio.
+    pub bar_median_ratio: f32,
+    /// A slot peak below this × the stream's recent peak is never a hit. Ratio.
+    pub hit_min_rel: f32,
+    /// Lower bound of the local floor, in onset detection-function units (mean log rise).
+    pub floor_odf: f32,
+    /// Predictions stop when less than this share of the pattern's expected hits arrived over the last bar. 0..1.
+    pub min_match: f32,
+    /// Predictions stop when the stream's recent detection level falls below this × its long-term level. Ratio.
+    pub collapse_ratio: f32,
+    /// Time constant of the recent detection level. Beats.
+    pub fast_beats: f32,
+    /// Time constant of the long-term detection level. Bars.
+    pub slow_bars: f32,
+    /// No `PatternHit` when an onset of the same stream lies this close to the slot. Milliseconds.
+    pub dedupe_ms: f32,
+    /// Onsets of every stream (not only the slot's own) suppress a `PatternHit`.
+    pub dedupe_any_stream: bool,
+    /// The slot is decided this long after its time (so an on-time onset has shown up). Milliseconds.
+    pub decide_ms: f32,
+    /// Recurring-sound recognition.
+    pub motif: MotifConfig,
+}
+
+/// `[analysis.patterns.motif]`: spectral fingerprints of onsets, clustered online; a cluster that
+/// recurs becomes a `Motif` with a stable id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MotifConfig {
+    /// Emit `Motif` events at all.
+    pub enabled: bool,
+    /// Fingerprint band range (24 log-spaced bands). Hz.
+    pub min_hz: f32,
+    /// Hz.
+    pub max_hz: f32,
+    /// Spacing of the fingerprint's 4 time slices after the onset (the last one ends the capture). Milliseconds.
+    pub slice_ms: f32,
+    /// Level changes smaller than this (vs the frame before the onset) are ignored. dB.
+    pub dead_zone_db: f32,
+    /// Rises are clipped to this. dB.
+    pub max_rise_db: f32,
+    /// Falls are clipped to this. dB.
+    pub max_fall_db: f32,
+    /// Onsets whose largest band rise is below this are not fingerprinted. dB.
+    pub min_attack_db: f32,
+    /// Cosine similarity needed to join a cluster. 0..1.
+    pub similarity: f32,
+    /// Centroid update rate once a cluster has more than 1/rate members. 0..1.
+    pub centroid_rate: f32,
+    /// A cluster becomes a motif after this many occurrences within `memory_bars`.
+    pub min_occurrences: u32,
+    /// Bars.
+    pub memory_bars: f32,
+    /// A cluster with at least `loop_per_bar` occurrences per bar over the last `loop_bars` bars is part
+    /// of the drum loop and never fires `Motif`. Bars.
+    pub loop_bars: f32,
+    /// Occurrences per bar.
+    pub loop_per_bar: f32,
+    /// A cluster this similar (cosine) to a drum-loop cluster is a drum variant and never fires. 0..1.
+    pub drum_similarity: f32,
+    /// Onsets closer than this to the previous fingerprinted one are skipped. Milliseconds.
+    pub min_gap_ms: f32,
+    /// No motif fires within this of the previous one. Milliseconds.
+    pub holdoff_ms: f32,
+    /// Candidate clusters kept (only 16 of them can hold a motif id).
+    pub candidates: usize,
 }
 
 /// `[analysis.sections]`
@@ -587,6 +676,21 @@ impl Config {
         }
         if a.tempo.update_every_s <= 0.0 || a.tempo.octave_hold_updates == 0 {
             errs.push("analysis.tempo: need update_every_s > 0 and octave_hold_updates ≥ 1".into());
+        }
+        let p = &a.patterns;
+        if p.learn_bars <= 0.0
+            || p.hit_ratio_hi <= p.hit_ratio_lo
+            || p.fast_beats <= 0.0
+            || p.slow_bars <= 0.0
+        {
+            errs.push("analysis.patterns: need learn_bars, fast_beats, slow_bars > 0 and hit_ratio_hi > hit_ratio_lo".into());
+        }
+        let m = &p.motif;
+        if !(0.0 < m.min_hz && m.min_hz < m.max_hz) || m.slice_ms <= 0.0 || m.candidates == 0 {
+            errs.push(
+                "analysis.patterns.motif: need 0 < min_hz < max_hz, slice_ms > 0, candidates ≥ 1"
+                    .into(),
+            );
         }
         if a.pll.beats_per_bar != 4 {
             errs.push(

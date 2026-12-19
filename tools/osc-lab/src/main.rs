@@ -11,6 +11,7 @@ mod annotation;
 mod direct;
 mod eval;
 mod eval_character;
+mod eval_patterns;
 mod labels;
 mod plot;
 mod render;
@@ -119,6 +120,17 @@ enum Cmd {
     },
     /// Render a frame (--at t) or a clip (--clip a..b) through the renderer.
     Render(render::RenderArgs),
+    /// Phase 8: onsets vs added PatternHits per stream, motifs, and motif matches at the user's
+    /// sound-effect labels, per reference track.
+    EvalPatterns {
+        #[arg(long, default_value = "testdata/annotations")]
+        annotations: PathBuf,
+        #[arg(long, default_value = "testdata/tracks")]
+        tracks: PathBuf,
+        /// Only tracks whose file name contains this.
+        #[arg(long)]
+        only: Option<String>,
+    },
     /// Score Phase 4 (sections, drops, jitter/flow/harshness) against the annotations.
     EvalCharacter {
         /// Annotation folder.
@@ -262,6 +274,14 @@ fn import_labels(
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::EvalPatterns {
+            annotations,
+            tracks,
+            only,
+        } => {
+            let config = load_config(cli.config.as_deref())?;
+            eval_patterns::eval_patterns(&config, &annotations, &tracks, only.as_deref())
+        }
         Cmd::EvalCharacter {
             annotations,
             tracks,

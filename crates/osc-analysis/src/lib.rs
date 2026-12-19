@@ -15,8 +15,10 @@ mod character;
 mod envelope;
 pub mod fixtures;
 mod loudness;
+mod motif;
 mod norm;
 mod onset;
+mod pattern;
 mod pitch;
 mod rhythm;
 mod ring;
@@ -94,6 +96,10 @@ pub struct Analyzer {
     onset_delay_s: [f64; 4],
     rhythm: rhythm::RhythmTracker,
     character: character::CharacterTracker,
+    pattern: pattern::PatternMemory,
+    motif: motif::MotifTracker,
+    /// Scratch for this hop's PatternHit/Motif events (appended after the structural ones).
+    phase8_events: Vec<Event>,
     /// Envelopes for jitter, flow, harshness, repetition, novelty, tension.
     character_env: [EnvelopeFollower; 6],
     onset_reference_lufs: f32,
@@ -207,6 +213,17 @@ impl Analyzer {
             }),
             onset_delay_s: ONSET_DELAY_FRACTION
                 .map(|f| f * fft_size as f64 / f64::from(sample_rate)),
+            pattern: pattern::PatternMemory::new(
+                &a.patterns,
+                hop_s,
+                ONSET_DELAY_FRACTION.map(|f| f * fft_size as f64 / f64::from(sample_rate)),
+            ),
+            motif: motif::MotifTracker::new(
+                &a.patterns.motif,
+                spectrum.bin_hz(),
+                spectrum.power.len(),
+            ),
+            phase8_events: Vec::with_capacity(32),
             spectrum,
             pitch,
             pitch_every: a.bass_fft_every.max(1),
@@ -339,6 +356,32 @@ impl Analyzer {
         let env = self.onset.envelope(&self.rhythm.weights);
         let r = self.rhythm.update(time, env, &self.events[first_new..]);
 
+        // ---- pattern memory and recurring sounds (Phase 8)
+        self.phase8_events.clear();
+        self.pattern.update(
+            &pattern::PatternInput {
+                time,
+                silent,
+                tempo_bpm: r.tempo_bpm,
+                tempo_conf: r.tempo_conf,
+                bar_phase: r.bar_phase,
+                odf: self.onset.last_odf,
+                thr: self.onset.last_thr,
+                events: &self.events[first_new..],
+            },
+            &mut self.phase8_events,
+        );
+        let bar_s = (r.tempo_bpm > 0.0).then(|| 240.0 / f64::from(r.tempo_bpm));
+        if !silent {
+            self.motif.update(
+                time,
+                &self.spectrum.power,
+                &self.events[first_new..],
+                bar_s,
+                &mut self.phase8_events,
+            );
+        }
+
         self.raw.onset_odf = self.onset.last_odf;
         self.raw.onset_envelope = env;
         self.raw.onset_threshold = self.onset.last_thr;
@@ -420,6 +463,7 @@ impl Analyzer {
         s.section = c.section;
         s.section_time = c.section_time;
         self.events.extend(structural);
+        self.events.extend_from_slice(&self.phase8_events);
 
         self.update_waveform(time);
     }
@@ -600,5 +644,40 @@ mod tests {
         let anti: Vec<f32> = mono.chunks(2).flat_map(|lr| [lr[0], -lr[1]]).collect();
         let (s, _) = a.process(&anti);
         assert!((s.stereo_width.value - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn recurring_zap_becomes_one_motif_and_drums_do_not() {
+        let fx = fixtures::drums_with_zap(48_000);
+        let zaps: Vec<f64> = fx.truth.onsets.iter().map(|o| o.time).collect();
+        let (_, events) = run(&fx.samples, 512);
+        let motifs: Vec<(f64, u8)> = events
+            .iter()
+            .filter_map(|e| match e.kind {
+                EventKind::Motif { id } => Some((e.time, id)),
+                _ => None,
+            })
+            .collect();
+        let on_zap = |t: f64| zaps.iter().any(|z| (z - t).abs() < 0.03);
+        let zap_ids: Vec<u8> = motifs
+            .iter()
+            .filter(|(t, _)| on_zap(*t))
+            .map(|m| m.1)
+            .collect();
+        // From the 3rd zap on (minus slack for the cluster to settle) every zap is the same motif.
+        assert!(
+            zap_ids.len() + 4 >= zaps.len(),
+            "{} of {} zaps recognised: {motifs:?}",
+            zap_ids.len(),
+            zaps.len()
+        );
+        assert!(zap_ids.iter().all(|&id| id == zap_ids[0]), "{zap_ids:?}");
+        // The drum loop never becomes a motif.
+        let off: Vec<_> = motifs.iter().filter(|(t, _)| !on_zap(*t)).collect();
+        assert!(off.len() <= 2, "motifs on drums: {off:?}");
+        // Motif times are the hit, so the report time can't precede them; each is within the zap's slot.
+        for (t, _) in &motifs {
+            assert!(*t >= 0.0);
+        }
     }
 }

@@ -130,6 +130,11 @@ impl Spectrum {
         self.gain
     }
 
+    /// Width of one FFT bin. Hz.
+    pub(crate) fn bin_hz(&self) -> f32 {
+        self.bin_hz
+    }
+
     pub(crate) fn input_mut(&mut self) -> &mut [f32] {
         &mut self.input
     }

@@ -422,6 +422,67 @@ pub fn jungle_170(sample_rate: u32) -> Fixture {
     )
 }
 
+/// 172 BPM two-step with 8th hats, 24 bars, plus a distinctive "zap" (a 3.2 → 0.9 kHz chirp with a
+/// square-ish timbre, 120 ms) on the 7th 16th of every second bar. Not in [`all`]: used by the Phase 8
+/// motif test. Returns the fixture; its `Onset` truth onsets are the zap times.
+pub fn drums_with_zap(sample_rate: u32) -> Fixture {
+    const BPM: f64 = 172.0;
+    let t0 = 0.25;
+    let bars = 24;
+    let len = t0 + bars as f64 * 4.0 * beat_s(BPM) + 0.5;
+    let mut tr = Track::new(sample_rate, len);
+    let mut rng = Rng::new(0x5eed_0172);
+    let mut onsets = Vec::new();
+    place_bars(
+        &mut tr,
+        &mut rng,
+        t0,
+        BPM,
+        bars,
+        |_| {
+            let mut v = vec![
+                (0.0, EventKind::Kick, 0.9),
+                (4.0, EventKind::Snare, 0.8),
+                (10.0, EventKind::Kick, 0.8),
+                (12.0, EventKind::Snare, 0.8),
+            ];
+            v.extend((0..8).map(|i| (2.0 * i as f64, EventKind::Hat, 0.5)));
+            v
+        },
+        &mut onsets,
+    );
+    let sixteenth = beat_s(BPM) / 4.0;
+    let mut zaps = Vec::new();
+    for bar in (1..bars).step_by(2) {
+        let t = t0 + (bar as f64 * 16.0 + 7.0) * sixteenth;
+        let (sr, n) = (tr.sr, (0.12 * tr.sr) as usize);
+        let mut phase = 0.0f64;
+        let shot: Vec<f32> = (0..n)
+            .map(|i| {
+                let u = i as f64 / sr;
+                phase += TAU * (900.0 + 2300.0 * (-u / 0.03).exp()) / sr;
+                let sq = phase.sin() + phase.sin().powi(3) * 0.8 + (3.0 * phase).sin() * 0.3;
+                (0.5 * sq * (-u / 0.05).exp()) as f32
+            })
+            .collect();
+        tr.add(t, &shot, 0.8);
+        zaps.push(TruthOnset {
+            time: t,
+            kind: EventKind::Onset,
+        });
+    }
+    tr.into_fixture(
+        "drums_with_zap",
+        "172 BPM two-step with a recurring chirp every second bar",
+        Truth {
+            bpm: Some(BPM as f32),
+            first_downbeat: Some(t0),
+            onsets: zaps,
+            ..Default::default()
+        },
+    )
+}
+
 /// Amen-like chopped break at 170 BPM, 16 bars: 3 bars of a straight amen-style pattern then a chopped bar
 /// with ghost snares, 32nd-note rolls and off-grid flams (known IOIs). Hats on every 8th.
 pub fn amen_chopped(sample_rate: u32) -> Fixture {
