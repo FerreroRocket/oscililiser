@@ -3,12 +3,15 @@
 //! - `analyze <wav> --out <dir>`: features.csv, events.csv and plots.png.
 //! - `gen-fixtures [--out <dir>]`: the synthetic fixtures of PLAN §2.5 as WAV + annotation TOML.
 //! - `import-labels <labels.txt> --bpm <bpm>`: Audacity label export → annotation TOML.
+//! - `direct [<annotation.toml|dir>...] --out <dir>`: drive the Director with scripted MusicState (Phase 6a).
 
 mod analyze;
 mod annotation;
+mod direct;
 mod eval;
 mod labels;
 mod plot;
+mod scripted;
 mod wav;
 
 use anyhow::{Context, Result};
@@ -94,6 +97,18 @@ enum Cmd {
         /// Sample rate. Hz.
         #[arg(long, default_value_t = 48_000)]
         sample_rate: u32,
+    },
+    /// Drive the Director with scripted MusicState built from annotations: scene.csv, director.png, summary.md.
+    Direct {
+        /// Annotation TOML files or directories of them.
+        #[arg(default_value = "testdata/annotations")]
+        paths: Vec<PathBuf>,
+        /// Output directory.
+        #[arg(long, default_value = "target/lab/direct")]
+        out: PathBuf,
+        /// Render frame rate to simulate. Hz.
+        #[arg(long, default_value_t = 60.0)]
+        fps: f64,
     },
 }
 
@@ -266,5 +281,9 @@ fn main() -> Result<()> {
             out,
             force,
         } => import_labels(&labels, bpm, &genre, title, audio, half_time, out, force),
+        Cmd::Direct { paths, out, fps } => {
+            let config = load_config(cli.config.as_deref())?;
+            direct::run_all(&paths, &out, &config, fps)
+        }
     }
 }

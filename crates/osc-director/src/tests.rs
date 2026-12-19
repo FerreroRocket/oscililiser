@@ -347,10 +347,11 @@ fn drop_has_beat_locked_flashes_within_limits() {
         rising = p.strobe.level > prev + 1e-3;
         prev = p.strobe.level;
     }
-    // 174 BPM, a flash per bar = 7.25 bars in 10 s.
+        // One flash per downbeat for the first `drop_flash_bars` bars only.
+    let bars = cfg.director.drop_flash_bars as usize;
     assert!(
-        (6..=8).contains(&onsets),
-        "{onsets} beat-locked flashes in 10 s"
+        (bars.saturating_sub(1)..=bars).contains(&onsets),
+        "{onsets} beat-locked flashes, expected about {bars}"
     );
 }
 
@@ -499,7 +500,7 @@ fn unlocked_tempo_falls_back_to_reactive_flashes() {
         let t = i as f64 * dt;
         let mut s = locked(t, Section::Drop);
         s.tempo_conf = 0.1;
-        let ev = if i % 30 == 0 {
+                let mut ev = if i % 30 == 0 {
             vec![Event {
                 kind: EventKind::Kick,
                 strength: 0.95,
@@ -508,6 +509,14 @@ fn unlocked_tempo_falls_back_to_reactive_flashes() {
         } else {
             vec![]
         };
+        if i == 600 {
+            // a drop lands: opens the drop-flash window
+            ev.push(Event {
+                kind: EventKind::DropStart,
+                strength: 1.0,
+                time: t,
+            });
+        }
         let p = d.direct(&s, &ev, t, dt as f32);
         if p.strobe.level > prev + 1e-3 && !rising {
             flashes += 1;
@@ -515,6 +524,7 @@ fn unlocked_tempo_falls_back_to_reactive_flashes() {
         rising = p.strobe.level > prev + 1e-3;
         prev = p.strobe.level;
     }
+        // The drop flash, then kicks every 0.5 s inside the 4-bar window (≈ 5.5 s at 174 BPM).
     assert!(flashes >= 5, "{flashes} reactive kick flashes");
 }
 

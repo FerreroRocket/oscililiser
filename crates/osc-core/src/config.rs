@@ -318,6 +318,8 @@ pub struct DirectorConfig {
     pub beat_flash_level: f32,
     /// When the beat clock is not locked: kicks at least this strong flash during a drop. 0..1 (> 1 disables).
     pub kick_flash_min_strength: f32,
+    /// How many bars after a drop lands get downbeat flashes (beat-locked) or kick flashes (unlocked). Bars.
+    pub drop_flash_bars: u32,
     /// `novelty.delta` above which the repetition ghosts shatter. Roughly 0..1.
     pub shatter_novelty: f32,
     /// Spring stiffness per visual parameter (critically damped). 1/s; higher = snappier.

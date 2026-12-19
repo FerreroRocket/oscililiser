@@ -123,6 +123,7 @@ flash_decay_s = 0.09           # strobe decay τ
 drop_flash_level = 1.0         # asked for on DropStart; the FlashLimiter decides what is shown
 beat_flash_level = 0.55        # beat-locked downbeat flashes during a drop
 kick_flash_min_strength = 0.85 # reactive kick flashes in a drop when the beat clock isn't locked
+drop_flash_bars = 4            # flashes only for the first bars of a drop, so the drop keeps its punch
 shatter_novelty = 0.35         # novelty.delta that shatters the repetition ghosts
 
 [director.springs]             # critically damped stiffness, 1/s (higher = snappier)

@@ -15,6 +15,7 @@ workspace = true
 osc-core.workspace = true
 anyhow.workspace = true
 osc-analysis.workspace = true
+osc-director.workspace = true
 clap.workspace = true
 hound.workspace = true
 claxon.workspace = true

@@ -71,6 +71,11 @@ pub struct Director {
     last_time: Option<f64>,
     last_bar_phase: f32,
     master_last: f32,
+    /// Downbeat flashes left in the current drop (counts down per bar).
+    drop_bars_left: u32,
+    /// Seconds of reactive kick flashing left in the current drop (unlocked beat clock).
+    drop_secs_left: f32,
+    last_section: Section,
     started: bool,
 }
 
@@ -123,6 +128,9 @@ impl Director {
             last_time: None,
             last_bar_phase: 0.0,
             master_last: 0.0,
+            drop_bars_left: 0,
+            drop_secs_left: 0.0,
+            last_section: Section::Intro,
             started: false,
         }
     }
@@ -138,6 +146,13 @@ impl Director {
         self.edge_cap = config.display.edge.intensity_cap;
         self.limiter
             .set_config(&config.flash, config.director.flash_decay_s);
+    }
+
+    /// Start the drop-flash window: `drop_flash_bars` downbeats, or as many seconds' worth of kicks.
+    fn arm_drop_flashes(&mut self, beat: &osc_core::scene::BeatClock) {
+        let bars = self.cfg.drop_flash_bars;
+        self.drop_bars_left = bars;
+        self.drop_secs_left = bars as f32 * self.beats_per_bar as f32 * beat.beat_period;
     }
 
     /// Current runtime controls.
@@ -174,6 +189,9 @@ impl Director {
             last_time: None,
             last_bar_phase: 0.0,
             master_last: 0.0,
+            drop_bars_left: 0,
+            drop_secs_left: 0.0,
+            last_section: Section::Intro,
             started: false,
         };
         std::mem::swap(self, &mut fresh);
@@ -207,6 +225,13 @@ impl Director {
         // ------------------------------------------------------------------ beat clock
         let beat = beat::clock(&s, time, c.beat_lock_min_conf, self.beats_per_bar);
 
+        // Entering a drop (from the section state machine) also arms the drop flashes.
+        if s.section == Section::Drop && self.last_section != Section::Drop && !s.silent {
+            self.arm_drop_flashes(&beat);
+        }
+        self.last_section = s.section;
+        self.drop_secs_left = (self.drop_secs_left - dt).max(0.0);
+
         // ------------------------------------------------------------------ events
         let mut spawns = Vec::new();
         let drop_now = self.moods[MOOD_DROP];
@@ -220,7 +245,11 @@ impl Director {
             match e.kind {
                 EventKind::Kick => {
                     self.kick_impulse = self.kick_impulse.max(strength);
-                    if drop_now > 0.5 && beat.lock < 0.5 && strength >= c.kick_flash_min_strength {
+                    if drop_now > 0.5
+                        && beat.lock < 0.5
+                        && self.drop_secs_left > 0.0
+                        && strength >= c.kick_flash_min_strength
+                    {
                         self.limiter.request(FlashRequest {
                             at: e.time,
                             level: c.beat_flash_level * strength,
@@ -259,6 +288,7 @@ impl Director {
                 }
                 EventKind::DropStart => {
                     self.drop_impulse = 1.0;
+                    self.arm_drop_flashes(&beat);
                     let at = snap_to_beat(e.time, &beat);
                     self.limiter.request(FlashRequest {
                         at,
@@ -564,12 +594,16 @@ impl Director {
 
         // ------------------------------------------------------------------ strobe (FlashLimiter only)
         // Beat-locked: in a drop, flash on each predicted downbeat (the bar phase wrapped this frame).
+        // Only for the first `drop_flash_bars` bars, so the drop keeps its contrast.
         let wrapped = self.started && self.last_bar_phase > 0.75 && beat.bar_phase < 0.25;
-        if wrapped && beat.lock > 0.5 && drop_w > 0.5 {
-            self.limiter.request(FlashRequest {
-                at: time,
-                level: c.beat_flash_level * drop_w,
-            });
+        if wrapped && self.drop_bars_left > 0 {
+            self.drop_bars_left -= 1;
+            if beat.lock > 0.5 && drop_w > 0.5 {
+                self.limiter.request(FlashRequest {
+                    at: time,
+                    level: c.beat_flash_level * drop_w,
+                });
+            }
         }
         self.last_bar_phase = beat.bar_phase;
         let area = if self.controls.edge_mode {
