@@ -489,6 +489,8 @@ impl Director {
                 | EventKind::BuildUpStart
                 | EventKind::Silence
                 | EventKind::Resume => {}
+                // Phase 9: sweep sounds drive `sweeps` (director agent).
+                EventKind::SweepStart { .. } | EventKind::SweepEnd => {}
             }
         }
 

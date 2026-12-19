@@ -52,11 +52,19 @@ pub enum EventKind {
         /// Stable id for this sound within the track, 0..16.
         id: u8,
     },
+    /// Phase 9: a sweeping sound starts: a pitch glide or filter sweep (riser, dive, whip, scratch, "peow").
+    /// `strength` = how clear and fast the sweep is. Reported up to ~0.1 s after it starts (time = start).
+    SweepStart {
+        /// The pitch / brightness is rising (false = falling).
+        rising: bool,
+    },
+    /// Phase 9: the sweeping sound that the last `SweepStart` announced has ended.
+    SweepEnd,
 }
 
 impl EventKind {
     /// Every kind's name, in a stable order (for plot lanes and CSV parsing).
-    pub const NAMES: [&'static str; 14] = [
+    pub const NAMES: [&'static str; 16] = [
         "kick",
         "snare",
         "hat",
@@ -71,6 +79,8 @@ impl EventKind {
         "resume",
         "pattern_hit",
         "motif",
+        "sweep_start",
+        "sweep_end",
     ];
 
     /// Stable snake_case name (the `kind` column of events.csv). Index into [`EventKind::NAMES`] via
@@ -96,6 +106,8 @@ impl EventKind {
             EventKind::Resume => 11,
             EventKind::PatternHit { .. } => 12,
             EventKind::Motif { .. } => 13,
+            EventKind::SweepStart { .. } => 14,
+            EventKind::SweepEnd => 15,
         }
     }
 
@@ -130,6 +142,14 @@ impl EventKind {
             "pattern_hit" => EventKind::PatternHit {
                 stream: detail.strip_prefix("stream=")?.parse().ok()?,
             },
+            "sweep_start" => EventKind::SweepStart {
+                rising: match detail {
+                    "up" => true,
+                    "down" => false,
+                    _ => return None,
+                },
+            },
+            "sweep_end" => EventKind::SweepEnd,
             "motif" => EventKind::Motif {
                 id: detail.strip_prefix("id=")?.parse().ok()?,
             },
@@ -143,6 +163,7 @@ impl EventKind {
             EventKind::SectionChange { from, to } => format!("{}->{}", from.name(), to.name()),
             EventKind::PatternHit { stream } => format!("stream={stream}"),
             EventKind::Motif { id } => format!("id={id}"),
+            EventKind::SweepStart { rising } => (if rising { "up" } else { "down" }).to_string(),
             _ => String::new(),
         }
     }
@@ -184,6 +205,9 @@ mod tests {
             EventKind::Resume,
             EventKind::PatternHit { stream: 2 },
             EventKind::Motif { id: 11 },
+            EventKind::SweepStart { rising: true },
+            EventKind::SweepStart { rising: false },
+            EventKind::SweepEnd,
         ];
         for (i, k) in all.into_iter().enumerate() {
             assert_eq!(k.lane(), i);

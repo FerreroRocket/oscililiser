@@ -247,14 +247,17 @@ pub struct Post {
     pub haze: f32,
 }
 
-/// Phase 8: slow, beat-locked waving beams for sustained sounds and flowing sections.
+/// Sweeping beams. Phase 9: driven by sweeping *sounds* (`SweepStart` / `SweepEnd`): they flash on when one
+/// starts, whip across fast in the sound's direction while it lasts, and snap off when it ends. The
+/// renderer must not fade or smooth `intensity` beyond a few ms.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Sweeps {
-    /// Brightness. 0..1 (0 = off).
+    /// Brightness. 0..1 (0 = off). Switches on/off sharply (a flash), not a fade.
     pub intensity: f32,
     /// Number of beams. ≥ 0 (fractional fades the last one).
     pub count: f32,
-    /// Sweep rate in cycles per bar (locked to `beat.bar_phase`). ≥ 0.
+    /// Sweep rate in cycles per bar (locked to `beat.bar_phase`). Signed: > 0 swings one way (rising
+    /// sound: up / outward), < 0 the other (falling sound: down / inward).
     pub speed: f32,
     /// Angular range each beam sweeps through. Radians, ≥ 0.
     pub spread: f32,
