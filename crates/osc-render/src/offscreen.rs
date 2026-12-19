@@ -78,6 +78,11 @@ impl Offscreen {
         })
     }
 
+    /// Edge-overlay mode (see [`Renderer::set_edge_overlay`]).
+    pub fn set_edge_overlay(&mut self, on: bool) {
+        self.renderer.set_edge_overlay(on);
+    }
+
     /// Adapter name and backend.
     pub fn adapter(&self) -> &str {
         &self.adapter_info

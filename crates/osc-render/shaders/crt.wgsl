@@ -49,8 +49,8 @@ fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
     let corner = 0.035;
     let d = length(max(edge - vec2(1.0 - corner), vec2(0.0))) - corner;
     let screen = 1.0 - smoothstep(-0.006, 0.002, max(d, max(edge.x, edge.y) - 1.0));
-    if (screen <= 0.0) {
-        return vec4(0.0, 0.0, 0.0, 1.0);
+        if (screen <= 0.0) {
+        return vec4(0.0, 0.0, 0.0, select(1.0, 0.0, F.edge_overlay > 0.5));
     }
 
     // --- chromatic aberration: radial, growing toward the edges.
@@ -108,9 +108,15 @@ fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
         t = mix(t, clamp(F.strobe.rgb, vec3(0.0), vec3(1.0)), clamp(F.strobe_level, 0.0, 1.0) * area);
     }
 
-    t *= screen;
+        t *= screen;
     if (F.encode_srgb > 0.5) {
         t = srgb_encode(t);
+    }
+    if (F.edge_overlay > 0.5) {
+        // Edge mode: only a frame band is drawn; the inside is fully transparent so the desktop shows.
+        // Same geometry as the edge-only strobe mask above (the FlashLimiter assumes ≈0.25 of the screen).
+        let band = smoothstep(0.86, 0.94, max(abs(p.x), abs(p.y)));
+        return vec4(t * band, band); // premultiplied alpha
     }
     return vec4(t, 1.0);
 }

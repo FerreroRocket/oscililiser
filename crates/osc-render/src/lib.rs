@@ -58,4 +58,45 @@ mod tests {
             off.adapter()
         );
     }
+
+    /// Edge overlay: the centre is fully transparent, the frame band is opaque-ish and lit. Skips without a GPU.
+    #[test]
+    fn edge_overlay_is_transparent_inside() {
+        let cfg: Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
+        let (w, h) = (320u32, 180u32);
+        let mut off = match Offscreen::new(w, h, &cfg.render) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("skipping GPU test: {e}");
+                return;
+            }
+        };
+        off.set_edge_overlay(true);
+        let player = player::FakePlayer::new(cfg, player::FakePlayerConfig::embedded());
+        let state = osc_core::MusicState {
+            time: 1.0,
+            ..Default::default()
+        };
+        let mut scene = player.scene(&state, 1.0 / 60.0);
+        scene.strobe.level = 0.5;
+        scene.strobe.edge_only = true;
+        scene.strobe.color = [1.0, 1.0, 1.0];
+        let wave = player::synth_waveform(&state, &player::FakePlayerConfig::embedded(), 48_000.0);
+        let px = off.frame(&scene, &wave);
+        let at = |x: u32, y: u32| {
+            let i = ((y * w + x) * 4) as usize;
+            [px[i], px[i + 1], px[i + 2], px[i + 3]]
+        };
+        let centre = at(w / 2, h / 2);
+        assert_eq!(
+            centre,
+            [0, 0, 0, 0],
+            "centre must be fully transparent: {centre:?}"
+        );
+        let edge = at(2, h / 2);
+        assert!(edge[3] > 200, "frame band is opaque: {edge:?}");
+        assert!(edge[0] > 30, "edge strobe lights the band: {edge:?}");
+        // (Premultiplication is exact only on a non-sRGB target, which the overlay uses; this offscreen
+        // target is sRGB, so the hardware re-encodes colour after the shader. Not asserted here.)
+    }
 }

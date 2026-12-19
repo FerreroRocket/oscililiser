@@ -51,9 +51,12 @@ pub struct RenderArgs {
     /// Annotation whose sections/character/drops stand in for Phase 4 (default: found by file stem).
     #[arg(long)]
     annotation: Option<PathBuf>,
-    /// Don't look for an annotation: the Director gets the analyser's output only.
+        /// Don't look for an annotation: the Director gets the analyser's output only.
     #[arg(long)]
     no_annotation: bool,
+    /// Edge mode: only a frame band around the screen, transparent inside (PNG alpha). For previews.
+    #[arg(long)]
+    edge: bool,
 }
 
 /// MusicState + events → Director → SceneParams, one frame at a time.
@@ -240,13 +243,20 @@ pub fn render(args: RenderArgs, config: Config) -> Result<()> {
         }
         None => None,
     };
+        let mut director = Director::new(&config);
+    if args.edge {
+        let mut c = director.controls();
+        c.edge_mode = true;
+        director.set_controls(c);
+    }
     let mut driver = Driver {
-        director: Director::new(&config),
+        director,
         script,
         prev_t: f64::NEG_INFINITY,
     };
     let mut off = Offscreen::new(args.width, args.height, &config.render)
         .map_err(|e| anyhow!("can't start the renderer: {e}"))?;
+    off.set_edge_overlay(args.edge);
     let dt = 1.0 / args.fps;
     let frame_at = |n: i64| start + n as f64 * dt;
     let warmup = (args.history / dt).round() as i64;

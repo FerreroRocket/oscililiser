@@ -10,11 +10,17 @@
 //! - **render** (main thread, winit + wgpu): reads the latest snapshot without waiting
 //!   (CLAUDE.md rule 3), extrapolates stream time to the frame, runs the Director and the renderer.
 //!
+//! `--edge`: edge mode (Windows): a transparent, click-through, always-on-top overlay that draws only a
+//! frame band around the primary monitor, so you can keep working underneath. Ctrl+C in the console quits.
+//!
 //! Keys (window focused): Esc quit · F11/F fullscreen · S strobe on/off · P next palette ·
 //! ↑/↓ latency offset ±10 ms · D one-line debug readout.
 //! Not yet: edge mode, tray icon, global hotkeys, settings UI, device-change handling (Phase 7).
 
 use anyhow::{Context, Result, bail};
+
+#[cfg(windows)]
+mod edge;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use osc_analysis::Analyzer;
 use osc_core::{Config, Event, MusicState, Waveform};
@@ -198,16 +204,47 @@ struct Gpu {
     renderer: Renderer,
 }
 
-struct App {
-    config: Config,
-    gpu: Option<Gpu>,
-    director: Director,
+/// Analysis output → Director, one frame at a time. Shared by the window and the edge overlay.
+pub(crate) struct Live {
+    pub director: Director,
     snaps: triple_buffer::Output<Snapshot>,
     events_in: rtrb::Consumer<Event>,
     events: Vec<Event>,
     last_frame: Instant,
     last_time: f64,
-    latency_offset_s: f64,
+    pub latency_offset_s: f64,
+}
+
+impl Live {
+    /// This frame's scene and the waveform to draw it with.
+    pub fn next(&mut self) -> (osc_core::SceneParams, &Waveform) {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.25);
+        self.last_frame = now;
+        self.events.clear();
+        while let Ok(e) = self.events_in.pop() {
+            self.events.push(e);
+        }
+        let snap = self.snaps.read();
+        // Stream time of this frame: the latest analysed time, moved on by the wall time since it was
+        // published (at most 0.25 s, so a stalled analysis doesn't run away), minus the latency offset.
+        let ahead = snap.at.elapsed().as_secs_f64().min(0.25);
+        let time = (snap.state.time + ahead - self.latency_offset_s).max(self.last_time);
+        self.last_time = time;
+        let scene = self.director.direct(&snap.state, &self.events, time, dt);
+        (scene, &snap.wave)
+    }
+
+    /// The latest analyser state (debug readout).
+    pub fn state(&mut self) -> MusicState {
+        self.snaps.read().state
+    }
+}
+
+struct App {
+    config: Config,
+    gpu: Option<Gpu>,
+    live: Live,
     stop: Arc<AtomicBool>,
 }
 
@@ -307,17 +344,23 @@ impl App {
     }
 
     fn key(&mut self, event_loop: &ActiveEventLoop, key: Key) {
-        let mut c = self.director.controls();
+        let mut c = self.live.director.controls();
         match key {
             Key::Named(NamedKey::Escape) => event_loop.exit(),
             Key::Named(NamedKey::F11) => self.toggle_fullscreen(),
             Key::Named(NamedKey::ArrowUp) => {
-                self.latency_offset_s += 0.010;
-                println!("latency offset {:+.0} ms", self.latency_offset_s * 1000.0);
+                self.live.latency_offset_s += 0.010;
+                println!(
+                    "latency offset {:+.0} ms",
+                    self.live.latency_offset_s * 1000.0
+                );
             }
             Key::Named(NamedKey::ArrowDown) => {
-                self.latency_offset_s -= 0.010;
-                println!("latency offset {:+.0} ms", self.latency_offset_s * 1000.0);
+                self.live.latency_offset_s -= 0.010;
+                println!(
+                    "latency offset {:+.0} ms",
+                    self.live.latency_offset_s * 1000.0
+                );
             }
             Key::Character(ref s) => match s.to_ascii_lowercase().as_str() {
                 "f" => self.toggle_fullscreen(),
@@ -330,7 +373,7 @@ impl App {
                     println!("palette {:?}", c.palette);
                 }
                 "d" => {
-                    let s = &self.snaps.read().state;
+                    let s = &self.live.state();
                     println!(
                         "t {:.1}s  {:.1} BPM (conf {:.2})  section {}  jitter {:.2} flow {:.2} harsh {:.2} tension {:.2}",
                         s.time,
@@ -347,7 +390,7 @@ impl App {
             },
             _ => {}
         }
-        self.director.set_controls(c);
+        self.live.director.set_controls(c);
     }
 
     fn toggle_fullscreen(&self) {
@@ -362,20 +405,7 @@ impl App {
     }
 
     fn draw(&mut self) {
-        let now = Instant::now();
-        let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.25);
-        self.last_frame = now;
-        self.events.clear();
-        while let Ok(e) = self.events_in.pop() {
-            self.events.push(e);
-        }
-        let snap = self.snaps.read();
-        // Stream time of this frame: the latest analysed time, moved on by the wall time since it was
-        // published (at most 0.25 s, so a stalled analysis doesn't run away), minus the latency offset.
-        let ahead = snap.at.elapsed().as_secs_f64().min(0.25);
-        let time = (snap.state.time + ahead - self.latency_offset_s).max(self.last_time);
-        self.last_time = time;
-        let scene = self.director.direct(&snap.state, &self.events, time, dt);
+        let (scene, wave) = self.live.next();
         let Some(gpu) = &mut self.gpu else { return };
         let frame = match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
@@ -388,14 +418,8 @@ impl App {
         };
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        gpu.renderer.render(
-            &gpu.device,
-            &gpu.queue,
-            &mut encoder,
-            &view,
-            &scene,
-            &snap.wave,
-        );
+        gpu.renderer
+            .render(&gpu.device, &gpu.queue, &mut encoder, &view, &scene, wave);
         gpu.queue.submit([encoder.finish()]);
         gpu.window.pre_present_notify();
         gpu.queue.present(frame);
@@ -417,19 +441,33 @@ fn main() -> Result<()> {
     );
     let stop = Arc::new(AtomicBool::new(false));
     let (_stream, snaps, events_in) = start_audio(&config, stop.clone())?;
-    let director = Director::new(&config);
-    let event_loop = EventLoop::new()?;
-    event_loop.set_control_flow(ControlFlow::Poll);
-    let mut app = App {
+    let edge = std::env::args().any(|a| a == "--edge");
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut live = Live {
         latency_offset_s: f64::from(config.audio.latency_offset_ms) / 1000.0,
-        config,
-        gpu: None,
-        director,
+        director: Director::new(&config),
         snaps,
         events_in,
         events: Vec::with_capacity(256),
         last_frame: Instant::now(),
         last_time: 0.0,
+    };
+    if edge {
+        #[cfg(windows)]
+        {
+            let r = edge::run(&config, &mut live);
+            stop.store(true, Ordering::Relaxed);
+            return r;
+        }
+        #[cfg(not(windows))]
+        bail!("--edge needs Windows (DirectComposition overlay)");
+    }
+    let event_loop = EventLoop::new()?;
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut app = App {
+        config,
+        gpu: None,
+        live,
         stop,
     };
     event_loop.run_app(&mut app)?;

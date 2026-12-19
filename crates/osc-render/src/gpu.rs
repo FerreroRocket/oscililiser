@@ -46,6 +46,8 @@ struct FrameUniform {
     haze: f32,
     encode_srgb: f32,
     strobe_level: f32,
+    edge_overlay: f32,
+    _pad: [f32; 3],
 }
 
 /// Exponential decay factor for one frame. τ ≤ 0 means "no persistence".
@@ -62,7 +64,12 @@ fn rgb4(c: [f32; 3], a: f32) -> [f32; 4] {
 }
 
 impl FrameUniform {
-    fn new(scene: &SceneParams, size: [u32; 2], encode_srgb: bool) -> FrameUniform {
+    fn new(
+        scene: &SceneParams,
+        size: [u32; 2],
+        encode_srgb: bool,
+        edge_overlay: bool,
+    ) -> FrameUniform {
         let (w, h) = (size[0] as f32, size[1] as f32);
         let res = h / 1080.0;
         let p = &scene.post;
@@ -87,16 +94,23 @@ impl FrameUniform {
             exposure: p.exposure * scene.master.max(0.0),
             bloom: p.bloom,
             bloom_radius: p.bloom_radius,
-            curvature: p.curvature + bb.bulge,
+            // A flat overlay on the desktop: no glass curvature.
+            curvature: if edge_overlay {
+                0.0
+            } else {
+                p.curvature + bb.bulge
+            },
             scanlines: p.scanlines.clamp(0.0, 1.0),
             mask: p.mask.clamp(0.0, 1.0),
             halation: p.halation,
-            vignette: p.vignette,
+            vignette: if edge_overlay { 0.0 } else { p.vignette },
             grain: p.grain,
             chroma: (p.chroma_aberration + bb.chroma_kick) * res,
             haze: p.haze,
             encode_srgb: if encode_srgb { 1.0 } else { 0.0 },
             strobe_level: scene.strobe.level.clamp(0.0, 1.0),
+            edge_overlay: if edge_overlay { 1.0 } else { 0.0 },
+            _pad: [0.0; 3],
         }
     }
 }
@@ -145,6 +159,7 @@ pub struct Renderer {
     segment_capacity: usize,
     elements: Elements,
     scope_points: Vec<[f32; 2]>,
+    edge_overlay: bool,
 }
 
 const ADDITIVE: wgpu::BlendState = wgpu::BlendState {
@@ -290,6 +305,7 @@ impl Renderer {
             segment_capacity,
             elements: Elements::default(),
             scope_points: Vec::new(),
+            edge_overlay: false,
         })
     }
 
@@ -320,6 +336,13 @@ impl Renderer {
     }
 
     /// Clear the phosphor (e.g. after a seek).
+    /// Edge mode on a transparent overlay window: only a frame band around the screen is drawn, with
+    /// premultiplied alpha (configure the surface with `CompositeAlphaMode::PreMultiplied`); no curvature
+    /// or vignette. Pair with `Controls::edge_mode` in the Director.
+    pub fn set_edge_overlay(&mut self, on: bool) {
+        self.edge_overlay = on;
+    }
+
     pub fn clear(&mut self) {
         if let Some(t) = &mut self.targets {
             t.needs_clear = true;
@@ -407,7 +430,7 @@ impl Renderer {
             .targets
             .as_mut()
             .expect("call resize() before render()");
-        let uniform = FrameUniform::new(scene, t.size, self.encode_srgb);
+        let uniform = FrameUniform::new(scene, t.size, self.encode_srgb, self.edge_overlay);
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniform));
 
         let view = View {
@@ -680,7 +703,7 @@ mod tests {
 
     #[test]
     fn uniform_matches_wgsl_layout() {
-        // 4 vec4 + 2 vec2 + 20 f32 = 160 bytes, a multiple of 16.
-        assert_eq!(std::mem::size_of::<FrameUniform>(), 160);
+        // 4 vec4 + 2 vec2 + 21 f32 + 3 pad = 176 bytes, a multiple of 16.
+        assert_eq!(std::mem::size_of::<FrameUniform>(), 176);
     }
 }

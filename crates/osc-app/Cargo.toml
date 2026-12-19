@@ -25,6 +25,15 @@ winit.workspace = true
 pollster.workspace = true
 toml.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_LibraryLoader",
+    "Win32_Graphics_Gdi",
+] }
+
 # Phase 0 spikes (examples/). Throwaway; see docs/SPIKES.md.
 [dev-dependencies]
 cpal.workspace = true

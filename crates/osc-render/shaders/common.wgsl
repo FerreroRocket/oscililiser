@@ -27,7 +27,11 @@ struct Frame {
     chroma: f32,             // px at the target resolution
     haze: f32,
     encode_srgb: f32,        // 1 = target is not an sRGB format: encode in shader
-    strobe_level: f32,       // 0..1, already through the FlashLimiter
+        strobe_level: f32,       // 0..1, already through the FlashLimiter
+    edge_overlay: f32,       // 1 = edge mode on a transparent overlay: only a frame band, premultiplied alpha
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
 };
 @group(0) @binding(0) var<uniform> F: Frame;
 
