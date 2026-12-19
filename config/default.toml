@@ -12,6 +12,18 @@ silence_threshold_db = -60.0   # RMS dBFS below which input counts as silent
 silence_hold_s = 0.5           # stay below the threshold this long before Silence fires
 capture_buffer_ms = 5.0        # Phase 10A: WASAPI loopback buffer to request; 0 = driver default
 
+# Phase 10B: sync-out mode (docs/SYNC_OUT.md). Windows plays to a virtual cable (VB-Audio "CABLE Input");
+# the app analyses the cable and plays it on to your speakers delay_ms later, so visuals land on the sound.
+[audio.sync_out]
+enabled = false                # or run with --sync-out
+capture_device = "CABLE"       # name substring; "CABLE Output" (recording) or "CABLE Input" (loopback)
+output_device = ""             # your speakers/headphones, name substring; "" = Windows default if it isn't the cable
+delay_ms = 120.0               # D: audio delay (20..1000); [ and ] change it live by 10 ms
+output_latency_ms = 20.0       # assumed speaker latency when the driver doesn't report it (Bluetooth: 150–250)
+output_buffer_ms = 0.0         # playback buffer to request; 0 = driver default
+resync_ms = 15.0               # delay errors above this resync at once (crossfade / short silence)
+max_correction_ppm = 1000.0    # clock-drift correction limit (1000 ppm = ±0.1 % resampling)
+
 # --------------------------------------------------------------------------------------- analysis
 [analysis]
 fft_size = 2048                # samples at 48 kHz (scaled ×2 at 88.2/96 kHz, ×4 at 192 kHz)

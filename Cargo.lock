@@ -1750,6 +1750,7 @@ dependencies = [
  "bytemuck",
  "cpal",
  "osc-analysis",
+ "osc-audio",
  "osc-core",
  "osc-director",
  "osc-render",
@@ -1766,6 +1767,9 @@ dependencies = [
 [[package]]
 name = "osc-audio"
 version = "0.0.1"
+dependencies = [
+ "rtrb",
+]
 
 [[package]]
 name = "osc-core"

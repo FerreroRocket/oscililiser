@@ -207,6 +207,9 @@ A pure function `fn direct(state: &MusicState, mem: &mut DirectorMemory, dt) -> 
   Options: strip thickness, which edges, intensity cap, and "pause when a fullscreen app is focused".
 - **Windowed** for debugging, with an egui debug overlay showing every MusicState feature as live meters plus event ticks.
 - Tray icon and global hotkeys: cycle mode, toggle strobe, toggle debug overlay, palette next.
+- **Sync-out** (Phase 10B, `--sync-out`, `[audio.sync_out]`, docs/SYNC_OUT.md): Windows plays into a virtual cable; the app
+  analyses it at once and plays it on to the real speakers `D` ms later (`osc_audio::sync_out`: drift-corrected delay line).
+  Snapshots are held until heard, events arrive `D` early and the Director fires them at their `time`. Works with every mode.
 
 ### 3.5 Performance targets
 Below 3% CPU for analysis. GPU frame ≤4 ms at 1440p on a mid-range card. When silent for more than 5 s, drop to 10 fps and dim (laptop battery).
