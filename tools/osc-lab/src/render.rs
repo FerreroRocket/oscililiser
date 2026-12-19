@@ -45,7 +45,7 @@ pub struct RenderArgs {
     /// Seconds rendered before the first output frame, so phosphor trails have history.
     #[arg(long, default_value_t = 3.0)]
     history: f64,
-        /// Synthetic-waveform knobs for features.csv input (default: the built-in config/fake_player.toml).
+    /// Synthetic-waveform knobs for features.csv input (default: the built-in config/fake_player.toml).
     #[arg(long)]
     player: Option<PathBuf>,
     /// Annotation whose sections/character/drops stand in for Phase 4 (default: found by file stem).
@@ -95,7 +95,7 @@ impl Source {
             .extension()
             .map(|e| e.to_string_lossy().to_ascii_lowercase());
         match ext.as_deref() {
-                        Some("wav" | "flac") => {
+            Some("wav" | "flac") => {
                 let audio = wav::read(path)?;
                 let analyzer = Box::new(Analyzer::new(audio.sample_rate, config));
                 Ok(Source::Wav {
@@ -125,7 +125,7 @@ impl Source {
         }
     }
 
-        /// State, waveform and new events at stream time `t`. Audio input only moves forward.
+    /// State, waveform and new events at stream time `t`. Audio input only moves forward.
     fn at(&mut self, t: f64) -> (MusicState, Waveform, Vec<Event>) {
         match self {
             Source::Wav {
@@ -136,7 +136,7 @@ impl Source {
             } => {
                 let total = audio.samples.len() / 2;
                 let target = ((t * f64::from(audio.sample_rate)) as usize).min(total);
-                                let mut events = Vec::new();
+                let mut events = Vec::new();
                 if target > *fed_frames {
                     let (s, ev) = analyzer.process(&audio.samples[*fed_frames * 2..target * 2]);
                     **state = s;
@@ -149,7 +149,7 @@ impl Source {
                 let s = track.at(t);
                 // Phase the synthetic waveform by the frame time, not the hop time, so it moves smoothly.
                 let s_now = MusicState { time: t, ..s };
-                                (
+                (
                     s,
                     player::synth_waveform(&s_now, knobs, 48_000.0),
                     Vec::new(),
@@ -224,7 +224,7 @@ pub fn render(args: RenderArgs, config: Config) -> Result<()> {
         );
     }
 
-        let audio_input = matches!(source, Source::Wav { .. });
+    let audio_input = matches!(source, Source::Wav { .. });
     let ann_path = if args.no_annotation || !audio_input {
         None
     } else {
@@ -272,7 +272,7 @@ pub fn render(args: RenderArgs, config: Config) -> Result<()> {
         if t < 0.0 {
             continue;
         }
-                let (scene, wave) = driver.scene(&mut source, t, dt as f32);
+        let (scene, wave) = driver.scene(&mut source, t, dt as f32);
         off.step(&scene, &wave);
         warm_frames += 1;
     }
@@ -285,7 +285,7 @@ pub fn render(args: RenderArgs, config: Config) -> Result<()> {
     }
 
     if !clip {
-                let (scene, wave) = driver.scene(&mut source, start, dt as f32);
+        let (scene, wave) = driver.scene(&mut source, start, dt as f32);
         let rgba = off.frame(&scene, &wave);
         write_png(&args.out, args.width, args.height, &rgba)?;
         println!("wrote {}", args.out.display());
@@ -324,7 +324,7 @@ pub fn render(args: RenderArgs, config: Config) -> Result<()> {
     let mut stdin = child.stdin.take().expect("piped stdin");
     let t0 = Instant::now();
     for n in 0..=last {
-                let (scene, wave) = driver.scene(&mut source, frame_at(n), dt as f32);
+        let (scene, wave) = driver.scene(&mut source, frame_at(n), dt as f32);
         let rgba = off.frame(&scene, &wave);
         stdin.write_all(&rgba).context("writing frames to ffmpeg")?;
     }
