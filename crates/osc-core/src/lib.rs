@@ -25,7 +25,7 @@ pub mod scene;
 pub mod waveform;
 
 pub use config::Config;
-pub use event::{Event, EventKind};
+pub use event::{Contour, Event, EventKind};
 pub use music::{Band, Envelope, MusicState, NUM_BANDS, OnsetStrengths, Section};
 pub use scene::{Palette, PaletteColors, SceneParams};
 pub use waveform::{WAVEFORM_LEN, Waveform};

@@ -60,11 +60,64 @@ pub enum EventKind {
     },
     /// Phase 9: the sweeping sound that the last `SweepStart` announced has ended.
     SweepEnd,
+    /// Phase 10: a sound recognised by the *shape* of its spectrogram (its pitch/brightness contour and
+    /// envelope), independent of its absolute pitch and of its speed: the same sound played higher, lower,
+    /// faster or slower gets the same `id`. `time` = the sound's start; `strength` 0..1 = match confidence
+    /// × loudness. Reported once enough of the sound has been heard to recognise it (a known shape: from
+    /// its first ~60–100 ms; a new one: after it ends). With audio lookahead (sync-out mode) the director
+    /// schedules it at `time`, so a late report still lands on time.
+    Shape {
+        /// Stable id of this shape within the track, 0..32 (a cluster of similar-looking sounds).
+        id: u8,
+        /// The broad contour, for choosing a fitting effect.
+        contour: Contour,
+    },
+}
+
+/// The broad pitch/brightness contour of a recognised sound (Phase 10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Contour {
+    /// Roughly level (a stab, a chord hit, a tone).
+    Flat,
+    /// Goes up (riser, "boing", upward scratch).
+    Rising,
+    /// Goes down (zap, "peow", dive, power-down).
+    Falling,
+    /// Up then down.
+    Arch,
+    /// Down then up ("wop", wah).
+    Dip,
+    /// Alternates up and down several times (scratch, wobble, zigzag tone).
+    Zigzag,
+}
+
+impl Contour {
+    /// Every contour's name, in a stable order.
+    pub const NAMES: [&'static str; 6] = ["flat", "rising", "falling", "arch", "dip", "zigzag"];
+
+    /// Stable snake_case name.
+    pub fn name(self) -> &'static str {
+        Contour::NAMES[self as usize]
+    }
+
+    /// Parse a name from [`Contour::NAMES`].
+    pub fn from_name(s: &str) -> Option<Contour> {
+        Some(match s {
+            "flat" => Contour::Flat,
+            "rising" => Contour::Rising,
+            "falling" => Contour::Falling,
+            "arch" => Contour::Arch,
+            "dip" => Contour::Dip,
+            "zigzag" => Contour::Zigzag,
+            _ => return None,
+        })
+    }
 }
 
 impl EventKind {
     /// Every kind's name, in a stable order (for plot lanes and CSV parsing).
-    pub const NAMES: [&'static str; 16] = [
+    pub const NAMES: [&'static str; 17] = [
         "kick",
         "snare",
         "hat",
@@ -81,6 +134,7 @@ impl EventKind {
         "motif",
         "sweep_start",
         "sweep_end",
+        "shape",
     ];
 
     /// Stable snake_case name (the `kind` column of events.csv). Index into [`EventKind::NAMES`] via
@@ -108,6 +162,7 @@ impl EventKind {
             EventKind::Motif { .. } => 13,
             EventKind::SweepStart { .. } => 14,
             EventKind::SweepEnd => 15,
+            EventKind::Shape { .. } => 16,
         }
     }
 
@@ -150,6 +205,13 @@ impl EventKind {
                 },
             },
             "sweep_end" => EventKind::SweepEnd,
+            "shape" => {
+                let (id, contour) = detail.split_once(' ')?;
+                EventKind::Shape {
+                    id: id.strip_prefix("id=")?.parse().ok()?,
+                    contour: Contour::from_name(contour)?,
+                }
+            }
             "motif" => EventKind::Motif {
                 id: detail.strip_prefix("id=")?.parse().ok()?,
             },
@@ -164,6 +226,7 @@ impl EventKind {
             EventKind::PatternHit { stream } => format!("stream={stream}"),
             EventKind::Motif { id } => format!("id={id}"),
             EventKind::SweepStart { rising } => (if rising { "up" } else { "down" }).to_string(),
+            EventKind::Shape { id, contour } => format!("id={id} {}", contour.name()),
             _ => String::new(),
         }
     }
@@ -177,7 +240,11 @@ pub struct Event {
     /// How strongly. Unitless, 0..1 (normalised onset strength or detector confidence).
     pub strength: f32,
     /// When it happened, in stream time (seconds; see `music` module docs). This is the best estimate
-    /// of the musical moment, so it can be a few ms *earlier* than the `MusicState::time` it is reported with.
+    /// of the musical moment, so it can be *earlier* than the `MusicState::time` it is reported with
+    /// (detection lag), and, for predicted events (pattern / beat-grid predictions, Phase 10), *later*.
+    /// Phase 10: the Director acts on an event at its `time` on the frame clock, never earlier: events
+    /// reported ahead of the frame (audio lookahead, predictions) wait until the frame reaches them; late
+    /// ones act at once, with their attack intact rather than skipped.
     pub time: f64,
 }
 
@@ -207,6 +274,10 @@ mod tests {
             EventKind::Motif { id: 11 },
             EventKind::SweepStart { rising: true },
             EventKind::SweepEnd,
+            EventKind::Shape {
+                id: 7,
+                contour: Contour::Zigzag,
+            },
         ];
         for (i, k) in all.into_iter().enumerate() {
             assert_eq!(k.lane(), i);

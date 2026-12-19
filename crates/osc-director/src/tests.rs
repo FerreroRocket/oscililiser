@@ -96,6 +96,13 @@ fn random_events(rng: &mut Rng, t: f64) -> Vec<Event> {
                 14 => EventKind::SweepStart {
                     rising: rng.next() % 2 == 0,
                 },
+                16 => EventKind::Shape {
+                    id: (rng.next() % 40) as u8,
+                    contour: osc_core::Contour::from_name(
+                        osc_core::Contour::NAMES[(rng.next() % 6) as usize],
+                    )
+                    .unwrap(),
+                },
                 _ => EventKind::parse(EventKind::NAMES[lane], "").unwrap(),
             };
             out.push(Event {

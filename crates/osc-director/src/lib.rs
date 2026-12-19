@@ -550,6 +550,8 @@ impl Director {
                     self.sweeps.start(e.time, time, strength, rising);
                 }
                 EventKind::SweepEnd => self.sweeps.end(a, time),
+                // Phase 10: shape-recognised sounds (director agent).
+                EventKind::Shape { .. } => {}
             }
         }
 
