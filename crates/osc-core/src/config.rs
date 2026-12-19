@@ -327,6 +327,41 @@ pub struct DirectorConfig {
     pub shatter_novelty: f32,
     /// Spring stiffness per visual parameter (critically damped). 1/s; higher = snappier.
     pub springs: SpringConfig,
+    /// Phase 8: small-drum spotlights, split lasers, sweeps and busyness.
+    pub accents: AccentConfig,
+}
+
+/// `[director.accents]` (Phase 8): spotlights for small drums, split lasers for motifs and accented hats,
+/// and the busyness measure that scales them. Gaps are per-kind rate limits between spawns.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccentConfig {
+    /// Window of the smoothed hit rate (all percussive events + pattern hits). Seconds, > 0.
+    pub busy_window_s: f32,
+    /// Hits per beat that count as fully busy (busyness 1). > 0.
+    pub busy_hits_per_beat: f32,
+    /// Snares weaker than this are ghost snares and get a spotlight (on top of their zigzag). 0..1.
+    pub ghost_snare_max_strength: f32,
+    /// Busyness above which ordinary hats also get spotlights. 0..1 (> 1 disables).
+    pub hat_spot_busy: f32,
+    /// Minimum gap between spotlights when not busy / fully busy. Beats (stretched up to 3× in calm sections).
+    pub spot_gap_beats_idle: f32,
+    /// See `spot_gap_beats_idle`. Beats.
+    pub spot_gap_beats_busy: f32,
+    /// Hard cap on spotlights. Per second, > 0.
+    pub spot_max_per_s: f32,
+    /// Busyness above which accented hats and hat pattern hits become split lasers. 0..1 (> 1 disables).
+    pub split_busy_min: f32,
+    /// Hats at least this strong count as accented. 0..1.
+    pub split_hat_strength: f32,
+    /// Minimum gap between hat split lasers when just busy / fully busy. Beats.
+    pub split_gap_beats_idle: f32,
+    /// See `split_gap_beats_idle`. Beats.
+    pub split_gap_beats_busy: f32,
+    /// Hard cap on split lasers (hats and motifs together). Per second, > 0.
+    pub split_max_per_s: f32,
+    /// Minimum gap between split lasers of the same motif. Beats.
+    pub motif_gap_beats: f32,
 }
 
 /// `[director.springs]`: critically damped spring stiffness (angular frequency), 1/s.
@@ -577,6 +612,40 @@ impl Config {
         }
         if d.mood_crossfade_s < 0.0 {
             errs.push("director.mood_crossfade_s must be ≥ 0".into());
+        }
+        let a = &d.accents;
+        for (name, x) in [
+            ("director.accents.busy_window_s", a.busy_window_s),
+            ("director.accents.busy_hits_per_beat", a.busy_hits_per_beat),
+            ("director.accents.spot_max_per_s", a.spot_max_per_s),
+            ("director.accents.split_max_per_s", a.split_max_per_s),
+        ] {
+            if !(x > 0.0 && x.is_finite()) {
+                errs.push(format!("{name} must be > 0, is {x}"));
+            }
+        }
+        for (name, x) in [
+            (
+                "director.accents.spot_gap_beats_idle",
+                a.spot_gap_beats_idle,
+            ),
+            (
+                "director.accents.spot_gap_beats_busy",
+                a.spot_gap_beats_busy,
+            ),
+            (
+                "director.accents.split_gap_beats_idle",
+                a.split_gap_beats_idle,
+            ),
+            (
+                "director.accents.split_gap_beats_busy",
+                a.split_gap_beats_busy,
+            ),
+            ("director.accents.motif_gap_beats", a.motif_gap_beats),
+        ] {
+            if !(x >= 0.0 && x.is_finite()) {
+                errs.push(format!("{name} must be ≥ 0, is {x}"));
+            }
         }
         let post = &self.render.post;
         for (name, x, hi) in [

@@ -21,7 +21,7 @@ struct Frame {
     cols: Vec<f32>,
 }
 
-const COLUMNS: [&str; 26] = [
+const COLUMNS: [&str; 30] = [
     "master",
     "mood_flow",
     "mood_jitter",
@@ -48,7 +48,14 @@ const COLUMNS: [&str; 26] = [
     "spawn_laser",
     "spawn_flare",
     "spawn_shatter",
+    "sweeps_intensity",
+    "spotlight_intensity",
+    "spawn_spotlight",
+    "spawn_split_laser",
 ];
+
+/// Section kind, mean master, mean moods, seconds, [spotlights/s, split lasers/s].
+type SectionRow = (Section, f32, [f32; 5], f32, [f32; 2]);
 
 /// Per-track results for the summary.
 pub struct TrackSummary {
@@ -57,7 +64,8 @@ pub struct TrackSummary {
     flashes: usize,
     max_flashes_per_s: usize,
     drop_flash_delay_ms: Vec<Option<f64>>,
-    by_section: Vec<(Section, f32, [f32; 5], f32)>, // section, mean master, mean moods, seconds
+    // section, mean master, mean moods, seconds, spotlights/s, split lasers/s
+    by_section: Vec<SectionRow>,
 }
 
 /// Run every annotation in `paths` (files, or directories of `*.toml`).
@@ -223,6 +231,10 @@ fn drive(script: &Script, config: &Config, fps: f64) -> Vec<Frame> {
                 count(SpawnKind::Laser),
                 count(SpawnKind::Flare),
                 count(SpawnKind::ShatterGhosts),
+                p.sweeps.intensity,
+                p.spotlights.intensity,
+                count(SpawnKind::Spotlight),
+                count(SpawnKind::SplitLaser),
             ],
         });
     }
@@ -298,7 +310,9 @@ fn summarise(a: &Annotation, name: &str, frames: &[Frame], _script: &Script) -> 
             mean(col("mood_drop")),
         ];
         let secs = spans.iter().map(|(a, b)| b - a).sum::<f64>() as f32;
-        by_section.push((kind, mean(col("master")), moods, secs));
+        let rate = |c: usize| inside.iter().map(|f| f.cols[c]).sum::<f32>() / secs.max(1e-3);
+        let rates = [rate(col("spawn_spotlight")), rate(col("spawn_split_laser"))];
+        by_section.push((kind, mean(col("master")), moods, secs, rates));
     }
     TrackSummary {
         title: if a.title.is_empty() {
@@ -366,13 +380,13 @@ fn summary_md(all: &[TrackSummary], fps: f64) -> String {
     let _ = writeln!(
         md,
         "\n## Mean master brightness and mood mix per section kind\n\n\
-         | Track | Section | Seconds | Master | Flow | Jitter | Harsh | Calm | Drop |\n|---|---|---|---|---|---|---|---|---|"
+         | Track | Section | Seconds | Master | Flow | Jitter | Harsh | Calm | Drop | Spots/s | Split/s |\n|---|---|---|---|---|---|---|---|---|---|---|"
     );
     for s in all {
-        for (kind, master, m, secs) in &s.by_section {
+        for (kind, master, m, secs, r) in &s.by_section {
             let _ = writeln!(
                 md,
-                "| {} | {} | {:.0} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} |",
+                "| {} | {} | {:.0} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.1} | {:.1} |",
                 s.title,
                 kind.name(),
                 secs,
@@ -381,7 +395,9 @@ fn summary_md(all: &[TrackSummary], fps: f64) -> String {
                 m[1],
                 m[2],
                 m[3],
-                m[4]
+                m[4],
+                r[0],
+                r[1]
             );
         }
     }
@@ -445,6 +461,14 @@ fn panels() -> Vec<PanelSpec> {
             1.05,
         ),
         ("lasers", vec![("laser_intensity", c(80, 220, 255))], 1.05),
+        (
+            "sweeps / spotlights",
+            vec![
+                ("sweeps_intensity", c(255, 120, 220)),
+                ("spotlight_intensity", c(255, 240, 160)),
+            ],
+            1.05,
+        ),
         (
             "bass pulse",
             vec![("bass_scale_pulse", c(255, 80, 80))],

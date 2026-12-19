@@ -136,6 +136,21 @@ bass_body = 30.0
 glow = 4.0
 color = 2.0
 
+[director.accents]             # Phase 8: spotlights, split lasers, busyness (see docs/PHASE8B.md)
+busy_window_s = 2.0            # smoothing window of the hit rate (percussive events + pattern hits)
+busy_hits_per_beat = 3.0       # hits per beat that count as fully busy
+ghost_snare_max_strength = 0.55 # weaker snares are ghosts: spotlight on top of the zigzag
+hat_spot_busy = 0.5            # busyness above which ordinary hats get spotlights too
+spot_gap_beats_idle = 0.5      # min gap between spotlights (beats), quiet ... (stretched by 1 + 2·calm)
+spot_gap_beats_busy = 0.125    # ... fully busy (a 16th note)
+spot_max_per_s = 12.0          # hard cap on spotlights
+split_busy_min = 0.35          # busyness above which accented hats / hat pattern hits become split lasers
+split_hat_strength = 0.7       # hat strength that counts as accented
+split_gap_beats_idle = 1.0     # min gap between hat split lasers (beats), just busy ...
+split_gap_beats_busy = 0.5     # ... fully busy
+split_max_per_s = 4.0          # hard cap on split lasers (hats + motifs)
+motif_gap_beats = 0.5          # min gap between split lasers of the same motif
+
 # --------------------------------------------------------------------------------------- flash
 # Photosensitivity safety (CLAUDE.md rule 6). Every strobe goes through the FlashLimiter.
 [flash]

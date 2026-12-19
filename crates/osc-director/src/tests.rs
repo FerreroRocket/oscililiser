@@ -79,12 +79,18 @@ fn random_state(rng: &mut Rng, t: f64) -> MusicState {
 
 fn random_events(rng: &mut Rng, t: f64) -> Vec<Event> {
     let mut out = Vec::new();
-    for lane in 0..12 {
+    for lane in 0..EventKind::NAMES.len() {
         if rng.f() < 0.15 {
             let kind = match lane {
                 8 => EventKind::SectionChange {
                     from: Section::BuildUp,
                     to: Section::Drop,
+                },
+                12 => EventKind::PatternHit {
+                    stream: (rng.next() % 6) as u8,
+                },
+                13 => EventKind::Motif {
+                    id: (rng.next() % 40) as u8,
                 },
                 _ => EventKind::parse(EventKind::NAMES[lane], "").unwrap(),
             };
@@ -190,6 +196,14 @@ fn check_ranges(p: &SceneParams, cfg: &Config) {
     ] {
         f(n, x, 0.0, hi);
     }
+    // Phase 8
+    f("sweeps intensity", p.sweeps.intensity, 0.0, 1.0);
+    f("sweeps count", p.sweeps.count, 2.0, 6.0);
+    f("sweeps speed", p.sweeps.speed, 0.25, 1.0);
+    f("sweeps spread", p.sweeps.spread, 0.3, 1.2);
+    f("spot intensity", p.spotlights.intensity, 0.0, 1.0);
+    f("spot size", p.spotlights.size, 0.05, 0.12);
+    f("spot decay", p.spotlights.decay, 0.12, 0.25);
     for s in &p.spawns {
         f("spawn strength", s.strength, 0.0, 1.0);
         assert!(s.at.is_finite());
@@ -648,4 +662,363 @@ fn beat_hold_keeps_lock_through_a_breakdown_but_not_a_tempo_change() {
     let mut s = locked(60.0, Section::Breakdown);
     s.tempo_conf = 0.1;
     assert_eq!(d.direct(&s, &[], 60.0, dt as f32).beat.lock, 0.0);
+}
+
+// ---------------------------------------------------------------------------------------- Phase 8
+
+const PERIOD: f64 = 60.0 / 174.0;
+const SIXTEENTH: f64 = PERIOD / 4.0;
+
+fn ev(kind: EventKind, strength: f32, time: f64) -> Event {
+    Event {
+        kind,
+        strength,
+        time,
+    }
+}
+
+/// A 174 BPM groove, one bar = 16 slots. `busy`: hats on every 16th (accents on the offbeat 8ths),
+/// ghost snares, a rim `Onset` and a snare pattern hit; otherwise a sparse kick / snare / 8th-hat beat
+/// with one ghost snare.
+fn groove_events(k: u64, busy: bool) -> Vec<(EventKind, f32)> {
+    let slot = k % 16;
+    let mut out = Vec::new();
+    if busy {
+        if slot == 0 || slot == 10 {
+            out.push((EventKind::Kick, 0.9));
+        }
+        if slot == 4 || slot == 12 {
+            out.push((EventKind::Snare, 0.9));
+        }
+        if slot == 7 || slot == 15 {
+            out.push((EventKind::Snare, 0.3));
+        }
+        if slot == 13 {
+            out.push((EventKind::Onset, 0.4));
+        }
+        if slot == 6 {
+            out.push((EventKind::PatternHit { stream: 1 }, 0.4));
+        }
+        out.push((EventKind::Hat, if slot % 4 == 2 { 0.85 } else { 0.45 }));
+    } else {
+        if slot == 0 {
+            out.push((EventKind::Kick, 0.9));
+        }
+        if slot == 8 {
+            out.push((EventKind::Snare, 0.9));
+        }
+        if slot == 14 {
+            out.push((EventKind::Snare, 0.3));
+        }
+        if slot % 4 == 2 {
+            out.push((EventKind::Hat, 0.5));
+        }
+    }
+    out
+}
+
+/// Run a groove for `secs` from `t0` at 120 fps; returns all frames.
+fn run_groove(
+    d: &mut Director,
+    section: Section,
+    t0: f64,
+    secs: f64,
+    busy: bool,
+) -> Vec<SceneParams> {
+    let dt = 1.0 / 120.0;
+    let mut out = Vec::new();
+    let mut next_k = (t0 / SIXTEENTH).ceil() as u64;
+    for i in 0..(secs / dt) as usize {
+        let t = t0 + i as f64 * dt;
+        let mut events = Vec::new();
+        while next_k as f64 * SIXTEENTH <= t {
+            let at = next_k as f64 * SIXTEENTH;
+            for (kind, st) in groove_events(next_k, busy) {
+                events.push(ev(kind, st, at));
+            }
+            next_k += 1;
+        }
+        out.push(d.direct(&locked(t, section), &events, t, dt as f32));
+    }
+    out
+}
+
+fn count(frames: &[SceneParams], kind: SpawnKind) -> usize {
+    frames
+        .iter()
+        .flat_map(|p| &p.spawns)
+        .filter(|s| s.kind == kind)
+        .count()
+}
+
+fn spawns_of(p: &SceneParams, kind: SpawnKind) -> Vec<Spawn> {
+    p.spawns
+        .iter()
+        .filter(|s| s.kind == kind)
+        .copied()
+        .collect()
+}
+
+#[test]
+fn ghost_snares_and_pattern_hits_spawn_spotlights() {
+    let cfg = config();
+    for kind in [
+        EventKind::Snare,
+        EventKind::Onset,
+        EventKind::PatternHit { stream: 1 },
+        EventKind::PatternHit { stream: 3 },
+    ] {
+        let mut d = Director::new(&cfg);
+        let t = 2.0;
+        let p = d.direct(
+            &locked(t, Section::Groove),
+            &[ev(kind, 0.3, t)],
+            t,
+            1.0 / 60.0,
+        );
+        let spots = spawns_of(&p, SpawnKind::Spotlight);
+        assert_eq!(spots.len(), 1, "{kind:?} → one spotlight");
+        assert!(spots[0].strength > 0.05 && spots[0].at == t);
+        check_ranges(&p, &cfg);
+    }
+    // A full-strength snare is no ghost: zigzag only.
+    let mut d = Director::new(&cfg);
+    let p = d.direct(
+        &locked(2.0, Section::Groove),
+        &[ev(EventKind::Snare, 0.95, 2.0)],
+        2.0,
+        1.0 / 60.0,
+    );
+    assert!(spawns_of(&p, SpawnKind::Spotlight).is_empty());
+    assert_eq!(spawns_of(&p, SpawnKind::Zigzag).len(), 1);
+}
+
+#[test]
+fn pattern_kick_pulses_the_bass_body_without_flashing() {
+    let cfg = config();
+    let mut d = Director::new(&cfg);
+    let dt = 1.0 / 60.0;
+    let mut base = 0.0;
+    for i in 0..120 {
+        let t = i as f64 * dt;
+        base = d
+            .direct(&locked(t, Section::Drop), &[], t, dt as f32)
+            .bass_body
+            .scale_pulse;
+    }
+    let t = 120.0 * dt;
+    let k = ev(EventKind::PatternHit { stream: 0 }, 1.0, t);
+    let mut peak: f32 = 0.0;
+    for i in 0..10 {
+        let t = t + i as f64 * dt;
+        let e = if i == 0 { vec![k] } else { vec![] };
+        let p = d.direct(&locked(t, Section::Drop), &e, t, dt as f32);
+        peak = peak.max(p.bass_body.scale_pulse);
+        assert!(p.spawns.iter().all(|s| s.kind != SpawnKind::Flare));
+    }
+    assert!(peak > base + 0.005, "pulse {peak} vs {base}");
+}
+
+#[test]
+fn motif_keeps_its_seed() {
+    let cfg = config();
+    let mut d = Director::new(&cfg);
+    let dt = 1.0 / 60.0;
+    let mut seeds: Vec<(u8, u32)> = Vec::new();
+    for i in 0..600 {
+        let t = i as f64 * dt;
+        let mut e = Vec::new();
+        if i % 90 == 10 {
+            // reported a little late, with `time` = the hit
+            e.push(ev(EventKind::Motif { id: 3 }, 0.8, t - 0.08));
+        }
+        if i % 150 == 40 {
+            e.push(ev(EventKind::Motif { id: 9 }, 0.8, t - 0.05));
+        }
+        let p = d.direct(&locked(t, Section::Groove), &e, t, dt as f32);
+        for s in spawns_of(&p, SpawnKind::SplitLaser) {
+            let id = if i % 90 == 10 { 3 } else { 9 };
+            seeds.push((id, s.seed));
+        }
+    }
+    let of = |id: u8| -> Vec<u32> { seeds.iter().filter(|s| s.0 == id).map(|s| s.1).collect() };
+    let (a, b) = (of(3), of(9));
+    assert!(a.len() >= 5 && b.len() >= 3, "{a:?} {b:?}");
+    assert!(a.iter().all(|&s| s == a[0]), "motif 3 seeds {a:?}");
+    assert!(b.iter().all(|&s| s == b[0]), "motif 9 seeds {b:?}");
+    assert_ne!(a[0], b[0]);
+}
+
+#[test]
+fn same_slot_in_successive_bars_gets_the_same_seed() {
+    let cfg = config();
+    let mut d = Director::new(&cfg);
+    let dt = 1.0 / 120.0;
+    let bar = 4.0 * PERIOD;
+    // A snare pattern hit on slot 6 and a rim onset on slot 13 of every bar, 6 bars.
+    let mut by_slot: std::collections::BTreeMap<u64, Vec<u32>> = Default::default();
+    let mut pending: Vec<(f64, EventKind)> = Vec::new();
+    for b in 1..7 {
+        pending.push((
+            b as f64 * bar + 6.0 * SIXTEENTH,
+            EventKind::PatternHit { stream: 1 },
+        ));
+        pending.push((b as f64 * bar + 13.0 * SIXTEENTH, EventKind::Onset));
+    }
+    for i in 0..(7.5 * bar / dt) as usize {
+        let t = i as f64 * dt;
+        let e: Vec<Event> = pending
+            .iter()
+            .filter(|(at, _)| *at <= t && *at > t - dt)
+            .map(|&(at, k)| ev(k, 0.4, at))
+            .collect();
+        let p = d.direct(&locked(t, Section::Groove), &e, t, dt as f32);
+        for s in spawns_of(&p, SpawnKind::Spotlight) {
+            let slot = ((s.at / SIXTEENTH).round() as u64) % 16;
+            by_slot.entry(slot).or_default().push(s.seed);
+        }
+    }
+    assert_eq!(by_slot.len(), 2, "{by_slot:?}");
+    for (slot, seeds) in &by_slot {
+        assert_eq!(seeds.len(), 6, "slot {slot}: {seeds:?}");
+        assert!(
+            seeds.iter().all(|&s| s == seeds[0]),
+            "slot {slot}: {seeds:?}"
+        );
+    }
+    assert_ne!(by_slot[&6][0], by_slot[&13][0]);
+}
+
+#[test]
+fn busier_music_spawns_more() {
+    let cfg = config();
+    let mut d = Director::new(&cfg);
+    let sparse = run_groove(&mut d, Section::Groove, 0.0, 10.0, false);
+    let mut d = Director::new(&cfg);
+    let busy = run_groove(&mut d, Section::Groove, 0.0, 10.0, true);
+    let (sparse, busy) = (&sparse[600..], &busy[600..]); // after the busyness settles
+    let spots = (
+        count(sparse, SpawnKind::Spotlight),
+        count(busy, SpawnKind::Spotlight),
+    );
+    let splits = (
+        count(sparse, SpawnKind::SplitLaser),
+        count(busy, SpawnKind::SplitLaser),
+    );
+    assert!(spots.1 > 2 * spots.0 && spots.0 > 0, "spotlights {spots:?}");
+    assert!(splits.0 == 0 && splits.1 > 5, "split lasers {splits:?}");
+    let total = |f: &[SceneParams]| f.iter().map(|p| p.spawns.len()).sum::<usize>();
+    assert!(total(busy) > total(sparse));
+    let mean = |f: &[SceneParams], g: fn(&SceneParams) -> f32| {
+        f.iter().map(g).sum::<f32>() / f.len() as f32
+    };
+    assert!(mean(busy, |p| p.lasers.count) > mean(sparse, |p| p.lasers.count) + 0.5);
+    assert!(mean(busy, |p| p.spotlights.intensity) > mean(sparse, |p| p.spotlights.intensity));
+    assert!(mean(busy, |p| p.sweeps.count) > mean(sparse, |p| p.sweeps.count));
+    // Rates in a busy groove stay sane (per second).
+    let secs = busy.len() as f32 / 120.0;
+    let spot_rate = spots.1 as f32 / secs;
+    let split_rate = splits.1 as f32 / secs;
+    assert!(
+        spot_rate <= cfg.director.accents.spot_max_per_s,
+        "{spot_rate} spots/s"
+    );
+    assert!(
+        split_rate <= cfg.director.accents.split_max_per_s,
+        "{split_rate} split/s"
+    );
+    for p in busy {
+        check_ranges(p, &cfg);
+    }
+}
+
+#[test]
+fn breakdowns_are_calmer_than_drops_for_accents() {
+    let cfg = config();
+    let measure = |section: Section| {
+        let mut d = Director::new(&cfg);
+        let frames = run_groove(&mut d, section, 0.0, 12.0, true);
+        let f = &frames[720..];
+        let strength: f32 = f
+            .iter()
+            .flat_map(|p| &p.spawns)
+            .filter(|s| matches!(s.kind, SpawnKind::Spotlight | SpawnKind::SplitLaser))
+            .map(|s| s.strength)
+            .sum();
+        let mean = |g: fn(&SceneParams) -> f32| f.iter().map(g).sum::<f32>() / f.len() as f32;
+        (
+            strength,
+            count(f, SpawnKind::Spotlight),
+            mean(|p| p.sweeps.intensity),
+            mean(|p| p.spotlights.intensity),
+            mean(|p| p.spotlights.size),
+            f.iter().all(|p| p.strobe.level == 0.0),
+        )
+    };
+    let bd = measure(Section::Breakdown);
+    let dr = measure(Section::Drop);
+    assert!(bd.0 < 0.6 * dr.0, "spawn strength {bd:?} vs {dr:?}");
+    assert!(bd.1 < dr.1, "spotlights {bd:?} vs {dr:?}");
+    assert!(
+        bd.2 < dr.2 && bd.3 < dr.3 && bd.4 < dr.4,
+        "{bd:?} vs {dr:?}"
+    );
+    assert!(bd.5, "accents never strobe in a breakdown");
+}
+
+#[test]
+fn accents_never_touch_the_strobe() {
+    // A busy groove full of pattern hits and motifs, outside a drop: no flash at all.
+    let cfg = config();
+    let mut d = Director::new(&cfg);
+    let dt = 1.0 / 120.0;
+    for i in 0..1200 {
+        let t = i as f64 * dt;
+        let e = vec![
+            ev(
+                EventKind::PatternHit {
+                    stream: (i % 4) as u8,
+                },
+                1.0,
+                t,
+            ),
+            ev(EventKind::Motif { id: (i % 16) as u8 }, 1.0, t),
+            ev(EventKind::Hat, 1.0, t),
+            ev(EventKind::Onset, 1.0, t),
+        ];
+        let p = d.direct(&locked(t, Section::Groove), &e, t, dt as f32);
+        assert_eq!(p.strobe.level, 0.0);
+        check_ranges(&p, &cfg);
+    }
+}
+
+#[test]
+fn sweeps_follow_flow_and_calm() {
+    let cfg = config();
+    let mean_sweep = |section: Section, flow: f32, jitter: f32| {
+        let mut d = Director::new(&cfg);
+        let dt = 1.0 / 60.0;
+        let mut acc = (0.0, 0.0);
+        for i in 0..600 {
+            let t = i as f64 * dt;
+            let mut s = locked(t, section);
+            s.flow = env(flow);
+            s.jitter = env(jitter);
+            let p = d.direct(&s, &[], t, dt as f32);
+            if i >= 300 {
+                acc.0 += p.sweeps.intensity / 300.0;
+                acc.1 += p.sweeps.speed / 300.0;
+            }
+        }
+        acc
+    };
+    let flowing = mean_sweep(Section::Groove, 1.0, 0.0);
+    let jittery = mean_sweep(Section::Groove, 0.0, 1.0);
+    let breakdown = mean_sweep(Section::Breakdown, 1.0, 0.0);
+    assert!(flowing.0 > jittery.0, "{flowing:?} vs {jittery:?}");
+    assert!(flowing.1 < jittery.1, "flowing sweeps are slower");
+    assert!(
+        breakdown.0 < 0.6 * flowing.0 && breakdown.0 > 0.0,
+        "{breakdown:?}"
+    );
 }

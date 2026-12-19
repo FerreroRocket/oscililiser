@@ -17,6 +17,7 @@
 //! - **Strobe**: all flashes are requested from the one [`FlashLimiter`] (CLAUDE.md rule 6); its output is
 //!   the only thing ever written to `SceneParams::strobe.level`.
 
+mod accents;
 pub mod beat;
 pub mod flash;
 pub mod spring;
@@ -24,12 +25,13 @@ pub mod spring;
 use osc_core::config::{DirectorConfig, FlashConfig, Palettes, RenderConfig};
 use osc_core::scene::{
     BassBody, Beam, Echo, Harsh, Lasers, Lissajous, MoodWeights, Phosphor, Post, Scope, Spawn,
-    SpawnKind, Strobe, Zigzag,
+    SpawnKind, Spotlights, Strobe, Sweeps, Zigzag,
 };
 use osc_core::{
     Band, Config, Event, EventKind, MusicState, Palette, PaletteColors, SceneParams, Section,
 };
 
+use accents::{Accents, SeedTag, gap_s, pattern_seed};
 pub use flash::{FlashLimiter, FlashRequest};
 use spring::SpringBank;
 
@@ -80,6 +82,8 @@ pub struct Director {
     drop_secs_left: f32,
     last_section: Section,
     started: bool,
+    /// Phase 8: busyness, spotlight / split-laser rate limits.
+    accents: Accents,
 }
 
 /// Free-function form of [`Director::direct`] (the `osc_director::direct` the core docs refer to).
@@ -138,6 +142,7 @@ impl Director {
             drop_secs_left: 0.0,
             last_section: Section::Intro,
             started: false,
+            accents: Accents::default(),
         }
     }
 
@@ -202,6 +207,7 @@ impl Director {
             drop_secs_left: 0.0,
             last_section: Section::Intro,
             started: false,
+            accents: Accents::default(),
         };
         std::mem::swap(self, &mut fresh);
     }
@@ -257,6 +263,51 @@ impl Director {
         // ------------------------------------------------------------------ events
         let mut spawns = Vec::new();
         let drop_now = self.moods[MOOD_DROP];
+
+        // Phase 8 accents: busyness from this frame's hits, then per-kind gaps that shrink as it gets busier
+        // and stretch in calm sections (dynamics budgeting: breakdowns stay calmer than drops).
+        let a = &c.accents;
+        let hits = events
+            .iter()
+            .filter(|e| e.kind.is_percussive() || matches!(e.kind, EventKind::PatternHit { .. }))
+            .count();
+        let busy = self.accents.update(a, dt, hits, beat.beat_period);
+        let calm_now = self.moods[MOOD_CALM];
+        // Calm sections (breakdowns ≈ 0.8) space accents out up to 2.6× (fewer, as well as dimmer).
+        let stretch = 1.0 + 2.0 * calm_now;
+        // Brightness budget of the new spawns: last frame's master (calm ≈ 0.45, drop 1) and busyness.
+        let accent_gain = (0.6 + 0.4 * busy) * self.master_last.clamp(0.2, 1.0);
+        let spot_gap = gap_s(
+            a.spot_gap_beats_idle,
+            a.spot_gap_beats_busy,
+            busy,
+            stretch,
+            beat.beat_period,
+            a.spot_max_per_s,
+        );
+        let split_busy =
+            ((busy - a.split_busy_min) / (1.0 - a.split_busy_min).max(1e-3)).clamp(0.0, 1.0);
+        let split_gap = gap_s(
+            a.split_gap_beats_idle,
+            a.split_gap_beats_busy,
+            split_busy,
+            stretch,
+            beat.beat_period,
+            a.split_max_per_s,
+        );
+        let split_cap = 1.0 / a.split_max_per_s.max(1e-3) as f64;
+        let motif_gap = (a.motif_gap_beats.max(0.0) * beat.beat_period) as f64;
+        let can_split = busy >= a.split_busy_min;
+        let bpb = self.beats_per_bar;
+        // Pattern seeds: stream + 16th slot of the bar, so the same groove lights the same spots every bar.
+        let slot_seed =
+            |tag: SeedTag, stream: u32, e: &Event| match accents::slot(e.time, time, &beat, bpb) {
+                Some(k) => pattern_seed(tag, stream, k),
+                None => seed_for(e) ^ (tag as u32).wrapping_mul(0x0101_0101),
+            };
+        let spot_strength = |strength: f32| (0.3 + 0.7 * strength) * accent_gain;
+        let split_strength = |strength: f32| (0.4 + 0.6 * strength) * accent_gain;
+
         for e in events {
             let strength = if e.strength.is_finite() {
                 e.strength.clamp(0.0, 1.0)
@@ -291,20 +342,121 @@ impl Director {
                         e.time,
                         seed,
                     ));
+                    // Ghost snares also get a small spotlight.
+                    if strength > 0.02
+                        && strength < a.ghost_snare_max_strength
+                        && self.accents.take_spot(e.time, spot_gap)
+                    {
+                        spawns.push(spawn(
+                            SpawnKind::Spotlight,
+                            spot_strength(strength),
+                            e.time,
+                            slot_seed(SeedTag::Spot, 1, e),
+                        ));
+                    }
                 }
                 EventKind::Hat => {
                     self.hat_impulse = self.hat_impulse.max(strength);
-                    if strength > 0.25 {
+                    if can_split
+                        && strength >= a.split_hat_strength
+                        && self.accents.take_split(e.time, split_gap)
+                    {
+                        // Accented hat in a busy passage: one beam that forks.
                         spawns.push(spawn(
-                            SpawnKind::Laser,
-                            strength * (0.35 + 0.65 * (1.0 - self.moods[MOOD_CALM])),
+                            SpawnKind::SplitLaser,
+                            split_strength(strength),
                             e.time,
-                            seed,
+                            slot_seed(SeedTag::Split, 2, e),
                         ));
+                    } else {
+                        if strength > 0.25 {
+                            spawns.push(spawn(
+                                SpawnKind::Laser,
+                                strength * (0.35 + 0.65 * (1.0 - self.moods[MOOD_CALM])),
+                                e.time,
+                                seed,
+                            ));
+                        }
+                        // Busy: some hats light spots too, but only where no smaller drum did recently
+                        // (double gap), so hats never crowd out ghost snares and rims.
+                        if busy >= a.hat_spot_busy
+                            && strength > 0.02
+                            && self.accents.take_spot(e.time, 2.0 * spot_gap)
+                        {
+                            spawns.push(spawn(
+                                SpawnKind::Spotlight,
+                                0.8 * spot_strength(strength),
+                                e.time,
+                                slot_seed(SeedTag::Spot, 2, e),
+                            ));
+                        }
                     }
                 }
                 EventKind::Onset => {
                     spawns.push(spawn(SpawnKind::Zigzag, 0.5 * strength, e.time, seed));
+                    if strength > 0.02 && self.accents.take_spot(e.time, spot_gap) {
+                        spawns.push(spawn(
+                            SpawnKind::Spotlight,
+                            spot_strength(strength),
+                            e.time,
+                            slot_seed(SeedTag::Spot, 3, e),
+                        ));
+                    }
+                }
+                EventKind::PatternHit { stream } => match stream {
+                    // A kick the onset detector missed still breathes the bass body (no flash, no flare).
+                    0 => self.kick_impulse = self.kick_impulse.max(strength),
+                    2 => {
+                        self.hat_impulse = self.hat_impulse.max(strength);
+                        if can_split && self.accents.take_split(e.time, split_gap) {
+                            spawns.push(spawn(
+                                SpawnKind::SplitLaser,
+                                split_strength(strength),
+                                e.time,
+                                slot_seed(SeedTag::Split, 2, e),
+                            ));
+                        } else if strength > 0.25 {
+                            spawns.push(spawn(
+                                SpawnKind::Laser,
+                                0.7 * strength * (0.35 + 0.65 * (1.0 - self.moods[MOOD_CALM])),
+                                e.time,
+                                seed,
+                            ));
+                        }
+                    }
+                    // Snare (1) and other (3+): small drums the detector missed → spotlight.
+                    _ => {
+                        if stream == 1 {
+                            self.snare_impulse = self.snare_impulse.max(0.6 * strength);
+                        }
+                        if strength > 0.02 && self.accents.take_spot(e.time, spot_gap) {
+                            spawns.push(spawn(
+                                SpawnKind::Spotlight,
+                                spot_strength(strength),
+                                e.time,
+                                slot_seed(SeedTag::Spot, stream.min(3) as u32, e),
+                            ));
+                        }
+                    }
+                },
+                EventKind::Motif { id } => {
+                    // The same sound always gets the same split laser and the same spot.
+                    if self.accents.take_motif(id, e.time, motif_gap, split_cap) {
+                        spawns.push(spawn(
+                            SpawnKind::SplitLaser,
+                            (0.5 + 0.5 * strength) * accent_gain.max(0.3),
+                            e.time,
+                            pattern_seed(SeedTag::Motif, id as u32, 0),
+                        ));
+                        if self.accents.take_spot(e.time, spot_gap) {
+                            spawns.push(spawn(
+                                SpawnKind::Spotlight,
+                                spot_strength(strength),
+                                e.time,
+                                pattern_seed(SeedTag::Spot, 0x100 + id as u32, 0),
+                            ));
+                        }
+                    }
                 }
                 EventKind::Crash => {
                     spawns.push(spawn(SpawnKind::Flare, strength, e.time, seed));
@@ -337,8 +489,6 @@ impl Director {
                 | EventKind::BuildUpStart
                 | EventKind::Silence
                 | EventKind::Resume => {}
-                // Phase 8: mapped by the director agent.
-                EventKind::PatternHit { .. } | EventKind::Motif { .. } => {}
             }
         }
 
@@ -544,7 +694,10 @@ impl Director {
                 .go(0.15 + 1.1 * presence_slow + 0.4 * drop_w, sp.lasers)
                 .max(0.0),
             count: b
-                .go(1.0 + 7.0 * (0.6 * presence_slow + 0.4 * drop_w), sp.lasers)
+                .go(
+                    1.0 + 7.0 * (0.6 * presence_slow + 0.4 * drop_w) + 3.0 * busy * (1.0 - calm_w),
+                    sp.lasers,
+                )
                 .max(0.0),
             haze: b
                 .go(0.25 + 0.4 * drop_w + 0.2 * calm_w, sp.glow)
@@ -618,6 +771,59 @@ impl Director {
                 .clamp(0.0, 1.0),
         };
 
+        // ------------------------------------------------------------------ sweeps + spotlights (Phase 8)
+        // Sustained energy: the slow mid / low-mid envelopes (pads, stabs, held chords).
+        let sustain = (0.5 * (s.band(Band::Mid).slow + s.band(Band::LowMid).slow)).clamp(0.0, 1.0);
+        let sweeps = Sweeps {
+            // Strong in flowing / sustained sections, subtler elsewhere, faint in breakdowns.
+            intensity: b
+                .go(
+                    ((0.2 + 0.45 * flow_w + 0.35 * sustain + 0.15 * busy) * (1.0 - 0.65 * calm_w)
+                        + 0.1 * drop_w)
+                        .clamp(0.0, 1.0),
+                    sp.trace,
+                )
+                .clamp(0.0, 1.0),
+            count: b
+                .go(
+                    2.0 + 4.0 * (0.5 * busy + 0.3 * drop_w + 0.2 * flow_w) * (1.0 - 0.5 * calm_w),
+                    sp.glow,
+                )
+                .clamp(2.0, 6.0),
+            // Cycles per bar: slow when flowing, faster when jittery / busy.
+            speed: b
+                .go(
+                    0.25 + 0.75 * (jitter_w + 0.5 * busy - 0.5 * flow_w).clamp(0.0, 1.0),
+                    sp.glow,
+                )
+                .clamp(0.25, 1.0),
+            spread: b
+                .go(
+                    0.3 + 0.9
+                        * (0.4 * flow_w + 0.3 * drop_w + 0.2 * sustain + 0.2 * busy)
+                            .clamp(0.0, 1.0),
+                    sp.glow,
+                )
+                .clamp(0.3, 1.2),
+        };
+        let spotlights = Spotlights {
+            intensity: b
+                .go(
+                    ((0.35 + 0.4 * busy + 0.25 * drop_w) * (1.0 - 0.5 * calm_w)).clamp(0.0, 1.0),
+                    sp.trace,
+                )
+                .clamp(0.0, 1.0),
+            size: b
+                .go(0.05 + 0.07 * (0.6 * drop_w + 0.4 * busy), sp.glow)
+                .clamp(0.05, 0.12),
+            decay: b
+                .go(
+                    0.25 - 0.13 * (0.6 * busy + 0.4 * jitter_w).clamp(0.0, 1.0),
+                    sp.zigzag,
+                )
+                .clamp(0.12, 0.25),
+        };
+
         // ------------------------------------------------------------------ strobe (FlashLimiter only)
         // Beat-locked: in a drop, flash on each predicted downbeat (the bar phase wrapped this frame).
         // Only for the first `drop_flash_bars` bars, so the drop keeps its contrast.
@@ -670,8 +876,8 @@ impl Director {
             harsh,
             echo,
             post,
-            sweeps: Default::default(),
-            spotlights: Default::default(),
+            sweeps,
+            spotlights,
             spawns,
         }
     }
