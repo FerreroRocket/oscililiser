@@ -206,13 +206,16 @@ mod tests {
             EventKind::PatternHit { stream: 2 },
             EventKind::Motif { id: 11 },
             EventKind::SweepStart { rising: true },
-            EventKind::SweepStart { rising: false },
             EventKind::SweepEnd,
         ];
         for (i, k) in all.into_iter().enumerate() {
             assert_eq!(k.lane(), i);
             assert_eq!(EventKind::parse(k.name(), &k.detail()), Some(k));
         }
+        assert_eq!(
+            EventKind::parse("sweep_start", "down"),
+            Some(EventKind::SweepStart { rising: false })
+        );
         assert_eq!(EventKind::parse("nope", ""), None);
     }
 }
