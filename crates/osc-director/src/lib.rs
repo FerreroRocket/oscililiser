@@ -88,7 +88,16 @@ pub struct Director {
     accents: Accents,
     /// Phase 9: the sweeping sound currently driving the sweep beams.
     sweeps: SweepState,
+    /// Phase 10A: events that arrived but whose `time` the frame clock has not reached yet.
+    queue: Vec<Event>,
+    /// Scratch: this frame's due events, in time order.
+    due: Vec<Event>,
 }
+
+/// Most events kept waiting in the queue; beyond this the furthest-future ones are dropped.
+const MAX_QUEUED: usize = 512;
+/// Events scheduled further ahead than this are nonsense (a bad timestamp) and are dropped. Seconds.
+const MAX_LOOKAHEAD_S: f64 = 2.0;
 
 /// Free-function form of [`Director::direct`] (the `osc_director::direct` the core docs refer to).
 pub fn direct(
@@ -148,6 +157,8 @@ impl Director {
             started: false,
             accents: Accents::default(),
             sweeps: SweepState::default(),
+            queue: Vec::with_capacity(64),
+            due: Vec::with_capacity(64),
         }
     }
 
@@ -214,6 +225,8 @@ impl Director {
             started: false,
             accents: Accents::default(),
             sweeps: SweepState::default(),
+            queue: Vec::with_capacity(64),
+            due: Vec::with_capacity(64),
         };
         std::mem::swap(self, &mut fresh);
     }
@@ -221,7 +234,11 @@ impl Director {
     /// One frame.
     ///
     /// - `state`: the latest `MusicState` (may be the same as last frame's).
-    /// - `events`: events that arrived since the previous call (each delivered once).
+    /// - `events`: events that arrived since the previous call (each delivered once). Each acts at its
+    ///   `time` on the frame clock (the `Event::time` contract): one ahead of `time` waits in a queue
+    ///   until a frame reaches it; a late one acts now, and its spawns start at
+    ///   `max(event.time, time − director.late_grace_ms)`, so their attack is shown, not skipped.
+    ///   Grid decisions (16th slot, seeds, rate-limit gaps) still use the event's true `time`.
     /// - `time`: the stream time this frame shows, after latency compensation. Seconds.
     /// - `dt`: time since the previous frame. Seconds.
     pub fn direct(
@@ -242,6 +259,43 @@ impl Director {
         };
         let c = self.cfg.clone();
         let s = sanitize(state);
+
+        // ------------------------------------------------------------------ event schedule (Phase 10A)
+        // Queue what arrived; take out what is due at this frame, oldest first.
+        for e in events {
+            if !e.time.is_finite() {
+                // No usable time: act now.
+                self.queue.push(Event { time, ..*e });
+            } else if e.time <= time + MAX_LOOKAHEAD_S {
+                self.queue.push(*e);
+            }
+        }
+        if self.queue.len() > MAX_QUEUED {
+            self.queue.sort_by(|a, b| a.time.total_cmp(&b.time));
+            self.queue.truncate(MAX_QUEUED);
+        }
+        let mut due = std::mem::take(&mut self.due);
+        due.clear();
+        let mut i = 0;
+        while i < self.queue.len() {
+            if self.queue[i].time <= time {
+                due.push(self.queue.remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        due.sort_by(|a, b| a.time.total_cmp(&b.time));
+        let events = &due[..];
+        // Where a spawn's attack starts: never further back than the grace before this frame.
+        let earliest = time - f64::from(c.late_grace_ms.max(0.0)) / 1000.0;
+        let vis = |at: f64| at.max(earliest);
+
+        // Impulses decay *before* this frame's hits raise them, so a hit shows at full strength in
+        // the frame that delivers it.
+        self.drop_impulse *= decay(dt, 2.0);
+        self.kick_impulse = (self.kick_impulse * decay(dt, 0.12)).max(s.onsets.kick);
+        self.snare_impulse = (self.snare_impulse * decay(dt, 0.15)).max(s.onsets.snare);
+        self.hat_impulse = (self.hat_impulse * decay(dt, 0.08)).max(s.onsets.hat);
 
         // ------------------------------------------------------------------ beat clock
         let mut beat = beat::clock(&s, time, c.beat_lock_min_conf, self.beats_per_bar);
@@ -353,7 +407,12 @@ impl Director {
                     }
                     // Kick flares only in the first bars of a drop, like the strobe, so they don't wash out the glass.
                     if drop_now > 0.5 && strength > 0.85 && self.drop_secs_left > 0.0 {
-                        spawns.push(spawn(SpawnKind::Flare, strength * drop_now, e.time, seed));
+                        spawns.push(spawn(
+                            SpawnKind::Flare,
+                            strength * drop_now,
+                            vis(e.time),
+                            seed,
+                        ));
                     }
                 }
                 EventKind::Snare => {
@@ -362,7 +421,7 @@ impl Director {
                     spawns.push(spawn(
                         SpawnKind::Zigzag,
                         strength * (0.4 + 0.6 * j),
-                        e.time,
+                        vis(e.time),
                         seed,
                     ));
                     // Strong snares (outside calm sections) get a spot beam.
@@ -373,7 +432,7 @@ impl Director {
                         spawns.push(spawn(
                             SpawnKind::SpotBeam,
                             beam_strength(strength),
-                            e.time,
+                            vis(e.time),
                             slot_seed(SeedTag::Beam, 1, e),
                         ));
                     }
@@ -385,7 +444,7 @@ impl Director {
                         spawns.push(spawn(
                             SpawnKind::Spotlight,
                             spot_strength(strength),
-                            e.time,
+                            vis(e.time),
                             slot_seed(SeedTag::Spot, 1, e),
                         ));
                     }
@@ -400,7 +459,7 @@ impl Director {
                         spawns.push(spawn(
                             SpawnKind::SplitLaser,
                             split_strength(strength),
-                            e.time,
+                            vis(e.time),
                             slot_seed(SeedTag::Split, 2, e),
                         ));
                     } else {
@@ -408,7 +467,7 @@ impl Director {
                             spawns.push(spawn(
                                 SpawnKind::Laser,
                                 strength * (0.35 + 0.65 * (1.0 - self.moods[MOOD_CALM])),
-                                e.time,
+                                vis(e.time),
                                 seed,
                             ));
                         }
@@ -421,19 +480,19 @@ impl Director {
                             spawns.push(spawn(
                                 SpawnKind::Spotlight,
                                 0.8 * spot_strength(strength),
-                                e.time,
+                                vis(e.time),
                                 slot_seed(SeedTag::Spot, 2, e),
                             ));
                         }
                     }
                 }
                 EventKind::Onset => {
-                    spawns.push(spawn(SpawnKind::Zigzag, 0.5 * strength, e.time, seed));
+                    spawns.push(spawn(SpawnKind::Zigzag, 0.5 * strength, vis(e.time), seed));
                     if strength > 0.02 && self.accents.take_spot(e.time, spot_gap) {
                         spawns.push(spawn(
                             SpawnKind::Spotlight,
                             spot_strength(strength),
-                            e.time,
+                            vis(e.time),
                             slot_seed(SeedTag::Spot, 3, e),
                         ));
                     }
@@ -447,14 +506,14 @@ impl Director {
                             spawns.push(spawn(
                                 SpawnKind::SplitLaser,
                                 split_strength(strength),
-                                e.time,
+                                vis(e.time),
                                 slot_seed(SeedTag::Split, 2, e),
                             ));
                         } else if strength > 0.25 {
                             spawns.push(spawn(
                                 SpawnKind::Laser,
                                 0.7 * strength * (0.35 + 0.65 * (1.0 - self.moods[MOOD_CALM])),
-                                e.time,
+                                vis(e.time),
                                 seed,
                             ));
                         }
@@ -474,14 +533,14 @@ impl Director {
                             spawns.push(spawn(
                                 SpawnKind::SpotBeam,
                                 beam_strength(strength),
-                                e.time,
+                                vis(e.time),
                                 slot_seed(SeedTag::Beam, 1, e),
                             ));
                         } else if strength > 0.02 && self.accents.take_spot(e.time, spot_gap) {
                             spawns.push(spawn(
                                 SpawnKind::Spotlight,
                                 spot_strength(strength),
-                                e.time,
+                                vis(e.time),
                                 slot_seed(SeedTag::Spot, stream.min(3) as u32, e),
                             ));
                         }
@@ -493,7 +552,7 @@ impl Director {
                         spawns.push(spawn(
                             SpawnKind::SplitLaser,
                             (0.5 + 0.5 * strength) * accent_gain.max(0.3),
-                            e.time,
+                            vis(e.time),
                             pattern_seed(SeedTag::Motif, id as u32, 0),
                         ));
                         // Its own spot beam (same id → same beam), else its spot.
@@ -501,21 +560,21 @@ impl Director {
                             spawns.push(spawn(
                                 SpawnKind::SpotBeam,
                                 beam_strength(strength),
-                                e.time,
+                                vis(e.time),
                                 pattern_seed(SeedTag::Beam, id as u32, 0),
                             ));
                         } else if self.accents.take_spot(e.time, spot_gap) {
                             spawns.push(spawn(
                                 SpawnKind::Spotlight,
                                 spot_strength(strength),
-                                e.time,
+                                vis(e.time),
                                 pattern_seed(SeedTag::Spot, 0x100 + id as u32, 0),
                             ));
                         }
                     }
                 }
                 EventKind::Crash => {
-                    spawns.push(spawn(SpawnKind::Flare, strength, e.time, seed));
+                    spawns.push(spawn(SpawnKind::Flare, strength, vis(e.time), seed));
                 }
                 EventKind::DropStart => {
                     self.drop_impulse = 1.0;
@@ -525,7 +584,7 @@ impl Director {
                         at,
                         level: c.drop_flash_level * strength.max(0.6),
                     });
-                    spawns.push(spawn(SpawnKind::Flare, 1.0, at, seed));
+                    spawns.push(spawn(SpawnKind::Flare, 1.0, vis(at), seed));
                 }
                 EventKind::SubReturn => {
                     self.drop_impulse = self.drop_impulse.max(0.8);
@@ -538,7 +597,7 @@ impl Director {
                 EventKind::SectionChange { .. } => {
                     if self.shatter_age < 0.0 || self.shatter_age > SHATTER_RISE_S {
                         self.shatter_age = 0.0;
-                        spawns.push(spawn(SpawnKind::ShatterGhosts, 1.0, e.time, seed));
+                        spawns.push(spawn(SpawnKind::ShatterGhosts, 1.0, vis(e.time), seed));
                     }
                 }
                 EventKind::BreakdownStart
@@ -554,6 +613,8 @@ impl Director {
                 EventKind::Shape { .. } => {}
             }
         }
+
+        self.due = due; // keep the scratch buffer's capacity
 
         // Novelty spikes shatter the ghosts too (with hysteresis).
         if self.novelty_armed && s.novelty.delta > c.shatter_novelty {
@@ -571,11 +632,7 @@ impl Director {
             self.novelty_armed = true;
         }
 
-        // ------------------------------------------------------------------ impulses
-        self.drop_impulse *= decay(dt, 2.0);
-        self.kick_impulse = (self.kick_impulse * decay(dt, 0.12)).max(s.onsets.kick);
-        self.snare_impulse = (self.snare_impulse * decay(dt, 0.15)).max(s.onsets.snare);
-        self.hat_impulse = (self.hat_impulse * decay(dt, 0.08)).max(s.onsets.hat);
+        // ------------------------------------------------------------------ shatter
         let shatter = if self.shatter_age >= 0.0 {
             self.shatter_age += dt;
             if self.shatter_age > SHATTER_HOLD_S {
@@ -626,6 +683,7 @@ impl Director {
         master_t = master_t.clamp(0.0, 1.0);
         let sp = &c.springs;
         let mut b = self.springs.frame(dt);
+        let ia = c.instant_attack;
         // Rise fast, fall slowly; a drop hits at once.
         let master_omega = if snap {
             0.0
@@ -675,17 +733,19 @@ impl Director {
         let kick_drop = self.kick_impulse * drop_w;
         let beam = Beam {
             width_px: b
-                .go(
+                .hit(
                     r.beam_width_px * (1.0 + 0.4 * drop_w + 0.6 * kick_drop),
                     sp.bass_body,
+                    ia,
                 )
                 .max(0.1),
             k: r.beam_k.max(0.0),
             min_seg_len: r.beam_min_seg_len.max(1e-5),
             jitter: b
-                .go(
+                .hit(
                     0.5 * jitter_w * s.onsets.broadband.max(self.snare_impulse) + 0.3 * shimmer,
                     sp.zigzag,
+                    ia,
                 )
                 .clamp(0.0, 1.0),
         };
@@ -710,7 +770,11 @@ impl Director {
                 .clamp(0.0, 1.0),
             gain: b.go(0.8 * gain, sp.trace).max(0.0),
             thickness: b
-                .go(1.0 + 1.5 * sub_fast + 1.0 * self.kick_impulse, sp.bass_body)
+                .hit(
+                    1.0 + 1.5 * sub_fast + 1.0 * self.kick_impulse,
+                    sp.bass_body,
+                    ia,
+                )
                 .max(1.0),
             trigger_hz,
             periods: if trigger_hz > 0.0 {
@@ -731,9 +795,10 @@ impl Director {
 
         let zigzag = Zigzag {
             intensity: b
-                .go(
+                .hit(
                     0.2 + jitter_w + 0.3 * drop_w + 0.3 * self.snare_impulse,
                     sp.zigzag,
+                    ia,
                 )
                 .clamp(0.0, 1.0),
             amplitude: b
@@ -748,9 +813,10 @@ impl Director {
         let presence_slow = s.band(Band::Presence).slow.clamp(0.0, 1.0);
         let lasers = Lasers {
             intensity: b
-                .go(
+                .hit(
                     0.15 + 0.5 * presence + 0.4 * self.hat_impulse + 0.3 * drop_w + 0.4 * shimmer,
                     sp.lasers,
+                    ia,
                 )
                 .clamp(0.0, 1.0),
             fan: b
@@ -770,18 +836,23 @@ impl Director {
 
         let bass_body = BassBody {
             scale_pulse: b
-                .go(
+                .hit(
                     // Kept subtle: a big whole-screen pump reads as goofy (user feedback).
                     0.008 * self.kick_impulse * (0.4 + 0.6 * drop_w) + 0.003 * sub_fast,
                     sp.bass_body,
+                    ia,
                 )
                 .clamp(0.0, 0.02),
-            shake: b.go(0.008 * kick_drop, sp.bass_body).clamp(0.0, 0.02),
+            shake: b.hit(0.008 * kick_drop, sp.bass_body, ia).clamp(0.0, 0.02),
             bulge: b
-                .go(0.012 * sub_fast + 0.01 * kick_drop, sp.bass_body)
+                .hit(0.012 * sub_fast + 0.01 * kick_drop, sp.bass_body, ia)
                 .clamp(0.0, 0.03),
             chroma_kick: b
-                .go(3.0 * self.kick_impulse * (0.3 + 0.7 * drop_w), sp.bass_body)
+                .hit(
+                    3.0 * self.kick_impulse * (0.3 + 0.7 * drop_w),
+                    sp.bass_body,
+                    ia,
+                )
                 .max(0.0),
         };
 
@@ -807,9 +878,10 @@ impl Director {
             // The renderer multiplies exposure by `master` itself (once); don't fold it in here too.
             exposure: p.exposure.max(0.0),
             bloom: b
-                .go(
+                .hit(
                     p.bloom * (0.8 + 0.5 * drop_w + 0.3 * flow_w + 0.4 * kick_drop),
                     sp.glow.max(sp.bass_body * 0.5),
+                    ia,
                 )
                 .max(0.0),
             bloom_radius: b

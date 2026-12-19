@@ -81,6 +81,55 @@ fn load_config() -> Result<Config> {
     Ok(config)
 }
 
+/// Open the loopback stream with `cfg`; each attempt gets its own ring (the callback owns the producer).
+fn open_capture(
+    device: &cpal::Device,
+    cfg: &cpal::StreamConfig,
+    channels: usize,
+    ring_len: usize,
+) -> Result<(cpal::Stream, rtrb::Consumer<f32>)> {
+    let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(ring_len);
+    let stream = device
+        .build_input_stream::<f32, _, _>(
+            *cfg,
+            move |data: &[f32], _info| {
+                // Real-time safe: copy and return. Overflow drops samples rather than blocking, and
+                // always whole frames so the channels stay aligned.
+                let n = data.len().min(producer.slots());
+                let n = n - n % channels;
+                if let Ok(chunk) = producer.write_chunk_uninit(n) {
+                    chunk.fill_from_iter(data.iter().copied());
+                }
+            },
+            |_err| {}, // audio thread: no printing
+            None,
+        )
+        .context("build_input_stream on the output device (loopback)")?;
+    stream.play().context("stream.play")?;
+    Ok((stream, consumer))
+}
+
+/// Phase 10A: the capture buffer to request, in frames, clamped to the device's range. `None` = default.
+fn capture_frames(
+    config: &Config,
+    sample_rate: u32,
+    supported: &cpal::SupportedBufferSize,
+) -> Option<u32> {
+    let ms = config.audio.capture_buffer_ms;
+    if ms <= 0.0 {
+        return None;
+    }
+    let frames = (f64::from(ms) / 1000.0 * f64::from(sample_rate))
+        .round()
+        .max(1.0) as u32;
+    Some(match *supported {
+        cpal::SupportedBufferSize::Range { min, max } if min <= max && max > 0 => {
+            frames.clamp(min, max)
+        }
+        _ => frames,
+    })
+}
+
 /// Start loopback capture and the analysis thread. Returns the stream (keep it alive), the snapshot
 /// reader and the event ring.
 fn start_audio(
@@ -113,25 +162,30 @@ fn start_audio(
     println!("capturing \"{name}\" (loopback): {sample_rate} Hz, {channels} ch");
 
     // ~1 s of slack.
-    let (mut producer, mut consumer) =
-        rtrb::RingBuffer::<f32>::new(sample_rate as usize * channels);
-    let stream = device
-        .build_input_stream::<f32, _, _>(
-            supported.config(),
-            move |data: &[f32], _info| {
-                // Real-time safe: copy and return. Overflow drops samples rather than blocking, and
-                // always whole frames so the channels stay aligned.
-                let n = data.len().min(producer.slots());
-                let n = n - n % channels;
-                if let Ok(chunk) = producer.write_chunk_uninit(n) {
-                    chunk.fill_from_iter(data.iter().copied());
-                }
-            },
-            |_err| {}, // audio thread: no printing
-            None,
-        )
-        .context("build_input_stream on the output device (loopback)")?;
-    stream.play().context("stream.play")?;
+    let ring_len = sample_rate as usize * channels;
+    // Phase 10A: ask for a small capture buffer. In shared mode WASAPI still delivers one packet per
+    // device period (usually 10 ms); the request only trims the engine-side buffering.
+    let small = capture_frames(config, sample_rate, supported.buffer_size()).and_then(|frames| {
+        let mut cfg = supported.config();
+        cfg.buffer_size = cpal::BufferSize::Fixed(frames);
+        match open_capture(&device, &cfg, channels, ring_len) {
+            Ok(x) => {
+                println!(
+                    "capture buffer: {frames} frames ({:.1} ms) requested",
+                    1000.0 * f64::from(frames) / f64::from(sample_rate)
+                );
+                Some(x)
+            }
+            Err(e) => {
+                println!("capture buffer of {frames} frames refused ({e:#}); using the default");
+                None
+            }
+        }
+    });
+    let (stream, mut consumer) = match small {
+        Some(x) => x,
+        None => open_capture(&device, &supported.config(), channels, ring_len)?,
+    };
 
     let (snap_in, snap_out) = triple_buffer::triple_buffer(&Snapshot::default());
     let (mut ev_in, ev_out) = rtrb::RingBuffer::<Event>::new(4096);
@@ -146,9 +200,13 @@ fn start_audio(
             // Zeros fed during a gap, repaid by dropping that many real frames when data returns, so
             // a late packet can't push stream time ahead for good. A gap over 1 s is real silence.
             let mut zero_debt = 0usize;
-            let mut published = (f64::NEG_INFINITY, Instant::now());
+            // Frames handed to the analyser so far: its stream time of the newest sample.
+            let mut fed_frames = 0u64;
+            let sr = f64::from(sample_rate);
+            let hop = analyzer.hop_size() as u64;
             while !stop.load(Ordering::Relaxed) {
                 let n = consumer.slots();
+                let arrived = Instant::now();
                 stereo.clear();
                 if n >= channels {
                     let take = n - n % channels;
@@ -191,27 +249,72 @@ fn start_audio(
                     last_data = Instant::now();
                 }
                 if stereo.is_empty() {
-                    std::thread::sleep(Duration::from_millis(2));
+                    // Poll often: a WASAPI packet (one device period) is analysed within ~1 ms.
+                    std::thread::sleep(Duration::from_millis(1));
                     continue;
                 }
+                fed_frames += (stereo.len() / 2) as u64;
                 let (state, events) = analyzer.process(&stereo);
                 for e in events {
                     let _ = ev_in.push(e); // render thread behind: drop rather than block
                 }
-                // `at` is when this stream time was reached: only move it when time actually advanced,
-                // or leftover sub-hop samples would make the renderer's extrapolation step back.
-                if state.time != published.0 {
-                    published = (state.time, Instant::now());
-                }
+                // `at` is the instant at which stream time `state.time` was "now". The newest sample
+                // (stream time fed_frames / sr) arrived at `arrived`; the analyser's state lags it by the
+                // leftover sub-hop samples, so back-date `at` by exactly that. The renderer's
+                // extrapolation `state.time + at.elapsed()` then lands on the newest sample's time, and
+                // only moves forward as more samples are fed.
+                let leftover = fed_frames.saturating_sub(state.frame * hop) as f64 / sr;
+                let at = arrived
+                    .checked_sub(Duration::from_secs_f64(leftover))
+                    .unwrap_or(arrived);
                 snap_in.write(Snapshot {
                     state,
                     wave: analyzer.waveform().clone(),
-                    at: published.1,
+                    at,
                 });
             }
         })
         .context("spawning the analysis thread")?;
     Ok((stream, snap_out, ev_out))
+}
+
+/// Phase 10A: low-latency presentation. Picks the present mode from `display.present_mode` and what the
+/// surface supports, sets `desired_maximum_frame_latency`, and returns the frame period the app must
+/// pace itself at when the mode doesn't wait for vsync (mailbox / immediate), else `None`.
+pub(crate) fn low_latency_present(
+    config: &Config,
+    caps: &wgpu::SurfaceCapabilities,
+    surface_config: &mut wgpu::SurfaceConfiguration,
+    refresh_hz: Option<f64>,
+) -> Option<Duration> {
+    use osc_core::config::PresentPreference;
+    use wgpu::PresentMode;
+    let d = &config.display;
+    let mode = match d.present_mode {
+        PresentPreference::Vsync => PresentMode::AutoVsync,
+        PresentPreference::LowLatency => [PresentMode::Mailbox, PresentMode::FifoRelaxed]
+            .into_iter()
+            .find(|m| caps.present_modes.contains(m))
+            .unwrap_or(PresentMode::AutoVsync),
+    };
+    surface_config.present_mode = mode;
+    surface_config.desired_maximum_frame_latency = d.frame_latency.clamp(1, 3);
+    let paced = matches!(mode, PresentMode::Mailbox | PresentMode::Immediate);
+    let fps = if d.max_fps > 0.0 {
+        f64::from(d.max_fps)
+    } else {
+        2.0 * refresh_hz.filter(|h| *h >= 24.0).unwrap_or(60.0)
+    };
+    println!(
+        "present: {mode:?}, frame latency {}{}",
+        surface_config.desired_maximum_frame_latency,
+        if paced {
+            format!(", paced at {fps:.0} fps")
+        } else {
+            String::new()
+        }
+    );
+    paced.then(|| Duration::from_secs_f64(1.0 / fps.clamp(10.0, 1000.0)))
 }
 
 struct Gpu {
@@ -221,6 +324,9 @@ struct Gpu {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     renderer: Renderer,
+    /// Frame period when the present mode doesn't pace the loop (mailbox), else `None` (vsync).
+    pace: Option<Duration>,
+    last_draw: Instant,
 }
 
 /// Analysis output → Director, one frame at a time. Shared by the window and the edge overlay.
@@ -317,6 +423,15 @@ impl ApplicationHandler for App {
                 event_loop.set_control_flow(ControlFlow::WaitUntil(
                     Instant::now() + Duration::from_millis(100),
                 ));
+            } else if let Some(period) = gpu.pace {
+                // Mailbox doesn't block in present: pace the loop ourselves (newest frame wins at vblank).
+                let next = gpu.last_draw + period;
+                if Instant::now() >= next {
+                    event_loop.set_control_flow(ControlFlow::Wait);
+                    gpu.window.request_redraw();
+                } else {
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(next));
+                }
             } else {
                 event_loop.set_control_flow(ControlFlow::Wait);
                 gpu.window.request_redraw(); // paced by vsync in present
@@ -355,7 +470,16 @@ impl App {
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .context("surface not supported by the adapter")?;
-        config.present_mode = wgpu::PresentMode::AutoVsync;
+        let refresh_hz = window
+            .current_monitor()
+            .and_then(|m| m.refresh_rate_millihertz())
+            .map(|mhz| f64::from(mhz) / 1000.0);
+        let pace = low_latency_present(
+            &self.config,
+            &surface.get_capabilities(&adapter),
+            &mut config,
+            refresh_hz,
+        );
         surface.configure(&device, &config);
         let mut renderer = Renderer::new(&device, config.format, &self.config.render)
             .map_err(|e| anyhow::anyhow!(e))?;
@@ -367,6 +491,8 @@ impl App {
             queue,
             config,
             renderer,
+            pace,
+            last_draw: Instant::now(),
         })
     }
 
@@ -432,8 +558,10 @@ impl App {
     }
 
     fn draw(&mut self) {
-        let (scene, wave) = self.live.next();
         let Some(gpu) = &mut self.gpu else { return };
+        gpu.last_draw = Instant::now();
+        // Acquire the swapchain image *before* sampling the stream clock: with vsync the acquire is
+        // where the loop waits, and a scene computed before that wait would be stale when shown.
         let frame = match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -443,6 +571,7 @@ impl App {
             }
             _ => return,
         };
+        let (scene, wave) = self.live.next();
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         gpu.renderer

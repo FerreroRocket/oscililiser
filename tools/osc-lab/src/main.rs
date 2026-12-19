@@ -14,6 +14,7 @@ mod eval_character;
 mod eval_patterns;
 mod eval_sweeps;
 mod labels;
+mod latency;
 mod plot;
 mod render;
 mod scripted;
@@ -144,6 +145,18 @@ enum Cmd {
         /// Print every detected sweep.
         #[arg(long)]
         list: bool,
+    },
+    /// Phase 10A: analysis report lag per event kind, and the Director's attack lag (hit → visual peak).
+    Latency {
+        /// Folder with reference tracks (*.wav, *.flac). Without it only the synthetic fixtures are used.
+        #[arg(long)]
+        audio: Option<PathBuf>,
+        /// Analyse at most this many seconds of each track.
+        #[arg(long)]
+        seconds: Option<f64>,
+        /// Frame rate of the simulated render loop. Hz.
+        #[arg(long, default_value_t = 60.0)]
+        fps: f64,
     },
     /// Score Phase 4 (sections, drops, jitter/flow/harshness) against the annotations.
     EvalCharacter {
@@ -357,6 +370,14 @@ fn main() -> Result<()> {
         } => {
             let config = load_config(cli.config.as_deref())?;
             direct::run_all(&paths, &out, &config, fps, audio.as_deref())
+        }
+        Cmd::Latency {
+            audio,
+            seconds,
+            fps,
+        } => {
+            let config = load_config(cli.config.as_deref())?;
+            latency::run(&config, audio.as_deref(), seconds, fps)
         }
         Cmd::Render(args) => render::render(args, load_config(cli.config.as_deref())?),
     }

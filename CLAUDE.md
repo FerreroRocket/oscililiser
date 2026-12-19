@@ -45,6 +45,8 @@ tools/
   set `WGPU_BACKEND=gl` for the software renderer)
 - `cargo run --release -p osc-lab -- direct [--audio testdata/tracks]` drives the Director from the annotations
   (hybrid with real analysis when audio is given): scene.csv, director.png, summary.md in target/lab/direct/
+- `cargo run --release -p osc-lab -- latency [--audio testdata/tracks]` reports analysis report lag per event kind
+  and the Director/renderer attack lag (hit → visual peak); see docs/PHASE10A.md
 - `cargo run -p osc-app --release` (live, Windows only)
 
 ## Hard rules

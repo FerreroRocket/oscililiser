@@ -1294,3 +1294,212 @@ fn spot_beam_seeds_are_stable() {
     assert_eq!(seeds.len(), 4, "{seeds:?}");
     assert!(seeds.iter().all(|&s| s == seeds[0]));
 }
+
+// ---------------------------------------------------------------------------- Phase 10A: event scheduling
+
+/// Frames at 120 fps over `[t0, t1)`, a locked groove; `deliver(frame time)` gives the events that arrive
+/// in that frame.
+fn run_scheduled(
+    d: &mut Director,
+    t0: f64,
+    t1: f64,
+    mut deliver: impl FnMut(f64) -> Vec<Event>,
+) -> Vec<SceneParams> {
+    let dt = 1.0 / 120.0;
+    let n = ((t1 - t0) / dt) as usize;
+    (0..n)
+        .map(|i| {
+            let t = t0 + i as f64 * dt;
+            d.direct(&locked(t, Section::Groove), &deliver(t), t, dt as f32)
+        })
+        .collect()
+}
+
+#[test]
+fn a_future_event_waits_for_its_time() {
+    let mut d = Director::new(&config());
+    let hit = 1.1;
+    let mut sent = false;
+    let frames = run_scheduled(&mut d, 0.0, 1.5, |t| {
+        if !sent && t >= 1.0 {
+            sent = true;
+            vec![ev(EventKind::Snare, 0.9, hit)]
+        } else {
+            vec![]
+        }
+    });
+    let first = frames
+        .iter()
+        .find(|p| !spawns_of(p, SpawnKind::Zigzag).is_empty())
+        .expect("the snare fires");
+    assert!(
+        first.time >= hit,
+        "fired at {} before its time {hit}",
+        first.time
+    );
+    assert!(
+        first.time < hit + 1.0 / 120.0 + 1e-9,
+        "fired late: {}",
+        first.time
+    );
+    let z = spawns_of(first, SpawnKind::Zigzag)[0];
+    assert!(
+        (z.at - hit).abs() < 1e-9,
+        "on-time spawn keeps its time: {}",
+        z.at
+    );
+    assert_eq!(count(&frames, SpawnKind::Zigzag), 1, "delivered once");
+}
+
+#[test]
+fn a_late_event_keeps_its_attack() {
+    let cfg = config();
+    let grace = f64::from(cfg.director.late_grace_ms) / 1000.0;
+    for late in [0.02, 0.06, 0.3] {
+        let mut d = Director::new(&cfg);
+        let mut sent = None;
+        let frames = run_scheduled(&mut d, 0.0, 2.0, |t| {
+            if sent.is_none() && t >= 1.5 {
+                sent = Some(t);
+                // A ghost snare (zigzag + spotlight), reported `late` after it happened.
+                vec![ev(EventKind::Snare, 0.3, t - late)]
+            } else {
+                vec![]
+            }
+        });
+        let at_frame = sent.unwrap();
+        let p = frames.iter().find(|p| p.time == at_frame).unwrap();
+        for kind in [SpawnKind::Zigzag, SpawnKind::Spotlight] {
+            let s = spawns_of(p, kind);
+            assert_eq!(
+                s.len(),
+                1,
+                "{kind:?} fires in the delivery frame ({late} s late)"
+            );
+            // The visual start is moved up to (almost) the frame that shows it: the renderer's
+            // attack is at age ≤ grace, i.e. ≈ full brightness, not already decayed.
+            assert!(
+                s[0].at >= at_frame - grace - 1e-9 && s[0].at <= at_frame,
+                "{kind:?} at {} for frame {at_frame} ({late} s late)",
+                s[0].at
+            );
+        }
+    }
+    // With no grace the spawn starts exactly at the frame.
+    let mut cfg0 = cfg.clone();
+    cfg0.director.late_grace_ms = 0.0;
+    let mut d = Director::new(&cfg0);
+    let p = d.direct(
+        &locked(1.0, Section::Groove),
+        &[ev(EventKind::Snare, 0.9, 0.95)],
+        1.0,
+        0.01,
+    );
+    assert_eq!(spawns_of(&p, SpawnKind::Zigzag)[0].at, 1.0);
+}
+
+#[test]
+fn a_late_kick_pulses_the_bass_body_at_full_strength_at_once() {
+    let mut d = Director::new(&config());
+    let mut sent = None;
+    let frames = run_scheduled(&mut d, 0.0, 2.5, |t| {
+        if sent.is_none() && t >= 2.0 {
+            sent = Some(t);
+            vec![ev(EventKind::Kick, 0.9, t - 0.04)]
+        } else {
+            vec![]
+        }
+    });
+    let i = frames.iter().position(|p| Some(p.time) == sent).unwrap();
+    let first = frames[i].bass_body.scale_pulse;
+    let before = frames[i - 1].bass_body.scale_pulse;
+    let peak = frames[i..]
+        .iter()
+        .map(|p| p.bass_body.scale_pulse)
+        .fold(0.0f32, f32::max);
+    assert!(first > before, "the pulse starts in the delivery frame");
+    assert!(
+        first >= 0.999 * peak,
+        "instant attack: first frame {first} vs later peak {peak}"
+    );
+    assert!(frames[i + 10].bass_body.scale_pulse < first, "it releases");
+}
+
+#[test]
+fn grid_slot_and_seed_use_the_true_time_when_late() {
+    // The same pattern hit, delivered on time or 50 ms late, lights the same spotlight seed.
+    let seed = |late: f64| {
+        let mut d = Director::new(&config());
+        let hit = 2.0 + 6.0 * SIXTEENTH;
+        let mut sent = false;
+        let frames = run_scheduled(&mut d, 0.0, 3.0, |t| {
+            if !sent && t >= hit + late {
+                sent = true;
+                vec![ev(EventKind::PatternHit { stream: 3 }, 0.4, hit)]
+            } else {
+                vec![]
+            }
+        });
+        frames
+            .iter()
+            .flat_map(|p| spawns_of(p, SpawnKind::Spotlight))
+            .map(|s| s.seed)
+            .next()
+            .expect("a spotlight")
+    };
+    assert_eq!(seed(0.0), seed(0.05));
+}
+
+#[test]
+fn early_delivery_equals_on_time_delivery_and_is_deterministic() {
+    // Events delivered ahead of time (lookahead / prediction) must give exactly the frames that delivering
+    // each one in the frame that reaches it gives.
+    let hits: Vec<Event> = (0..64)
+        .flat_map(|k| {
+            groove_events(k, true)
+                .into_iter()
+                .map(move |(kind, st)| ev(kind, st, 1.0 + k as f64 * SIXTEENTH))
+        })
+        .collect();
+    let early = |d: &mut Director| {
+        let mut next = 0;
+        run_scheduled(d, 0.0, 4.0, |t| {
+            let mut out = Vec::new();
+            while next < hits.len() && hits[next].time <= t + 0.3 {
+                out.push(hits[next]);
+                next += 1;
+            }
+            out
+        })
+    };
+    let on_time = |d: &mut Director| {
+        let mut next = 0;
+        run_scheduled(d, 0.0, 4.0, |t| {
+            let mut out = Vec::new();
+            while next < hits.len() && hits[next].time <= t {
+                out.push(hits[next]);
+                next += 1;
+            }
+            out
+        })
+    };
+    let a = early(&mut Director::new(&config()));
+    let b = on_time(&mut Director::new(&config()));
+    assert_eq!(a, b);
+    assert_eq!(a, early(&mut Director::new(&config())));
+    assert!(count(&a, SpawnKind::Spotlight) > 0);
+}
+
+#[test]
+fn a_seek_back_drops_queued_events() {
+    let mut d = Director::new(&config());
+    d.direct(
+        &locked(5.0, Section::Groove),
+        &[ev(EventKind::Snare, 0.9, 5.5)],
+        5.0,
+        0.01,
+    );
+    // Seek back to 1 s: the queued 5.5 s snare is meaningless now and must never fire.
+    let frames = run_scheduled(&mut d, 1.0, 6.0, |_| vec![]);
+    assert_eq!(count(&frames, SpawnKind::Zigzag), 0);
+}

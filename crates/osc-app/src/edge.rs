@@ -162,7 +162,7 @@ pub fn run(config: &Config, live: &mut Live) -> Result<()> {
     {
         cfg.format = f;
     }
-    cfg.present_mode = wgpu::PresentMode::AutoVsync;
+    let pace = crate::low_latency_present(config, &caps, &mut cfg, None);
     surface.configure(&device, &cfg);
     let mut renderer =
         Renderer::new(&device, cfg.format, &config.render).map_err(|e| anyhow::anyhow!(e))?;
@@ -174,8 +174,17 @@ pub fn run(config: &Config, live: &mut Live) -> Result<()> {
     live.director.set_controls(c);
     println!("edge mode running: work normally underneath; Ctrl+C here to quit.");
 
+    let mut last_draw = std::time::Instant::now();
     while pump() {
-        let (scene, wave) = live.next();
+        if let Some(period) = pace {
+            // Mailbox doesn't block in present: pace the loop ourselves.
+            let next = last_draw + period;
+            let now = std::time::Instant::now();
+            if next > now {
+                std::thread::sleep(next - now);
+            }
+            last_draw = std::time::Instant::now();
+        }
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -190,6 +199,8 @@ pub fn run(config: &Config, live: &mut Live) -> Result<()> {
                 continue;
             }
         };
+        // Sample the stream clock after the (possibly blocking) acquire, so the scene is fresh.
+        let (scene, wave) = live.next();
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = device.create_command_encoder(&Default::default());
         renderer.render(&device, &queue, &mut encoder, &view, &scene, wave);

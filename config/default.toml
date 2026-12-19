@@ -10,6 +10,7 @@ device = ""                    # output device to loop back; "" = system default
 latency_offset_ms = 0.0        # delay visuals to match speakers (Bluetooth: try 150–250)
 silence_threshold_db = -60.0   # RMS dBFS below which input counts as silent
 silence_hold_s = 0.5           # stay below the threshold this long before Silence fires
+capture_buffer_ms = 5.0        # Phase 10A: WASAPI loopback buffer to request; 0 = driver default
 
 # --------------------------------------------------------------------------------------- analysis
 [analysis]
@@ -227,6 +228,8 @@ beat_flash_level = 0.55        # beat-locked downbeat flashes during a drop
 kick_flash_min_strength = 0.85 # reactive kick flashes in a drop when the beat clock isn't locked
 drop_flash_bars = 4            # flashes only for the first bars of a drop, so the drop keeps its punch
 shatter_novelty = 0.35         # novelty.delta that shatters the repetition ghosts
+late_grace_ms = 10.0           # Phase 10A: a late event's spawns start no earlier than this before the frame
+instant_attack = true          # Phase 10A: hit-driven springs jump up at once, spring only on release
 
 [director.springs]             # critically damped stiffness, 1/s (higher = snappier)
 lasers = 60.0
@@ -345,6 +348,9 @@ debug_overlay = false
 idle_after_s = 5.0
 idle_fps = 10.0
 idle_dim = 0.4
+present_mode = "low_latency"   # low_latency (mailbox → fifo_relaxed → vsync) | vsync
+frame_latency = 1              # frames queued ahead of the display (1 = lowest latency, 2 = wgpu default)
+max_fps = 0.0                  # frame cap when not vsync-paced (mailbox); 0 = 2× the monitor refresh rate
 
 [display.edge]
 thickness_px = 24

@@ -51,6 +51,9 @@ pub struct AudioConfig {
     pub silence_threshold_db: f32,
     /// How long input must stay below the threshold before `Silence` fires. Seconds.
     pub silence_hold_s: f32,
+    /// Phase 10A: capture buffer to ask WASAPI for (shared-mode loopback), clamped to what the device
+    /// supports; the default buffer is used if the request fails. Milliseconds; 0 = driver default.
+    pub capture_buffer_ms: f32,
 }
 
 // ------------------------------------------------------------------------------------------ analysis
@@ -548,6 +551,13 @@ pub struct DirectorConfig {
     pub drop_flash_bars: u32,
     /// `novelty.delta` above which the repetition ghosts shatter. Roughly 0..1.
     pub shatter_novelty: f32,
+    /// Phase 10A: a late event's spawns start at `max(event.time, frame time − late_grace_ms)`, so the
+    /// renderer shows (almost) their whole attack instead of skipping the part that is already past.
+    /// Milliseconds, ≥ 0 (0 = every late spawn starts exactly at the frame that shows it).
+    pub late_grace_ms: f32,
+    /// Phase 10A: hit-driven quantities (bass body pulse, beam width / glow, zigzag and laser intensity,
+    /// kick bloom) jump up at once and only spring back down. `false` = springs on the rise too (pre-10A).
+    pub instant_attack: bool,
     /// Spring stiffness per visual parameter (critically damped). 1/s; higher = snappier.
     pub springs: SpringConfig,
     /// Phase 8: small-drum spotlights, split lasers and busyness; Phase 9: sound-driven sweeps.
@@ -764,6 +774,25 @@ pub struct DisplayConfig {
     pub idle_fps: f32,
     /// Brightness multiplier while idle. 0..1.
     pub idle_dim: f32,
+    /// Phase 10A: swapchain present mode preference.
+    pub present_mode: PresentPreference,
+    /// Phase 10A: most frames queued between the app and the display (wgpu
+    /// `desired_maximum_frame_latency`). 1..=3; 1 = lowest latency.
+    pub frame_latency: u32,
+    /// Phase 10A: frame cap when the present mode doesn't wait for vsync (mailbox). Frames per second;
+    /// 0 = twice the monitor's refresh rate.
+    pub max_fps: f32,
+}
+
+/// Swapchain present mode preference (Phase 10A).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PresentPreference {
+    /// Mailbox if the surface supports it (newest frame wins at each vblank; the app paces itself at
+    /// `max_fps`), else FIFO-relaxed, else vsync.
+    LowLatency,
+    /// Plain vsync (FIFO), the pre-10A behaviour.
+    Vsync,
 }
 
 /// `[display.edge]`
@@ -903,8 +932,23 @@ impl Config {
         if d.flash_decay_s <= 0.0 {
             errs.push("director.flash_decay_s must be > 0".into());
         }
+        if !(0.0..=100.0).contains(&self.audio.capture_buffer_ms) {
+            errs.push("audio.capture_buffer_ms must be in 0..100".into());
+        }
+        if !(1..=3).contains(&self.display.frame_latency) {
+            errs.push("display.frame_latency must be 1, 2 or 3".into());
+        }
+        if !(self.display.max_fps >= 0.0 && self.display.max_fps.is_finite()) {
+            errs.push("display.max_fps must be ≥ 0".into());
+        }
         if d.mood_crossfade_s < 0.0 {
             errs.push("director.mood_crossfade_s must be ≥ 0".into());
+        }
+        if !(0.0..=100.0).contains(&d.late_grace_ms) {
+            errs.push(format!(
+                "director.late_grace_ms must be in 0..100, is {}",
+                d.late_grace_ms
+            ));
         }
         let a = &d.accents;
         for (name, x) in [

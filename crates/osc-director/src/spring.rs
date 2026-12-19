@@ -80,6 +80,19 @@ impl BankFrame<'_> {
         self.springs[i].step(target, omega, self.dt)
     }
 
+    /// Like [`BankFrame::go`], but a rise is instant (the spring jumps to a higher target and stops)
+    /// and only the release is smoothed: for hit-driven quantities whose peak must land on the hit.
+    /// `instant = false` is plain [`BankFrame::go`].
+    pub fn hit(&mut self, target: f32, omega: f32, instant: bool) -> f32 {
+        let i = self.next;
+        if instant && i < self.springs.len() && target.is_finite() && target >= self.springs[i].x {
+            self.next += 1;
+            self.springs[i] = Spring::at(target);
+            return target;
+        }
+        self.go(target, omega)
+    }
+
     /// [`BankFrame::go`] for an RGB triple.
     pub fn go3(&mut self, target: [f32; 3], omega: f32) -> [f32; 3] {
         [
@@ -119,6 +132,19 @@ mod tests {
             s.x
         };
         assert!((run(60.0) - run(240.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn hit_rises_at_once_and_springs_back() {
+        let mut bank = SpringBank::default();
+        bank.frame(0.01).hit(0.0, 20.0, true);
+        assert_eq!(bank.frame(0.01).hit(1.0, 20.0, true), 1.0, "instant rise");
+        let down = bank.frame(0.01).hit(0.0, 20.0, true);
+        assert!(down > 0.9 && down < 1.0, "smoothed release: {down}");
+        // Without `instant` the rise is smoothed.
+        let mut b2 = SpringBank::default();
+        b2.frame(0.01).hit(0.0, 20.0, false);
+        assert!(b2.frame(0.01).hit(1.0, 20.0, false) < 0.1);
     }
 
     #[test]

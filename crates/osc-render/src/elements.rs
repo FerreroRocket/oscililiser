@@ -339,6 +339,43 @@ impl Elements {
         }
     }
 
+    /// Brightness envelope of a spawned element `age` seconds after its `Spawn::at` (the time factor
+    /// that `build` multiplies its brightness by; `strength` matters for spot beams' hold). Every kind
+    /// peaks at age 0 (attack ≤ 1 frame). Public so `osc-lab latency` can measure what the first visible
+    /// frame of a hit shows.
+    pub fn envelope(kind: SpawnKind, age: f32, scene: &SceneParams, strength: f32) -> f32 {
+        if age < 0.0 || !age.is_finite() {
+            return 0.0;
+        }
+        match kind {
+            SpawnKind::ShatterGhosts => 0.0,
+            SpawnKind::Spotlight => (-age / sane(scene.spotlights.decay).max(0.02)).exp(),
+            SpawnKind::SplitLaser => {
+                let u = age / Elements::split_life(scene);
+                if u >= 1.0 {
+                    return 0.0;
+                }
+                // Instant attack (Phase 10A): full in the first frame that shows it.
+                (-(u - 0.3).max(0.0) * 5.0).exp()
+            }
+            SpawnKind::SpotBeam => {
+                let hold = Elements::spot_beam_hold(strength);
+                let env = if age <= hold {
+                    1.0 - 0.15 * age / hold // a slight sag while it holds
+                } else {
+                    0.85 * (-(age - hold) / BEAM_FADE).exp()
+                };
+                // a short hot "strike" at the hit
+                env * (1.0 + 0.8 * (-age / 0.04).exp())
+            }
+            _ => {
+                // Instant attack (Phase 10A): the peak is the first frame that shows it; a soft
+                // rise here would land the peak a frame or two after the hit.
+                (-age / Elements::life(kind, scene)).exp()
+            }
+        }
+    }
+
     /// Continuous sweep phase in cycles (for tests and debugging).
     pub fn sweep_phase(&self) -> f64 {
         self.sweep_phase
@@ -556,8 +593,7 @@ impl Elements {
             if age < 0.0 {
                 continue; // scheduled for a predicted beat
             }
-            let life = Elements::life(l.kind, scene);
-            let env = (-age / life).exp() * (1.0 - (-age / 0.012).exp() * 0.5);
+            let env = Elements::envelope(l.kind, age, scene, l.strength);
             match l.kind {
                 SpawnKind::Zigzag => {
                     let z = &scene.zigzag;
@@ -686,8 +722,7 @@ impl Elements {
         out: &mut Vec<Segment>,
     ) {
         let sp = &scene.spotlights;
-        let decay = sane(sp.decay).max(0.02);
-        let env = (-age / decay).exp();
+        let env = Elements::envelope(SpawnKind::Spotlight, age, scene, l.strength);
         let peak = sane(scene.beam.k) * sane(sp.intensity).min(1.0) * l.strength.powf(0.7) * env;
         if peak <= 0.002 {
             return;
@@ -815,19 +850,12 @@ impl Elements {
         height: f32,
         out: &mut Vec<Segment>,
     ) {
-        let hold = Elements::spot_beam_hold(l.strength);
-        let env = if age <= hold {
-            1.0 - 0.15 * age / hold // a slight sag while it holds
-        } else {
-            0.85 * (-(age - hold) / BEAM_FADE).exp()
-        };
-        // a short hot "strike" at the hit
-        let strike = 1.0 + 0.8 * (-age / 0.04).exp();
+        // holds, sags slightly, fades; a short hot "strike" at the hit
+        let env_strike = Elements::envelope(SpawnKind::SpotBeam, age, scene, l.strength);
         let b = sane(scene.beam.k)
             * (0.4 + 0.6 * sane(scene.spotlights.intensity).min(1.0))
             * (0.5 + 0.5 * l.strength)
-            * env
-            * strike
+            * env_strike
             * BEAM_GAIN;
         if b <= 0.002 {
             return;
@@ -901,8 +929,7 @@ impl Elements {
         let lz = &scene.lasers;
         let life = Elements::split_life(scene);
         let u = age / life;
-        let attack = 1.0 - (-age / 0.01).exp();
-        let env = attack * (-(u - 0.3).max(0.0) * 5.0).exp();
+        let env = Elements::envelope(SpawnKind::SplitLaser, age, scene, l.strength);
         let total =
             sane(scene.beam.k) * sane(lz.intensity).min(1.0) * l.strength * env * SPLIT_GAIN;
         if total <= 0.002 || u >= 1.0 {
@@ -1117,6 +1144,32 @@ mod tests {
             strength: 1.0,
             at,
             seed,
+        }
+    }
+
+    #[test]
+    fn every_spawn_attacks_within_one_frame() {
+        // Phase 10A: the first frame that shows a spawn (age 0) is its peak; nothing ramps up after.
+        let s = scene(1.0);
+        for kind in [
+            SpawnKind::Zigzag,
+            SpawnKind::Laser,
+            SpawnKind::Flare,
+            SpawnKind::Spotlight,
+            SpawnKind::SplitLaser,
+            SpawnKind::SpotBeam,
+        ] {
+            for strength in [0.2, 1.0] {
+                let first = Elements::envelope(kind, 0.0, &s, strength);
+                assert!(first > 0.0, "{kind:?} visible at once");
+                for i in 1..400 {
+                    let later = Elements::envelope(kind, i as f32 * 0.001, &s, strength);
+                    assert!(
+                        later <= first + 1e-6,
+                        "{kind:?} brighter at {i} ms ({later}) than at its first frame ({first})"
+                    );
+                }
+            }
         }
     }
 
