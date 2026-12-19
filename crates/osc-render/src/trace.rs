@@ -50,6 +50,35 @@ const SCOPE_SPAN: f32 = 0.9;
 const FREE_RUN_SAMPLES: usize = WAVEFORM_LEN / 2;
 /// Samples drawn for the XY figure (≈21 ms at 48 kHz).
 const XY_SAMPLES: usize = 1024;
+/// Dense-trace handling ("living blob"), see [`trace_busyness`]. Sparse traces are drawn exactly as before.
+const BUSY_LO: f32 = 10.0;
+const BUSY_HI: f32 = 40.0;
+const BUSY_BINS: usize = 24;
+const FLAT_LO: f32 = 0.6;
+const FLAT_HI: f32 = 0.76;
+/// Busy: the raw trace dims by this share and a smoothed copy (moving average of ≈ n / BUSY_SMOOTH_DIV
+/// samples) is drawn on top with BUSY_SMOOTH_GAIN of the raw energy, so individual lines stay readable.
+const BUSY_DIM: f32 = 0.45;
+const BUSY_SMOOTH_DIV: f32 = 90.0;
+const BUSY_SMOOTH_GAIN: f32 = 0.7;
+/// Busy: the band height wobbles along x (two slow sines moving with the bar) by up to this share.
+const BUSY_WOBBLE: f32 = 0.22;
+/// Transient overshoot: up to OVERSHOOT_BUMPS Gaussian bumps (width OVERSHOOT_WIDTH of the span) that
+/// lift the trace by up to OVERSHOOT_GAIN × on hits; re-placed OVERSHOOT_RATE times per second.
+const OVERSHOOT_BUMPS: u32 = 3;
+const OVERSHOOT_WIDTH: f32 = 0.035;
+const OVERSHOOT_GAIN: f32 = 0.9;
+const OVERSHOOT_RATE: f64 = 6.0;
+/// Escaped fragments: up to FRAG_MAX short thin pieces of the trace (FRAG_LEN of the window) drawn
+/// FRAG_SCALE_MIN..MAX × taller, with FRAG_GAIN of the raw energy.
+const FRAG_MAX: f32 = 4.0;
+const FRAG_LEN: f32 = 0.05;
+const FRAG_SCALE_MIN: f32 = 1.5;
+const FRAG_SCALE_MAX: f32 = 2.3;
+const FRAG_GAIN: f32 = 0.6;
+/// Soft knee of the trace's vertical deflection: linear up to KNEE, then approaches LIMIT (× half height).
+const KNEE: f32 = 0.75;
+const LIMIT: f32 = 0.98;
 /// Brightness of a beam moving at the reference speed, before `Beam::k` and element intensity.
 /// (`render.beam_k` in config is the tunable; this just fixes its unit.)
 const REFERENCE_LIGHT: f32 = 1.0;
@@ -108,6 +137,47 @@ pub fn find_trigger(mono: &[f32], window: f32, cutoff_hz: f32, sample_rate: f32)
         i -= 1;
     }
     None
+}
+
+/// Deterministic hash → 0..1.
+fn hash01(x: u32) -> f32 {
+    0.5 * (hash(x) + 1.0)
+}
+
+/// Soft knee: identity up to KNEE, then a tanh shoulder towards LIMIT (keeps overshoots on screen).
+fn soft_knee(u: f32) -> f32 {
+    let a = u.abs();
+    if a <= KNEE {
+        u
+    } else {
+        let room = LIMIT - KNEE;
+        u.signum() * (KNEE + room * ((a - KNEE) / room).tanh())
+    }
+}
+
+/// How dense ("blob-like") a scope window is, 0..1. Two cues, both needed: the trace swings up and down
+/// many times (path length / (2·peak) between BUSY_LO and BUSY_HI), and its peaks sit at one level all
+/// along x (mean of BUSY_BINS per-bin maxima / peak between FLAT_LO and FLAT_HI) — a loud, limited,
+/// dense mix whose persistence fills a flat-topped band. Sparse or dynamic traces score 0.
+pub fn trace_busyness(ys: &[f32]) -> f32 {
+    let peak = ys.iter().fold(0.0f32, |m, y| m.max(y.abs()));
+    if peak < 1e-4 || ys.len() < 2 * BUSY_BINS {
+        return 0.0;
+    }
+    let path: f32 = ys.windows(2).map(|w| (w[1] - w[0]).abs()).sum();
+    let per = ys.len() / BUSY_BINS;
+    let flat = ys
+        .chunks(per)
+        .take(BUSY_BINS)
+        .map(|c| c.iter().fold(0.0f32, |m, y| m.max(y.abs())))
+        .sum::<f32>()
+        / (BUSY_BINS as f32 * peak);
+    let step = |lo: f32, hi: f32, x: f32| {
+        let x = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    };
+    let b = step(BUSY_LO, BUSY_HI, path / (2.0 * peak)) * step(FLAT_LO, FLAT_HI, flat);
+    if b.is_finite() { b } else { 0.0 }
 }
 
 /// Linear interpolation into `x` at fractional index `t`.
@@ -175,6 +245,52 @@ fn push_polyline(
     }));
 }
 
+/// The dense-trace envelope along x: a slow per-bar wobble of the band height plus transient bumps.
+struct Shape {
+    busy: f32,
+    excite: f32,
+    bar: f32,
+    /// Changes OVERSHOOT_RATE times per second: where the bumps and fragments sit.
+    epoch: u32,
+}
+
+impl Shape {
+    fn new(scene: &SceneParams, busy: f32, excite: f32) -> Shape {
+        let bar = scene.beat.bar_phase;
+        let t = if scene.time.is_finite() {
+            scene.time.max(0.0)
+        } else {
+            0.0
+        };
+        Shape {
+            busy,
+            excite,
+            bar: if bar.is_finite() { bar } else { 0.0 },
+            epoch: (t * OVERSHOOT_RATE) as u32,
+        }
+    }
+
+    /// Gain factor at x fraction `f` (1 when not busy).
+    fn envelope(&self, f: f32) -> f32 {
+        if self.busy <= 0.0 {
+            return 1.0;
+        }
+        use std::f32::consts::TAU;
+        let wobble = 0.6 * (TAU * (1.3 * f + self.bar)).sin()
+            + 0.4 * (TAU * (3.1 * f - 2.0 * self.bar + 0.3)).sin();
+        let mut bumps = 0.0;
+        if self.excite > 0.0 {
+            for b in 0..OVERSHOOT_BUMPS {
+                let h = self.epoch.wrapping_mul(OVERSHOOT_BUMPS).wrapping_add(b);
+                let c = 0.08 + 0.84 * hash01(h ^ 0xB0B0);
+                let d = (f - c) / OVERSHOOT_WIDTH;
+                bumps += (0.5 + 0.5 * hash01(h ^ 0x1234)) * (-0.5 * d * d).exp();
+            }
+        }
+        1.0 + self.busy * (BUSY_WOBBLE * wobble + OVERSHOOT_GAIN * self.excite * bumps)
+    }
+}
+
 /// Build every beam segment for one frame. Clears `out` first.
 pub fn build(scene: &SceneParams, wave: &Waveform, view: View, out: &mut Vec<Segment>) {
     let mut scope = Vec::new();
@@ -227,18 +343,62 @@ pub fn build_with_scope(
         let span = view.width * SCOPE_SPAN;
         let x0 = (view.width - span) * 0.5;
         let half_h = view.height * 0.5;
-        let points: Vec<[f32; 2]> = (0..=n)
-            .map(|j| {
-                let f = j as f32 / n as f32;
-                let y = lerp_at(&mono, start + f * window);
-                place.place(j, x0 + f * span, half_h - y * s.gain * half_h)
-            })
+        let ys: Vec<f32> = (0..=n)
+            .map(|j| lerp_at(&mono, start + j as f32 / n as f32 * window))
+            .collect();
+        let busy = trace_busyness(&ys);
+        // Hits: onsets / snares (beam jitter), kicks (chroma kick) and harshness excite the overshoots.
+        let fin = |x: f32| if x.is_finite() { x.max(0.0) } else { 0.0 };
+        let excite = (1.5 * fin(scene.beam.jitter)
+            + 0.25 * fin(scene.bass_body.chroma_kick)
+            + 0.3 * fin(scene.harsh.amount))
+        .min(1.0);
+        let shape = Shape::new(scene, busy, excite);
+        let gain = s.gain;
+        let y_px = |j: usize, f: f32, y: f32, extra: f32| {
+            let u = soft_knee(y * gain * shape.envelope(f) * extra);
+            place.place(j, x0 + f * span, half_h - u * half_h)
+        };
+        let points: Vec<[f32; 2]> = ys
+            .iter()
+            .enumerate()
+            .map(|(j, &y)| y_px(j, j as f32 / n as f32, y, 1.0))
             .collect();
         // Equal energy per time slice, calibrated so the beam at the horizontal sweep speed
         // shows REFERENCE_LIGHT · k · intensity.
         let energy = REFERENCE_LIGHT * k * s.intensity * span / n as f32;
-        push_polyline(out, &points, color, energy, s.thickness.max(1.0));
+        let thick = s.thickness.max(1.0);
+        push_polyline(out, &points, color, energy * (1.0 - BUSY_DIM * busy), thick);
         scope.extend_from_slice(&points);
+        if busy > 0.01 {
+            // a smoothed copy on top: the shape of the music, readable inside the dense band
+            let w = ((n as f32 / BUSY_SMOOTH_DIV).round() as usize).max(1);
+            let mut prefix = Vec::with_capacity(ys.len() + 1);
+            prefix.push(0.0f32);
+            for &y in &ys {
+                prefix.push(prefix.last().unwrap() + y);
+            }
+            let smooth: Vec<[f32; 2]> = (0..ys.len())
+                .map(|j| {
+                    let (a, b) = (j.saturating_sub(w), (j + w + 1).min(ys.len()));
+                    let y = (prefix[b] - prefix[a]) / (b - a) as f32;
+                    y_px(j, j as f32 / n as f32, y * 1.6, 1.0)
+                })
+                .collect();
+            push_polyline(out, &smooth, color, energy * BUSY_SMOOTH_GAIN * busy, thick);
+            // escaped fragments: short thin pieces of the trace that leave the band
+            let frags = (FRAG_MAX * busy * (0.35 + 0.65 * excite)).round() as u32;
+            let len = ((FRAG_LEN * n as f32) as usize).max(2);
+            for i in 0..frags {
+                let h = shape.epoch.wrapping_mul(31).wrapping_add(i * 7 + 0xF4A6);
+                let j0 = ((0.05 + 0.85 * hash01(h)) * (n - len) as f32) as usize;
+                let sc = FRAG_SCALE_MIN + (FRAG_SCALE_MAX - FRAG_SCALE_MIN) * hash01(h ^ 0x55);
+                let pts: Vec<[f32; 2]> = (j0..=(j0 + len).min(n))
+                    .map(|j| y_px(j + 0x10000, j as f32 / n as f32, ys[j], sc))
+                    .collect();
+                push_polyline(out, &pts, color, energy * FRAG_GAIN * busy, 1.0);
+            }
+        }
     }
 
     // ---- Lissajous / XY: left vs right, rotated.
@@ -380,6 +540,73 @@ mod tests {
         build(&sc, &sine_wave(55.0, 0.5), VIEW, &mut segs);
         assert_eq!(segs.len(), XY_SAMPLES - 1);
         assert!(segs.iter().all(|s| (s.a[0] - 960.0).abs() < 1e-3));
+    }
+
+    /// A loud, limited, dense mix: hash noise pushed through a hard limiter at ±0.9.
+    fn brickwall() -> Waveform {
+        let mut w = Waveform::default();
+        let mut lp = 0.0f32;
+        for i in 0..WAVEFORM_LEN {
+            lp += 0.5 * (3.0 * hash(i as u32 * 3 + 1) - lp);
+            let x = lp.clamp(-0.9, 0.9);
+            w.left[i] = x;
+            w.right[i] = x;
+        }
+        w
+    }
+
+    #[test]
+    fn sparse_traces_are_untouched_and_dense_ones_come_alive() {
+        let view = View {
+            width: 1280.0,
+            height: 720.0,
+        };
+        // a clean 2-period sine: not busy, one polyline, nothing escapes
+        let mut out = Vec::new();
+        let sine = sine_wave(50.0, 0.5);
+        build(&scene(), &sine, view, &mut out);
+        let ys: Vec<f32> = sine.left.iter().take(1920).copied().collect();
+        assert_eq!(trace_busyness(&ys), 0.0);
+        let n_sine = out.len();
+        // dense limited noise, free-running, with a hit: busy, extra lines, overshoots past the band
+        let mut sc = scene();
+        sc.scope.trigger_hz = 0.0;
+        sc.beam.jitter = 0.6;
+        sc.time = 3.3;
+        let dense = brickwall();
+        let ys: Vec<f32> = dense.left[..1024].to_vec();
+        assert!(trace_busyness(&ys) > 0.8, "{}", trace_busyness(&ys));
+        let mut a = Vec::new();
+        build(&sc, &dense, view, &mut a);
+        assert!(a.len() > 2 * 1024, "smoothed copy + fragments: {}", a.len());
+        let band = 0.9 * sc.scope.gain * 360.0;
+        let reach = a
+            .iter()
+            .map(|g| (g.a[1] - 360.0).abs().max((g.b[1] - 360.0).abs()))
+            .fold(0.0f32, f32::max);
+        assert!(
+            reach > 1.3 * band,
+            "something leaves the band: {reach} vs {band}"
+        );
+        assert!(
+            reach <= LIMIT * 360.0 + 4.0,
+            "but stays on screen (+ jitter): {reach}"
+        );
+        // the band's top edge is not straight: per-bin maxima of the main trace vary along x
+        let main = &a[..1024];
+        let tops: Vec<f32> = main
+            .chunks(64)
+            .map(|c| c.iter().map(|g| 360.0 - g.a[1]).fold(0.0f32, f32::max))
+            .collect();
+        let (lo, hi) = tops
+            .iter()
+            .fold((f32::MAX, 0.0f32), |(l, h), &t| (l.min(t), h.max(t)));
+        assert!(hi - lo > 0.2 * band, "edge varies: {lo}..{hi}");
+        // deterministic
+        let mut b = Vec::new();
+        build(&sc, &dense, view, &mut b);
+        assert_eq!(a, b);
+        assert!(n_sine > 0);
     }
 
     #[test]

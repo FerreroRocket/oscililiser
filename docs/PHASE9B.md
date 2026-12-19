@@ -119,3 +119,32 @@ Tests: `strong_snares_and_motifs_fire_spot_beams`, `spot_beam_seeds_are_stable` 
 the hostile-input and determinism tests.
 
 Integration: `osc-lab direct` doesn't count SpotBeams yet (its per-kind columns list the old kinds).
+
+## Dense scope trace: from a flat blob to a living, ragged trace
+
+User feedback: in dense, equally loud passages (Disconnect) the scope blends into a solid blob with straight edges.
+
+**Cause.** There is no clip in the renderer: the trace is `y · scope.gain`. Disconnect is mastered loud and limited, so every
+window's peaks sit at the same level along the whole x axis (in places the master itself clips: the flat lines at the
+bottom). The sub trigger is low, so the window is usually the whole 2048-sample buffer (43 ms of a dense mix). With
+phosphor persistence, frame after frame of the same-height waveform fills a flat-topped rectangle.
+
+**Fix** (`crates/osc-render/src/trace.rs`, pure and deterministic): `trace_busyness` scores each window 0..1. It needs
+many swings (path / 2·peak, `BUSY_LO..HI` = 10..40) **and** flat peaks along x (mean of 24 bin maxima / peak,
+`FLAT_LO..HI` = 0.6..0.76). Dynamic or sparse traces score 0 and are drawn as before (Halcyon, Omen, Breathe intros
+measure flat 0.55–0.63). When busy:
+- the band height varies along x: two slow sines moving with the bar (`BUSY_WOBBLE` ±22 %), so no straight top or bottom edge;
+- on hits (beam jitter from onsets / snares, kick chroma, harshness) up to 3 Gaussian **overshoot** bumps
+  (`OVERSHOOT_*`, up to +90 %) lift the trace past the band edge; they are re-placed 6× per second and decay with the hit;
+- up to 4 thin **escaped fragments** (`FRAG_*`): short pieces of the real trace drawn 1.5–2.3× taller;
+- the raw trace dims by `BUSY_DIM` (45 %), and a **smoothed copy** (moving average, `BUSY_SMOOTH_*`) is drawn over it, so
+  individual lines stay readable inside the band;
+- a **soft knee** (`KNEE` 0.75 → `LIMIT` 0.98 of the half height) keeps overshoots on screen without a hard clip.
+
+Disconnect at 60, 95 and 140 s (`osc-lab render … --no-flash-limit`), before (top) and after (bottom):
+![disconnect](img/phase9b/disconnect-before-after.jpg)
+
+Test: `sparse_traces_are_untouched_and_dense_ones_come_alive` (a sine is not busy; limited dense noise is busy, gets
+extra lines, leaves the band but stays on screen, has a varying top edge, and is deterministic).
+Tuning: `FLAT_LO/HI` and `BUSY_LO/HI` decide what counts as a blob; `BUSY_WOBBLE`, `OVERSHOOT_GAIN` and `FRAG_MAX` decide how
+alive it gets.
