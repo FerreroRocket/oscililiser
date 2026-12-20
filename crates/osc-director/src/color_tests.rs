@@ -7,6 +7,8 @@ use osc_core::{Color, ElementSlot, Envelope, SceneColors};
 
 fn config_with(preset_toml: &str) -> Config {
     let mut cfg: Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
+    // These tests look at the spawned accents, which only the Classic style emits (Phase 14D).
+    cfg.show.style = ShowStyle::Classic;
     if !preset_toml.is_empty() {
         cfg.color = toml::from_str::<toml::Value>(preset_toml)
             .unwrap()

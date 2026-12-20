@@ -342,6 +342,25 @@ impl Desk {
         self.tints = SoundTints::new(&config.color);
     }
 
+    /// Phase 14D: the output's aspect ratio changed (a resize, edge/fullscreen mode). The screen width in
+    /// world space follows it, so the rig is rebuilt for the new width; the look, clocks and memory carry on.
+    pub fn set_aspect(&mut self, aspect: f32) {
+        if !(aspect.is_finite() && aspect > 0.0) || (aspect - self.aspect).abs() < 1e-4 {
+            return;
+        }
+        self.aspect = aspect;
+        self.units = build_layout(self.show.layout, aspect)
+            .into_iter()
+            .map(Unit::new)
+            .collect();
+        self.snap_colors = true;
+    }
+
+    /// The aspect ratio the rig is laid out for.
+    pub fn aspect(&self) -> f32 {
+        self.aspect
+    }
+
     /// What the desk is doing.
     pub fn status(&self) -> DeskStatus {
         DeskStatus {

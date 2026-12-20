@@ -9,8 +9,8 @@
 //! - **static fraction**: frames where no light changed at all (overall, and outside breakdowns);
 //! - **looks** used per track.
 //!
-//! Events reach the desk the way the Director schedules them: at their `time` on the frame clock, never
-//! earlier (late ones at once).
+//! Phase 14D: the desk is the Director's own (`SceneParams::rig`, `Director::desk_status`), so events
+//! reach it the way the Director schedules them: at their `time` on the frame clock, never earlier.
 
 use crate::{annotation::Annotation, wav};
 use anyhow::{Context, Result};
@@ -18,7 +18,7 @@ use osc_analysis::Analyzer;
 use osc_core::rig::{FixtureKind, MAX_LASER_RAYS, RigState, Vec3, laser_rays};
 use osc_core::{Band, Config, Event, MusicState, Section};
 use osc_director::Director;
-use osc_show::{Desk, Group, build_layout};
+use osc_show::{Group, build_layout};
 use plotters::prelude::*;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -66,8 +66,13 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
         .unwrap_or_default();
     let mut analyzer = Analyzer::new(audio.sample_rate, config);
     let hop = analyzer.hop_size();
-    let mut director = Director::new(config);
-    let mut desk = Desk::new(config, ASPECT);
+    // Classic has no rig: measure the default style's desk instead.
+    let mut cfg = config.clone();
+    if cfg.show.style == osc_core::rig::ShowStyle::Classic {
+        cfg.show.style = osc_core::rig::ShowStyle::Stage;
+    }
+    let mut director = Director::new(&cfg);
+    director.set_view(ASPECT, false);
     let groups: Vec<Group> = build_layout(config.show.layout, ASPECT)
         .iter()
         .map(|s| s.group)
@@ -75,7 +80,6 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
 
     let mut blocks = audio.samples.chunks(2 * hop);
     let mut state = MusicState::default();
-    let mut queue: Vec<Event> = Vec::new();
     let mut fresh: Vec<Event> = Vec::new();
     let mut frames = Vec::new();
     let dur = audio.duration();
@@ -96,17 +100,9 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
                 None => done = true,
             }
         }
-        queue.extend(fresh.iter().copied());
         let scene = director.direct(&state, &fresh, t, (1.0 / fps) as f32);
-        let mut due: Vec<Event> = queue
-            .iter()
-            .filter(|e| e.time.is_nan() || e.time <= t)
-            .copied()
-            .collect();
-        due.sort_by(|a, b| a.time.total_cmp(&b.time));
-        queue.retain(|e| e.time > t);
-        let rig = desk.update(t, &state, &due, &scene.scene_colors, false);
-        let st = desk.status();
+        let rig = scene.rig;
+        let st = director.desk_status();
         if st.looks_used != last_used {
             last_used = st.looks_used;
             let _ = writeln!(
@@ -132,7 +128,7 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
             harsh: state.harshness.slow,
         });
     }
-    let looks_used = desk.status().looks_used;
+    let looks_used = director.desk_status().looks_used;
     let dir = out.join(&name);
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join("looks.csv"), look_log)?;

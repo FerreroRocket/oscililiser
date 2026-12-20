@@ -16,7 +16,7 @@ osc-core.workspace = true
 anyhow.workspace = true
 osc-analysis.workspace = true
 osc-director.workspace = true
-osc-show = { path = "../../crates/osc-show" }
+osc-show.workspace = true
 clap.workspace = true
 hound.workspace = true
 claxon.workspace = true
