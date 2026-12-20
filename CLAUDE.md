@@ -62,9 +62,13 @@ tools/
 3. **The render thread never waits on analysis.** It reads the latest triple-buffered state and interpolates.
 4. All features are **normalised to roughly 0..1 with adaptive (running-percentile) scaling**, so mastering loudness doesn't matter.
 5. Tunable numbers live in `config/default.toml`, not in code. Shaders live in `.wgsl` files and hot-reload in debug builds.
-6. **Photosensitivity safety:** strobes and full-screen flashes go through one `FlashLimiter`.
-   Default is at most 3 flashes per second, with a large-area luminance-change cap. It's user-configurable, and "strobe off" is honoured everywhere.
-   Never bypass it.
+6. **Photosensitivity safety:** strobes and full-screen flashes always go through the one `FlashLimiter`
+   (the only writer of `strobe.level`). Never bypass it. The safe limits are on by default: at most 3 flashes
+   per second, a large-area / frame-to-frame luminance-change cap and a `max_level` ceiling; the numeric
+   settings can only make them stricter (`Config::validate`). The user may turn the limits off, each with an
+   explicit "not recommended" warning and confirmation (`[flash] limit_brightness`, `limit_rate`); even then
+   the limiter keeps a technical ceiling (one flash onset per frame, 32 per second), and "strobe off" is
+   honoured everywhere, whatever the toggles say. `osc-lab render --no-flash-limit` is for lab renders only.
 7. Never commit audio files. Reference tracks live in `testdata/tracks/` (gitignored).
    Synthetic test signals are generated in code.
 

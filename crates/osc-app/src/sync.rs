@@ -47,7 +47,7 @@ pub fn list_devices() -> Result<()> {
     let default_out = host.default_output_device();
     let default_in = host.default_input_device();
     let devs = all_devices(&host);
-    println!("audio devices ({:?} host):\n", host.id());
+    outln!("audio devices ({:?} host):\n", host.id());
     for (heading, playback) in [
         (
             "playback (use with --output, or capture through loopback)",
@@ -55,7 +55,7 @@ pub fn list_devices() -> Result<()> {
         ),
         ("recording", false),
     ] {
-        println!("  {heading}:");
+        outln!("  {heading}:");
         for (d, info) in devs.iter().filter(|(_, i)| {
             if playback {
                 i.playback
@@ -82,16 +82,16 @@ pub fn list_devices() -> Result<()> {
                 )
             })
             .unwrap_or_else(|e| format!("({e})"));
-            println!(
+            outln!(
                 "    {} \"{}\"  [{fmt}]",
                 if is_default { "*" } else { " " },
                 info.name
             );
         }
-        println!();
+        outln!();
     }
-    println!("  * = Windows default. Names are matched by any part, case-insensitively:");
-    println!("    cargo run -p osc-app --release -- --sync-out --output \"Speakers\"");
+    outln!("  * = Windows default. Names are matched by any part, case-insensitively:");
+    outln!("    cargo run -p osc-app --release -- --sync-out --output \"Speakers\"");
     Ok(())
 }
 
@@ -134,7 +134,7 @@ pub fn choose(cfg: &SyncOutConfig) -> Result<Option<Devices>> {
     let plan = match devices::plan(&infos, default_idx, &cfg.capture_device, &cfg.output_device) {
         Ok(p) => p,
         Err(PlanError::CableMissing) => {
-            println!(
+            outln!(
                 "\n  ⚠  sync-out: no audio device matches \"{}\".\n{INSTALL_HELP}\n  \
                  Falling back to normal loopback mode (no audio delay).\n",
                 cfg.capture_device
@@ -188,7 +188,7 @@ pub fn choose(cfg: &SyncOutConfig) -> Result<Option<Devices>> {
         }
     }
     if !plan.default_is_cable {
-        println!(
+        outln!(
             "\n  ⚠  sync-out: Windows' default output is \"{}\", not the cable. Apps play straight to it, so you \
              hear them undelayed and the visualiser sees nothing. Set \"{}\" as the default output \
              (Settings → System → Sound → Output).\n",
@@ -285,22 +285,23 @@ pub fn open_playback(
                 }
                 stream.play().context("starting the output stream")?;
                 match cfg.buffer_size {
-                    cpal::BufferSize::Fixed(f) => println!(
+                    cpal::BufferSize::Fixed(f) => outln!(
                         "sync-out: playing to \"{}\": {rate} Hz, {} ch, buffer {f} frames ({:.1} ms)",
                         dev.output_name,
                         cfg.channels,
                         1000.0 * f64::from(f) / f64::from(rate)
                     ),
-                    cpal::BufferSize::Default => println!(
+                    cpal::BufferSize::Default => outln!(
                         "sync-out: playing to \"{}\": {rate} Hz, {} ch, default buffer",
-                        dev.output_name, cfg.channels
+                        dev.output_name,
+                        cfg.channels
                     ),
                 }
                 return Ok(stream);
             }
             Err(e) => {
                 if matches!(cfg.buffer_size, cpal::BufferSize::Fixed(_)) {
-                    println!("sync-out: output buffer request refused ({e}); using the default");
+                    outln!("sync-out: output buffer request refused ({e}); using the default");
                 }
                 last_err = Some(e);
             }
@@ -335,7 +336,7 @@ impl SyncCtl {
             Some(l) => (l, "reported"),
             None => (self.fallback_latency_s, "assumed"),
         };
-        println!(
+        outln!(
             "sync-out: D = {:.0} ms (+ {:.0} ms output latency, {src}) → visuals run {:.0} ms behind the analysis",
             h.delay_s() * 1000.0,
             lat * 1000.0,
@@ -384,7 +385,7 @@ impl SyncCtl {
                     let s = ctl.handle.stats();
                     if !reported_settled && start.elapsed() > Duration::from_secs(20) {
                         reported_settled = true;
-                        println!(
+                        outln!(
                             "sync-out: settled: measured delay {:.1} ms, clock-drift correction {:+.0} ppm",
                             s.delay_s * 1000.0,
                             s.correction_ppm
@@ -392,24 +393,24 @@ impl SyncCtl {
                         ctl.print();
                     }
                     if s.underruns > last.underruns {
-                        println!(
+                        outln!(
                             "sync-out: {} underrun(s) (the cable stopped or stuttered; if it crackles, raise D with ] \
                              or [audio.sync_out] output_buffer_ms)",
                             s.underruns - last.underruns
                         );
                     }
                     if s.skips > last.skips {
-                        println!(
+                        outln!(
                             "sync-out: skipped ahead {} time(s) to hold D (the output stalled or D was lowered)",
                             s.skips - last.skips
                         );
                     }
                     if s.dropped_frames > last.dropped_frames {
-                        println!("sync-out: the output isn't draining (buffer full); is the device still there?");
+                        outln!("sync-out: the output isn't draining (buffer full); is the device still there?");
                     }
                     if !reported_failure && failed.load(Ordering::Relaxed) {
                         reported_failure = true;
-                        println!(
+                        outln!(
                             "sync-out: an audio device reported an error (unplugged?). Restart oscililiser; \
                              meanwhile switch Windows' output back to your speakers to hear sound."
                         );

@@ -123,20 +123,52 @@ fn safety(panel: &mut Panel, ui: &mut Ui) {
         let r = panel.apply("flash.strobe_enabled", Value::Boolean(strobe));
         err(panel, r);
     }
+    // The opt-outs. Unticking opens the confirm dialog (Panel::apply); re-ticking applies at once.
+    for key in model::FLASH_LIMIT_KEYS {
+        let mut on = panel.settings.bool_at(key);
+        let r = crt_check(ui, &mut on, model::limit_label(key)).on_hover_text(format!(
+            "{key}\n{}\n\nTurning this off asks for confirmation.",
+            help(panel, key)
+        ));
+        if r.changed() {
+            let r = panel.apply(key, Value::Boolean(on));
+            err(panel, r);
+        }
+    }
     ui.add_space(2.0);
-    // Lower only: the slider's top is the shipped default.
+    // Lower only: the slider's top is the shipped default. Greyed out while the rate limit is off.
+    let rate_on = panel.settings.bool_at(model::LIMIT_RATE);
     let cap = panel.settings.default_f64(model::FLASH_RATE);
     let cur = panel.settings.f64_at(model::FLASH_RATE);
-    let line = leader_line("MAX FLASHES PER SECOND", &format!("{cur:.1} /s"), chars(ui));
-    crt_label(ui, &line, if strobe { GREEN } else { DIM }).on_hover_text(format!(
-        "{}\nCan only be lowered here (max {cap}).",
-        model::FLASH_RATE
+    let readout = if rate_on {
+        format!("{cur:.1} /s")
+    } else {
+        "no limit".to_string()
+    };
+    let line = leader_line("MAX FLASHES PER SECOND", &readout, chars(ui));
+    crt_label(ui, &line, if strobe && rate_on { GREEN } else { DIM }).on_hover_text(format!(
+        "{}\nCan only be lowered here (max {cap}).{}",
+        model::FLASH_RATE,
+        if rate_on {
+            ""
+        } else {
+            "\nNot applied: the flashes-per-second limit is off."
+        }
     ));
     let lo = model::FLASH_MIN_RATE.min(cap);
     let mut frac = ((cur - lo) / (cap - lo).max(1e-6)).clamp(0.0, 1.0) as f32;
     let steps = ((cap - lo) / 0.5).round().max(1.0) as usize;
     let w = ui.available_width();
-    if meter_slider(ui, &mut frac, w, 24, steps).changed() {
+    let changed = ui
+        .scope(|ui| {
+            if !rate_on {
+                ui.disable();
+                ui.multiply_opacity(0.3);
+            }
+            meter_slider(ui, &mut frac, w, 24, steps).changed()
+        })
+        .inner;
+    if changed && rate_on {
         let r = model::set_flash_rate(panel.settings.as_mut(), lo + f64::from(frac) * (cap - lo));
         if r.is_ok() {
             panel.changed(&[model::FLASH_RATE]);
@@ -144,12 +176,27 @@ fn safety(panel: &mut Panel, ui: &mut Ui) {
         err(panel, r);
     }
     ui.add_space(2.0);
-    crt_wrapped(
-        ui,
-        &format!("! Photosensitive? Turn strobes off. The rate can only go down from {cap:.0}/s."),
-        AMBER,
-        17.0,
-    );
+    if model::flash_limits_off(panel.settings.as_ref()) {
+        let r = ui
+            .horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                warning_sign(ui.painter(), r.center(), 15.0);
+                crt_label(ui, model::LIMIT_OFF_WARNING, RED)
+            })
+            .inner;
+        r.on_hover_text(
+            "A flash limit is switched off. Tick it again to restore the safe default.",
+        );
+    } else {
+        crt_wrapped(
+            ui,
+            &format!(
+                "! Photosensitive? Turn strobes off. The rate can only go down from {cap:.0}/s."
+            ),
+            AMBER,
+            17.0,
+        );
+    }
 }
 
 fn display(panel: &mut Panel, ui: &mut Ui) {

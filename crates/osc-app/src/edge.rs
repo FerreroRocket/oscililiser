@@ -133,9 +133,10 @@ pub fn run(config: &Config, live: &mut Live) -> Result<()> {
     }))
     .context("no DX12 adapter for the overlay")?;
     let info = adapter.get_info();
-    println!(
+    outln!(
         "edge overlay on {} ({:?}), {w}x{h}",
-        info.name, info.backend
+        info.name,
+        info.backend
     );
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
     let caps = surface.get_capabilities(&adapter);
@@ -172,7 +173,7 @@ pub fn run(config: &Config, live: &mut Live) -> Result<()> {
     c.edge_mode = true;
     c.edge_area = 0.25; // matches the band and edge-strobe mask in crt.wgsl
     live.director.set_controls(c);
-    println!("edge mode running: work normally underneath; Ctrl+C here to quit.");
+    outln!("edge mode running: work normally underneath; Ctrl+C here to quit.");
 
     let mut last_draw = std::time::Instant::now();
     while pump() {
