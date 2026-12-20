@@ -1231,6 +1231,7 @@ impl Director {
             palette: self.controls.palette,
             colors,
             scene_colors,
+            rig: osc_core::RigState::default(),
             beat,
             phosphor,
             beam,

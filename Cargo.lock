@@ -2467,6 +2467,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "osc-show"
+version = "0.2.0"
+dependencies = [
+ "osc-core",
+]
+
+[[package]]
 name = "owned_ttf_parser"
 version = "0.25.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

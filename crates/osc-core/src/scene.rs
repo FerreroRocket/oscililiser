@@ -443,6 +443,9 @@ pub struct SceneParams {
     /// palette when no custom preset is active), and the renderer draws from it, not from `colors`.
     #[serde(default)]
     pub scene_colors: SceneColors,
+    /// Phase 14: the light rig (fixtures, haze, camera, style). Filled by the desk (`osc-show`).
+    #[serde(default)]
+    pub rig: crate::rig::RigState,
     /// Confidence-gated beat clock.
     pub beat: BeatClock,
     /// Phosphor persistence.

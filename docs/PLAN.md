@@ -231,6 +231,7 @@ Each phase is one branch and one PR. Prompts are in `PROMPTS.md`. Start every ph
 | 6 | Director + elements | Moods, scope, lissajous, zigzags, lasers, strobe + FlashLimiter, bass body, repetition echoes. | needs A+B |
 | 7 | Display modes + app shell | Fullscreen, edge strips, multi-monitor, tray, hotkeys, settings UI, device-change handling. | can start after 0 |
 | 8 | Tuning + release | Tuning sessions with the user, presets, perf pass, latency calibration, idle mode, release workflow producing a signed-or-zipped exe. | — |
+| 14 | Light show | Persistent rig + lighting desk (`osc-show`) + volumetric stage renderer (default) and scope-style renderer; Show tab. See Phase 14 below. | 14A ∥ 14B, then 14C ∥ 14D, then 14E |
 | 11 | Settings + control panel | `osc-settings`: layered user settings (defaults + only the changed keys, `%APPDATA%\oscililiser\settings.toml`), schema with help text parsed from `default.toml`, restart classification, `Store`. `osc-panel`: egui control panel. Process model below. | 11A (settings + app) ∥ 11B (panel) |
 
 ### Phase 11 process model
@@ -246,6 +247,61 @@ Each phase is one branch and one PR. Prompts are in `PROMPTS.md`. Start every ph
   held at their start-up values and reported; the panel restarts the child. A broken file keeps the previous settings.
 - The old flags (`--edge`, `--fullscreen`, `--windowed`, `--sync-out`, `--output`, `--capture`, `--delay`) run the visualiser directly
   and override the settings for that run.
+
+### Phase 14: the light show (rig + desk + volumetric stage)
+**Why.** The scope is alive because it is a continuous drawing of the audio. The other effects were *spawns*:
+an event places a fixed shape, plays a fixed envelope, and it disappears. They don't follow the music once
+they appear, they don't relate to each other, and they don't remember what happened before.
+That reads as "PNGs flashing up". Phase 14 replaces them with a **persistent light rig** run by a **lighting desk**.
+
+**User decisions (2026-12-20):**
+- Stage style (real depth, fog) becomes the **default**.
+- It uses **real 3D**: fixtures on a virtual truss in front of the screen, seen in perspective.
+- **Edge mode** gets the lights too, toned down so the desktop stays visible.
+- It must run well on an **MX450** (and use the best quality any machine can manage).
+
+**Contract.** `osc-core::rig`: `RigState` in `SceneParams.rig`.
+- **Fixtures** are always present and have state: lasers, moving heads and washes. Each has a position, aim, colour, dimmer and beam angle; lasers also have a pattern.
+- **Haze** and **camera**.
+- **`ShowStyle`:** Stage (default), Hybrid, Scope, Classic (the pre-14 spawns).
+- **`laser_rays`:** one shared pure function that expands a laser pattern into rays, so both renderers draw the same thing.
+- **Strobes** stay on `strobe.level`, written only by the FlashLimiter. Stage-style glare from a beam aimed at the
+  viewer counts towards the limiter's luminance accounting (rule 6).
+
+**The desk (`osc-show`, pure and deterministic).**
+- **Fixtures** have motion physics: moving heads have inertia, a maximum speed and a slight overshoot; lasers have galvo bandwidth.
+- **Continuous modulators** drive the parameters every frame:
+  - band envelopes → dimmers;
+  - tempo → speeds;
+  - harshness → spread and shake;
+  - jitter → jitter;
+  - flow → softness;
+  - bass → tunnel radius;
+  - active streams → fan count;
+  - the sub waveform → the wave laser.
+- **Events push fixtures; they don't spawn them.**
+- **Choreography:**
+  - *Looks per section:* intro sparse beams; build with chases speeding up and tilting as tension rises; drop with everything fanning out on the downbeat; breakdown with slow haze sweeps.
+  - *Group behaviours:* chases, mirror/fan symmetry, ballyhoo, and phase offsets.
+  - *Anti-repetition memory:* recent looks are remembered, and looks evolve every 8–16 bars. Groove slots stay mapped to fixtures.
+
+**Renderers (same `RigState`).**
+- **Stage:** at half resolution or lower, a scattering pass through animated 3D haze, with analytic beam integrals. Cones for heads and washes, hard lines and sparkle for lasers, glare towards the camera. Composited in front of the scope, then bloom.
+  - Quality tiers low/medium/high/auto (auto picks by adapter and frame time). The target is 60 fps at 1080p on an MX450 at medium.
+  - Edge mode: the lights scaled by `show.edge_intensity`, with haze only near the band.
+- **Scope:** lasers and beams drawn as phosphor vectors through the existing beam pipeline.
+- **Hybrid:** stage haze and spill, with phosphor-vector lasers.
+
+**Stages and agents.**
+1. **14A, look development (stage renderer, part 1).** Volumetric pass and quality tiers, driven by hand-written test rigs. Stills and clips go to the user. ∥ **14B, the desk** (`osc-show`): fixtures, physics, modulators, cues, memory. Validated with lab metrics.
+2. **14C, scope-style vector renderer** ∥ **14D, integration**: Director → desk → `SceneParams.rig`, mapping the old accents to fixture pushes, keeping `Classic`.
+3. **14E: the panel's Show tab** (style, rig layout Club/Arena/Minimal, movement, energy, fog, quality, edge intensity), with colour presets mapped onto fixtures. Then tuning on the 7 tracks.
+
+**Aliveness metrics (`osc-lab show`):**
+- per-fixture parameter variance over time;
+- correlation of motion with the audio features;
+- a repetition score (how similar the looks are across 16-bar windows);
+- the share of frames where every light is static (should be ≈ 0 outside breakdowns).
 
 ### How Claude should run this
 - **Claude Code runs natively on Windows** (not WSL): WASAPI loopback and Win32 overlay windows can't be tested from WSL.

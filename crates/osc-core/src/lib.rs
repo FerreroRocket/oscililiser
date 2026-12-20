@@ -22,6 +22,7 @@ pub mod color;
 pub mod config;
 pub mod event;
 pub mod music;
+pub mod rig;
 pub mod scene;
 pub mod waveform;
 
@@ -29,6 +30,7 @@ pub use color::{Color, ColorConfig, ColorPreset, ElementSlot};
 pub use config::Config;
 pub use event::{Contour, Event, EventKind};
 pub use music::{Band, Envelope, MusicState, NUM_BANDS, OnsetStrengths, Section};
+pub use rig::{RigState, ShowStyle};
 pub use scene::{Palette, PaletteColors, SceneColors, SceneParams};
 pub use waveform::{WAVEFORM_LEN, Waveform};
 

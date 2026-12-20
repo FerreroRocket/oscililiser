@@ -424,6 +424,16 @@ background = [0.0018, 0.0018, 0.0021]
 preset = ""                    # active custom preset name; "" = the built-in director.palette
 # Presets live in your settings file as [color.presets.<name>]; see crates/osc-core/src/color.rs.
 
+# ----------------------------------------------------------------------------------------- show
+[show]                         # Phase 14: the light show (a persistent rig run by a lighting desk)
+style = "stage"                # stage (lights through fog, default) | hybrid | scope (phosphor vectors) | classic (pre-14)
+layout = "club"                # minimal | club | arena
+quality = "auto"               # auto | low | medium | high (stage rendering; medium targets an MX450 at 1080p60)
+movement = 1.0                 # how much the lights move, 0..1.5
+energy = 1.0                   # overall light level, 0..1.5
+fog = 0.35                     # haze density, 0..1
+edge_intensity = 0.45          # light-show level in edge mode, 0..1 (toned down so the desktop shows through)
+
 # --------------------------------------------------------------------------------------- render
 [render]
 beam_width_px = 1.6            # Gaussian 1σ at 1080p

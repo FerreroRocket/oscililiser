@@ -32,6 +32,9 @@ pub struct Config {
     /// Phase 13: custom colour presets (`[color]`, `[color.presets.<name>]`). See [`crate::color`].
     #[serde(default)]
     pub color: crate::color::ColorConfig,
+    /// Phase 14: the light show (`[show]`).
+    #[serde(default)]
+    pub show: ShowConfig,
     /// Renderer base settings (osc-render).
     pub render: RenderConfig,
     /// Windows and display modes (osc-app).
@@ -1118,6 +1121,68 @@ pub struct HotkeyConfig {
     pub tempo_half: String,
 }
 
+/// Render quality of the stage (volumetric) light show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShowQuality {
+    /// Chosen from the GPU and adjusted by frame time.
+    #[default]
+    Auto,
+    /// Integrated / entry GPUs.
+    Low,
+    /// The target for an MX450-class GPU at 1080p, 60 fps.
+    Medium,
+    /// Desktop GPUs.
+    High,
+}
+
+/// Rig layout preset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RigLayout {
+    /// A few lasers and moving heads on one truss.
+    Minimal,
+    /// Club rig: front truss of moving heads, lasers on the floor and truss, washes.
+    #[default]
+    Club,
+    /// Arena rig: more of everything, two trusses.
+    Arena,
+}
+
+/// `[show]`: Phase 14 light show.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShowConfig {
+    /// Stage (default) / hybrid / scope / classic.
+    pub style: crate::rig::ShowStyle,
+    /// Rig layout.
+    pub layout: RigLayout,
+    /// Stage render quality.
+    pub quality: ShowQuality,
+    /// How much the lights move, 0..1.5 (1 = default).
+    pub movement: f32,
+    /// Overall light level, 0..1.5 (1 = default).
+    pub energy: f32,
+    /// Haze density, 0..1.
+    pub fog: f32,
+    /// Light-show level in edge mode, 0..1 (toned down so the desktop shows through).
+    pub edge_intensity: f32,
+}
+
+impl Default for ShowConfig {
+    fn default() -> Self {
+        ShowConfig {
+            style: crate::rig::ShowStyle::Stage,
+            layout: RigLayout::Club,
+            quality: ShowQuality::Auto,
+            movement: 1.0,
+            energy: 1.0,
+            fog: 0.35,
+            edge_intensity: 0.45,
+        }
+    }
+}
+
 impl Config {
     /// Check invariants serde can't express. Returns every problem found, one per line.
     pub fn validate(&self) -> Result<(), String> {
@@ -1407,6 +1472,17 @@ impl Config {
             }
         }
         self.color.validate_into(&mut errs);
+        let sh = &self.show;
+        for (name, x, lo, hi) in [
+            ("movement", sh.movement, 0.0, 1.5),
+            ("energy", sh.energy, 0.0, 1.5),
+            ("fog", sh.fog, 0.0, 1.0),
+            ("edge_intensity", sh.edge_intensity, 0.0, 1.0),
+        ] {
+            if !(lo..=hi).contains(&x) {
+                errs.push(format!("show.{name} must be in {lo}..={hi}"));
+            }
+        }
         let f = &self.flash;
         if f.max_per_second <= 0.0 {
             errs.push(

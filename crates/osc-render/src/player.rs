@@ -106,6 +106,7 @@ impl FakePlayer {
             palette,
             colors,
             scene_colors: osc_core::SceneColors::from_palette(&colors),
+            rig: osc_core::RigState::default(),
             beat: BeatClock {
                 beat_phase: state.beat_phase,
                 bar_phase: state.bar_phase,
