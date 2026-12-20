@@ -1,4 +1,13 @@
-First public build of **oscililiser**: a real-time Windows audio visualiser for 90s rave, drum & bass and jungle, styled as an analog oscilloscope crossed with a Prodigy live show.
+## New in 0.2.0: custom colour presets
+The control panel has a new **Colours** tab where you can build your own presets:
+- Set a colour for every element: scope, lasers, spotlights, spot beams, sweeps, flares, strobe and more.
+- Put a gradient on the oscilloscope: left→right, bottom→top, centre→edges, or by amplitude.
+- Cycle the colours on every beat, bar, drop or impact, or continuously. Use rainbow hue steps or your own list of colours.
+- Colour sounds with rules, e.g. strong kicks turn light blue (effects, scope tint, or both).
+
+---
+
+**oscililiser** is a real-time Windows audio visualiser for 90s rave, drum & bass and jungle, styled as an analog oscilloscope crossed with a Prodigy live show.
 
 ## Download
 - **`oscililiser-<version>-setup.exe`** is the installer. It installs for the current user and doesn't need admin rights. It adds a Start menu shortcut, an optional desktop shortcut, and an uninstaller.
