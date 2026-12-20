@@ -1406,6 +1406,7 @@ impl Config {
                 errs.push(format!("{name} must be in 0..{hi}, is {x}"));
             }
         }
+        self.color.validate_into(&mut errs);
         let f = &self.flash;
         if f.max_per_second <= 0.0 {
             errs.push(

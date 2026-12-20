@@ -62,6 +62,70 @@ pub struct RenderArgs {
     /// Lab renders only: the app has no such switch. Output may be unsafe for photosensitive viewers.
     #[arg(long)]
     no_flash_limit: bool,
+    /// Phase 13: a colour preset file to preview, made active. Either a settings fragment with
+    /// `[color.presets.<name>]` tables (its `color.preset`, or its only preset, becomes active), or one
+    /// preset's body (`base = …`, `scope.mode = …`, `[[sounds]]` …), named after the file.
+    #[arg(long)]
+    preset: Option<PathBuf>,
+}
+
+/// Load `--preset` into `config.color` and make it active (see [`RenderArgs::preset`]).
+pub fn apply_preset_file(config: &mut Config, path: &Path) -> Result<String> {
+    use osc_core::color::{ColorConfig, ColorPreset};
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let value: toml::Value =
+        toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    let name = if let Some(color) = value.get("color") {
+        let cc: ColorConfig = color
+            .clone()
+            .try_into()
+            .with_context(|| format!("parsing [color] in {}", path.display()))?;
+        let name = if !cc.preset.is_empty() {
+            cc.preset.clone()
+        } else if cc.presets.len() == 1 {
+            cc.presets.keys().next().unwrap().clone()
+        } else {
+            bail!(
+                "{}: set color.preset to say which of its {} presets to show",
+                path.display(),
+                cc.presets.len()
+            );
+        };
+        config.color.presets.extend(cc.presets);
+        name
+    } else {
+        let p: ColorPreset = value
+            .try_into()
+            .with_context(|| format!("parsing the preset in {}", path.display()))?;
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let name: String = stem
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .take(osc_core::color::MAX_PRESET_NAME)
+            .collect();
+        let name = if name.is_empty() {
+            "preview".into()
+        } else {
+            name
+        };
+        config.color.presets.insert(name.clone(), p);
+        name
+    };
+    config.color.preset = name.clone();
+    config
+        .validate()
+        .map_err(|e| anyhow!("preset {}:\n{e}", path.display()))?;
+    Ok(name)
 }
 
 /// MusicState + events → Director → SceneParams, one frame at a time.
@@ -205,6 +269,10 @@ fn ffmpeg_available() -> bool {
 
 /// The `render` command.
 pub fn render(args: RenderArgs, mut config: Config) -> Result<()> {
+    if let Some(p) = &args.preset {
+        let name = apply_preset_file(&mut config, p)?;
+        eprintln!("colour preset {name:?} from {}", p.display());
+    }
     if args.no_flash_limit {
         eprintln!(
             "WARNING: flash limits opened for testing (--no-flash-limit); output may be unsafe to watch for photosensitive viewers"

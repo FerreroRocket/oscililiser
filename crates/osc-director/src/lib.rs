@@ -19,6 +19,7 @@
 
 mod accents;
 pub mod beat;
+mod colors;
 pub mod flash;
 mod gate;
 pub mod spring;
@@ -107,6 +108,8 @@ pub struct Director {
     silence_at: Option<f64>,
     /// The drop-flash window was armed by an impact (flashes downbeats outside a drop mood too).
     impact_window: bool,
+    /// Phase 13: custom colour preset state (cycle, sound tints).
+    color_state: colors::ColorState,
 }
 
 /// The onset kind of each pattern stream.
@@ -189,6 +192,7 @@ impl Director {
             last_impact: f64::NEG_INFINITY,
             silence_at: None,
             impact_window: false,
+            color_state: colors::ColorState::new(&config.color),
         }
     }
 
@@ -203,6 +207,7 @@ impl Director {
         self.edge_cap = config.display.edge.intensity_cap;
         self.limiter
             .set_config(&config.flash, config.director.flash_decay_s);
+        self.color_state.set_config(&config.color);
     }
 
     /// Start the drop-flash window: `drop_flash_bars` downbeats, or as many seconds' worth of kicks.
@@ -302,6 +307,7 @@ impl Director {
             last_impact: f64::NEG_INFINITY,
             silence_at: None,
             impact_window: false,
+            color_state: self.color_state.fresh(),
         };
         std::mem::swap(self, &mut fresh);
     }
@@ -478,7 +484,15 @@ impl Director {
                 time,
             )
         };
+        // Phase 13: a sound-colour rule colours the spawns its event creates (`spawns[from..]`).
+        let mut tinted: Option<(usize, [f32; 3])> = None;
         for e in events {
+            if let Some((from, col)) = tinted.take() {
+                colors::color_spawns(&mut spawns, from, col);
+            }
+            if let Some(col) = self.color_state.event(e, vis(e.time), time) {
+                tinted = Some((spawns.len(), col));
+            }
             let strength = if e.strength.is_finite() {
                 e.strength.clamp(0.0, 1.0)
             } else {
@@ -842,6 +856,9 @@ impl Director {
             }
         }
 
+        if let Some((from, col)) = tinted.take() {
+            colors::color_spawns(&mut spawns, from, col);
+        }
         self.due = due; // keep the scratch buffer's capacity
 
         // Novelty spikes shatter the ghosts too (with hysteresis).
@@ -927,7 +944,9 @@ impl Director {
         }
 
         // ------------------------------------------------------------------ colours
-        let base = *self.palettes.get(self.controls.palette);
+        let base = *self
+            .palettes
+            .get(self.color_state.base_palette(self.controls.palette));
         let hue_shift_t = (0.8 * (harsh_w + 0.3 * s.harshness.fast)).clamp(0.0, 1.0);
         let hue_shift = b.go(hue_shift_t, sp.color);
         let colors = PaletteColors {
@@ -937,6 +956,9 @@ impl Director {
             strobe: b.go3(base.strobe, sp.color),
             background: b.go3(base.background, sp.color),
         };
+        let scene_colors = self
+            .color_state
+            .frame(time, &beat, s.section, &colors, hue_shift);
 
         // ------------------------------------------------------------------ elements
         let r = &self.render;
@@ -1192,11 +1214,11 @@ impl Director {
             dt,
             self.controls.strobe_enabled,
             area,
-            flash::luma(colors.strobe),
+            flash::luma(scene_colors.get(osc_core::ElementSlot::Strobe)),
         );
         let strobe = Strobe {
             level,
-            color: colors.strobe,
+            color: scene_colors.get(osc_core::ElementSlot::Strobe),
             edge_only: self.controls.edge_mode,
         };
 
@@ -1208,7 +1230,7 @@ impl Director {
             moods,
             palette: self.controls.palette,
             colors,
-            scene_colors: osc_core::SceneColors::from_palette(&colors),
+            scene_colors,
             beat,
             phosphor,
             beam,
@@ -1349,5 +1371,7 @@ fn seed_for(e: &Event) -> u32 {
     (z ^ (z >> 31)) as u32
 }
 
+#[cfg(test)]
+mod color_tests;
 #[cfg(test)]
 mod tests;

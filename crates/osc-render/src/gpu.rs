@@ -11,7 +11,7 @@ use crate::shaders::ShaderSource;
 use crate::trace::{self, Segment, View};
 use bytemuck::{Pod, Zeroable};
 use osc_core::config::RenderConfig;
-use osc_core::{SceneParams, Waveform};
+use osc_core::{ElementSlot, SceneParams, Waveform};
 
 /// Format of the phosphor accumulators and bloom chain.
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -74,12 +74,14 @@ impl FrameUniform {
         let res = h / 1080.0;
         let p = &scene.post;
         let bb = &scene.bass_body;
+        let sc = &scene.scene_colors;
         FrameUniform {
-            beam_color: rgb4(scene.colors.beam, 1.0),
-            flash_tint: rgb4(scene.colors.flash_tint, 1.0),
-            background: rgb4(scene.colors.background, 1.0),
+            beam_color: rgb4(sc.get(ElementSlot::Scope), 1.0),
+            flash_tint: rgb4(sc.get(ElementSlot::FlashTint), 1.0),
+            background: rgb4(sc.get(ElementSlot::Background), 1.0),
+            // Colour from the Strobe slot; the level comes only from the FlashLimiter (strobe.level).
             strobe: rgb4(
-                scene.strobe.color,
+                sc.get(ElementSlot::Strobe),
                 if scene.strobe.edge_only { 1.0 } else { 0.0 },
             ),
             size: [w, h],
