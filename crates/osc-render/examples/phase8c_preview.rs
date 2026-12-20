@@ -36,6 +36,7 @@ fn spawn(kind: SpawnKind, at: f64, seed: u32, strength: f32) -> Spawn {
         strength,
         at,
         seed,
+        color: None,
     }
 }
 

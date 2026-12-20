@@ -1144,6 +1144,7 @@ mod tests {
             strength: 1.0,
             at,
             seed,
+            color: None,
         }
     }
 
@@ -1332,6 +1333,7 @@ mod tests {
             strength: 0.7,
             at: 1.0,
             seed: 42,
+            color: None,
         }];
         e.update(&s, &[]);
         let mut out = Vec::new();
@@ -1368,6 +1370,7 @@ mod tests {
             strength: 1.0,
             at: 0.0,
             seed: 7,
+            color: None,
         }];
         e.update(&s, &[]);
         let life = Elements::split_life(&s) as f64;
@@ -1394,6 +1397,7 @@ mod tests {
             strength: 0.1,
             at: 0.0,
             seed: 7,
+            color: None,
         }];
         e2.update(&s2, &[]);
         let mut o = Vec::new();
@@ -1573,6 +1577,7 @@ mod tests {
             strength,
             at,
             seed,
+            color: None,
         }
     }
 
@@ -1674,6 +1679,7 @@ mod tests {
                     strength: [1.0, 0.0, f32::NAN, 5.0][j as usize],
                     at: t,
                     seed: i * 4 + j,
+                    color: None,
                 })
                 .collect();
             e.update(&s, &[]);
@@ -1711,6 +1717,7 @@ mod tests {
                         strength: 0.9,
                         at: t,
                         seed: i * 3 + j,
+                        color: None,
                     })
                     .collect();
                 e.update(&s, &[]);

@@ -311,6 +311,60 @@ pub struct Spawn {
     pub at: f64,
     /// Deterministic per-spawn random seed (position, angle, shape variation).
     pub seed: u32,
+    /// Phase 13: colour override from a matching sound-colour rule (linear RGB). `None` = the element's
+    /// colour from [`SceneColors::elements`].
+    #[serde(default)]
+    pub color: Option<Rgb>,
+}
+
+/// Phase 13: the resolved colours to draw this frame (custom preset or built-in palette, after colour
+/// cycling and sound tints). Linear RGB throughout.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SceneColors {
+    /// Colour of each element, indexed by [`crate::color::ElementSlot`] as usize.
+    pub elements: [Rgb; crate::color::ElementSlot::COUNT],
+    /// How the scope gradient maps onto the trace. `Solid` = `elements[Scope]` (plus the tint below).
+    pub scope_mode: crate::color::GradientMode,
+    /// Gradient stops `(position 0..1, colour)`, ascending; only the first `scope_stop_count` are used.
+    pub scope_stops: [(f32, Rgb); crate::color::MAX_GRADIENT_STOPS],
+    /// Number of valid `scope_stops` (0 for `Solid`, else 2..=8).
+    pub scope_stop_count: u8,
+    /// Sound-rule tint over the whole scope trace (gradient included).
+    pub scope_tint: Rgb,
+    /// How much of `scope_tint` to mix in. 0..1 (0 = none).
+    pub scope_tint_mix: f32,
+}
+
+impl SceneColors {
+    /// Plain built-in palette colours with no gradient, cycle or tint. The renderer agent owns which
+    /// palette colour each element uses today; this mapping must reproduce the pre-Phase-13 look.
+    pub fn from_palette(p: &PaletteColors) -> SceneColors {
+        use crate::color::ElementSlot as E;
+        let mut elements = [p.beam; E::COUNT];
+        for s in [E::Lasers, E::SplitLaser, E::Accent] {
+            elements[s as usize] = p.accent;
+        }
+        elements[E::FlashTint as usize] = p.flash_tint;
+        elements[E::Strobe as usize] = p.strobe;
+        elements[E::Background as usize] = p.background;
+        SceneColors {
+            elements,
+            ..SceneColors::default()
+        }
+    }
+}
+
+impl Default for SceneColors {
+    fn default() -> Self {
+        SceneColors {
+            elements: [[0.0; 3]; crate::color::ElementSlot::COUNT],
+            scope_mode: crate::color::GradientMode::Solid,
+            scope_stops: [(0.0, [0.0; 3]); crate::color::MAX_GRADIENT_STOPS],
+            scope_stop_count: 0,
+            scope_tint: [0.0; 3],
+            scope_tint_mix: 0.0,
+        }
+    }
 }
 
 /// Everything the renderer needs for one frame.
@@ -328,6 +382,10 @@ pub struct SceneParams {
     pub palette: Palette,
     /// Crossfaded palette colours, with harsh-mode shifts already applied.
     pub colors: PaletteColors,
+    /// Phase 13: the per-element colours to draw with. The Director always fills this (from the built-in
+    /// palette when no custom preset is active), and the renderer draws from it, not from `colors`.
+    #[serde(default)]
+    pub scene_colors: SceneColors,
     /// Confidence-gated beat clock.
     pub beat: BeatClock,
     /// Phosphor persistence.

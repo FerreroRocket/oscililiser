@@ -1208,6 +1208,7 @@ impl Director {
             moods,
             palette: self.controls.palette,
             colors,
+            scene_colors: osc_core::SceneColors::from_palette(&colors),
             beat,
             phosphor,
             beam,
@@ -1330,6 +1331,7 @@ fn spawn(kind: SpawnKind, strength: f32, at: f64, seed: u32) -> Spawn {
         strength: strength.clamp(0.0, 1.0),
         at,
         seed,
+        color: None,
     }
 }
 

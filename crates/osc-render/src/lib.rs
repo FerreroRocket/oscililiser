@@ -127,6 +127,7 @@ mod tests {
             strength: 1.0,
             at: 0.0,
             seed: 5,
+            color: None,
         }];
         let wave = osc_core::Waveform::default();
         let mut px = Vec::new();

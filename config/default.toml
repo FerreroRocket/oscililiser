@@ -419,6 +419,11 @@ accent     = [1.00, 1.00, 1.00]
 strobe     = [1.00, 1.00, 1.00]
 background = [0.0018, 0.0018, 0.0021]
 
+# ---------------------------------------------------------------------------------------- color
+[color]                        # Phase 13: custom colour presets (made in the control panel's Colours tab)
+preset = ""                    # active custom preset name; "" = the built-in director.palette
+# Presets live in your settings file as [color.presets.<name>]; see crates/osc-core/src/color.rs.
+
 # --------------------------------------------------------------------------------------- render
 [render]
 beam_width_px = 1.6            # Gaussian 1σ at 1080p

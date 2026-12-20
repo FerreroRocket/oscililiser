@@ -29,6 +29,9 @@ pub struct Config {
     pub flash: FlashConfig,
     /// Palette colours.
     pub palettes: Palettes,
+    /// Phase 13: custom colour presets (`[color]`, `[color.presets.<name>]`). See [`crate::color`].
+    #[serde(default)]
+    pub color: crate::color::ColorConfig,
     /// Renderer base settings (osc-render).
     pub render: RenderConfig,
     /// Windows and display modes (osc-app).
