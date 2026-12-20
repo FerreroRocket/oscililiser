@@ -959,7 +959,29 @@ pub fn crt_button(ui: &mut Ui, label: &str, color: Color32) -> Response {
 }
 
 /// The status bar: sunken panes with chrome text. `panes` are (text, width; ≤0 = fill).
-pub fn status_bar(ui: &mut Ui, rect: Rect, panes: &[(String, f32)]) {
+/// A ⚠ sign (yellow triangle, black "!") centred at `c`, `h` px tall. Drawn: the fonts lack the glyph.
+pub fn warning_sign(p: &Painter, c: Pos2, h: f32) {
+    let w = h * 0.58;
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            c + vec2(0.0, -h / 2.0),
+            c + vec2(w, h / 2.0),
+            c + vec2(-w, h / 2.0),
+        ],
+        Color32::from_rgb(0xff, 0xd4, 0x00),
+        Stroke::new(1.0, Color32::BLACK),
+    ));
+    p.text(
+        c + vec2(0.0, h * 0.12),
+        egui::Align2::CENTER_CENTER,
+        "!",
+        chrome(h * 0.62),
+        Color32::BLACK,
+    );
+}
+
+/// Panes are `(text, width, colour)`: width ≤ 0 fills the rest; colour `Some` = a highlighted warning pane.
+pub fn status_bar(ui: &mut Ui, rect: Rect, panes: &[(String, f32, Option<Color32>)]) {
     let p = ui.painter();
     px(p, rect, GREY);
     px(
@@ -967,21 +989,34 @@ pub fn status_bar(ui: &mut Ui, rect: Rect, panes: &[(String, f32)]) {
         Rect::from_min_max(rect.left_top(), pos2(rect.right(), rect.top() + 1.0)),
         WHITE,
     );
-    let fixed: f32 = panes.iter().map(|(_, w)| w.max(0.0)).sum();
+    let fixed: f32 = panes.iter().map(|(_, w, _)| w.max(0.0)).sum();
     let fill = (rect.width() - 4.0 - fixed - 3.0 * panes.len() as f32).max(40.0);
     let mut x = rect.left() + 2.0;
-    for (text, w) in panes {
+    for (text, w, color) in panes {
         let w = if *w <= 0.0 { fill } else { *w };
         let r = Rect::from_min_max(pos2(x, rect.top() + 3.0), pos2(x + w, rect.bottom() - 2.0));
+        if color.is_some() {
+            px(p, r, INFO_YELLOW);
+        }
         bevel_thin(p, r);
         let pc = p.with_clip_rect(r.shrink(2.0));
-        pc.text(
-            pos2(r.left() + 4.0, r.center().y),
-            egui::Align2::LEFT_CENTER,
-            text,
-            chrome(12.5),
-            Color32::BLACK,
-        );
+        let c = color.unwrap_or(Color32::BLACK);
+        let mut at = pos2(r.left() + 4.0, r.center().y);
+        if color.is_some() {
+            warning_sign(&pc, pos2(at.x + 7.0, at.y), 12.0);
+            at.x += 18.0;
+        }
+        pc.text(at, egui::Align2::LEFT_CENTER, text, chrome(12.5), c);
+        if color.is_some() {
+            // Faux bold.
+            pc.text(
+                at + vec2(0.6, 0.0),
+                egui::Align2::LEFT_CENTER,
+                text,
+                chrome(12.5),
+                c,
+            );
+        }
         x += w + 3.0;
     }
     // size grip

@@ -177,3 +177,61 @@ fn reset_all_clears_overrides() {
             .contains(&"audio.sync_out.enabled".to_string())
     );
 }
+
+#[test]
+fn turning_a_flash_limit_off_needs_confirmation_on_every_tab() {
+    let (s, _) = temp_store("optout");
+    let mut p = Panel::new(Box::new(s), Box::new(MockHost::default()));
+    for k in model::FLASH_LIMIT_KEYS {
+        // Simple-tab checkbox path: nothing changes until confirmed.
+        p.apply(k, Value::Boolean(false)).unwrap();
+        assert_eq!(p.confirm_opt_out.as_deref(), Some(k));
+        assert!(
+            p.settings().bool_at(k),
+            "{k} switched off without confirmation"
+        );
+        p.tab = Tab::Simple;
+        frames(&mut p, 2); // the dialog draws
+        p.cancel_opt_out();
+        assert!(p.settings().bool_at(k));
+        assert!(!p.settings().is_overridden(k));
+        // Advanced-tab editor path (typed text): same gate.
+        p.commit_text(k, "off");
+        assert_eq!(p.confirm_opt_out.as_deref(), Some(k));
+        assert!(p.settings().bool_at(k));
+        assert!(!p.drafts.contains_key(k));
+        // Confirm: off.
+        p.confirm_opt_out();
+        assert!(p.confirm_opt_out.is_none());
+        assert!(!p.settings().bool_at(k));
+        assert!(model::flash_limits_off(p.settings()));
+        // Re-ticking needs no confirmation.
+        p.apply(k, Value::Boolean(true)).unwrap();
+        assert!(p.confirm_opt_out.is_none());
+        assert!(p.settings().bool_at(k));
+    }
+    // Both off: every tab draws with the warnings; the store's config has the limits off.
+    for k in model::FLASH_LIMIT_KEYS {
+        p.apply(k, Value::Boolean(false)).unwrap();
+        p.confirm_opt_out();
+    }
+    for tab in [Tab::Simple, Tab::Advanced] {
+        p.tab = tab;
+        frames(&mut p, 2);
+    }
+    // The numeric caps still validate as before.
+    assert!(p.apply(model::FLASH_RATE, Value::Float(10.0)).is_err());
+    // Reset all restores the safe defaults without asking.
+    p.reset_all();
+    assert!(!model::flash_limits_off(p.settings()));
+}
+
+#[test]
+fn opt_outs_reach_the_real_config() {
+    let (mut s, _) = temp_store("optout-cfg");
+    assert!(s.config().flash.limit_brightness && s.config().flash.limit_rate);
+    s.set(model::LIMIT_BRIGHTNESS, Value::Boolean(false))
+        .unwrap();
+    assert!(!s.config().flash.limit_brightness);
+    assert!(s.config().flash.limit_rate);
+}

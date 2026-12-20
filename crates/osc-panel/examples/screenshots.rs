@@ -31,7 +31,7 @@ fn save(path: &Path, rgba: &[u8]) {
 fn main() {
     let out = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "docs/img/phase11".into());
+        .unwrap_or_else(|| "docs/img/phase12".into());
     let out = Path::new(&out);
     std::fs::create_dir_all(out).expect("out dir");
     let mut off = Offscreen::new().expect("offscreen GPU");
@@ -92,6 +92,26 @@ fn main() {
     p.confirm_reset = true;
     save(
         &out.join("reset_confirm.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+
+    // 4b. Turning a flash limit off: the photosensitivity confirm dialog (unticked on the Simple tab).
+    let mut p = panel();
+    p.apply("flash.limit_rate", Value::Boolean(false)).unwrap();
+    assert_eq!(p.confirm_opt_out.as_deref(), Some("flash.limit_rate"));
+    save(
+        &out.join("flash_limit_confirm.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+
+    // 4c. Simple tab with both flash limits off (confirmed): warnings and the greyed rate slider.
+    let mut p = panel();
+    for k in ["flash.limit_brightness", "flash.limit_rate"] {
+        p.apply(k, Value::Boolean(false)).unwrap();
+        p.confirm_opt_out();
+    }
+    save(
+        &out.join("simple_limits_off.png"),
         &off.render(&mut p, SIZE, 3, vec![], t),
     );
 

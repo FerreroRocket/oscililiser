@@ -213,6 +213,8 @@ pub fn render(args: RenderArgs, mut config: Config) -> Result<()> {
         config.flash.max_level = 1.0;
         config.flash.max_luminance_change = 1.0;
         config.flash.large_area_fraction = 1.0;
+        config.flash.limit_brightness = false;
+        config.flash.limit_rate = false;
     }
     let knobs: FakePlayerConfig = match &args.player {
         Some(p) => toml::from_str(&std::fs::read_to_string(p)?)

@@ -31,7 +31,28 @@
 //! the visualiser directly, overriding the settings for that run.
 //! Not yet: tray icon, global hotkeys, device-change handling.
 
+// Release builds on Windows are GUI-subsystem: launching from Explorer opens no console window. From a
+// terminal, `attach_parent_console` reattaches to it so `--list-devices` and the messages still print.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use anyhow::{Context, Result, bail};
+
+/// A `println!` that never panics: with no console (GUI subsystem) or a closed pipe, output is dropped.
+/// Defined before the `mod`s so every module of the binary can use it.
+macro_rules! outln {
+    ($($t:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($t)*);
+    }};
+}
+
+/// An `eprintln!` that never panics (see `outln!`).
+macro_rules! errln {
+    ($($t:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($t)*);
+    }};
+}
 
 #[cfg(windows)]
 mod edge;
@@ -130,9 +151,7 @@ fn output_device(host: &cpal::Host, name: &str) -> Result<cpal::Device> {
         {
             return Ok(d);
         }
-        println!(
-            "audio.device \"{name}\" not found; using the default output (see --list-devices)"
-        );
+        outln!("audio.device \"{name}\" not found; using the default output (see --list-devices)");
     }
     host.default_output_device()
         .context("no default output device")
@@ -197,7 +216,7 @@ fn start_audio(
         );
     }
     let name = sync::device_name(&device);
-    println!(
+    outln!(
         "capturing \"{name}\" ({}): {sample_rate} Hz, {channels} ch",
         if loopback { "loopback" } else { "recording" }
     );
@@ -242,14 +261,14 @@ fn start_audio(
             failed.clone(),
         ) {
             Ok(x) => {
-                println!(
+                outln!(
                     "capture buffer: {frames} frames ({:.1} ms) requested",
                     1000.0 * f64::from(frames) / f64::from(sample_rate)
                 );
                 Some(x)
             }
             Err(e) => {
-                println!("capture buffer of {frames} frames refused ({e:#}); using the default");
+                outln!("capture buffer of {frames} frames refused ({e:#}); using the default");
                 None
             }
         }
@@ -446,7 +465,7 @@ pub(crate) fn low_latency_present(
     } else {
         2.0 * refresh_hz.filter(|h| *h >= 24.0).unwrap_or(60.0)
     };
-    println!(
+    outln!(
         "present: {mode:?}, frame latency {}{}",
         surface_config.desired_maximum_frame_latency,
         if paced {
@@ -524,7 +543,7 @@ impl Live {
             .collect();
         if restart != self.pending_restart {
             if !restart.is_empty() {
-                println!(
+                outln!(
                     "settings: restart needed for {} (Restart in the panel)",
                     restart.join(", ")
                 );
@@ -561,7 +580,7 @@ impl Live {
             let _ = self.reconfigure.send(new.clone());
         }
         let names: Vec<&str> = changed.iter().map(|s| s.path.as_str()).collect();
-        println!(
+        outln!(
             "settings: applied {}{}",
             names.join(", "),
             if analysis {
@@ -596,7 +615,7 @@ impl ApplicationHandler for App {
         match self.create_gpu(event_loop) {
             Ok(g) => self.gpu = Some(g),
             Err(e) => {
-                eprintln!("can't start the renderer: {e:#}");
+                errln!("can't start the renderer: {e:#}");
                 event_loop.exit();
             }
         }
@@ -687,7 +706,7 @@ impl App {
         }))
         .context("no compatible GPU adapter")?;
         let info = adapter.get_info();
-        println!("GPU: {} ({:?})", info.name, info.backend);
+        outln!("GPU: {} ({:?})", info.name, info.backend);
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
         let size = window.inner_size();
         let mut config = surface
@@ -727,14 +746,14 @@ impl App {
             Key::Named(NamedKey::F1) => host::open_panel(&self.settings),
             Key::Named(NamedKey::ArrowUp) => {
                 self.live.latency_offset_s += 0.010;
-                println!(
+                outln!(
                     "latency offset {:+.0} ms",
                     self.live.latency_offset_s * 1000.0
                 );
             }
             Key::Named(NamedKey::ArrowDown) => {
                 self.live.latency_offset_s -= 0.010;
-                println!(
+                outln!(
                     "latency offset {:+.0} ms",
                     self.live.latency_offset_s * 1000.0
                 );
@@ -743,19 +762,19 @@ impl App {
                 "f" => self.toggle_fullscreen(),
                 "[" | "]" => match &self.live.sync {
                     Some(ctl) => ctl.nudge(if s.as_str() == "[" { -10.0 } else { 10.0 }),
-                    None => println!("[ / ] change the audio delay in --sync-out mode only"),
+                    None => outln!("[ / ] change the audio delay in --sync-out mode only"),
                 },
                 "s" => {
                     c.strobe_enabled = !c.strobe_enabled;
-                    println!("strobe {}", if c.strobe_enabled { "ON" } else { "off" });
+                    outln!("strobe {}", if c.strobe_enabled { "ON" } else { "off" });
                 }
                 "p" => {
                     c.palette = c.palette.next();
-                    println!("palette {:?}", c.palette);
+                    outln!("palette {:?}", c.palette);
                 }
                 "d" => {
                     let s = &self.live.state();
-                    println!(
+                    outln!(
                         "t {:.1}s  {:.1} BPM (conf {:.2})  section {}  jitter {:.2} flow {:.2} harsh {:.2} tension {:.2}",
                         s.time,
                         s.tempo_bpm,
@@ -911,7 +930,7 @@ fn parse_args() -> Result<Args> {
                 );
             }
             "-h" | "--help" => {
-                println!("{USAGE}");
+                outln!("{USAGE}");
                 std::process::exit(0);
             }
             other => bail!("unknown argument {other}\n{USAGE}"),
@@ -934,7 +953,7 @@ fn run_panel(args: &Args) -> Result<()> {
     let _lock = match host::InstanceLock::acquire(&host::beside(store.path(), "panel.lock")) {
         Ok(l) => l,
         Err(pid) => {
-            println!("the control panel is already open (pid {pid})");
+            outln!("the control panel is already open (pid {pid})");
             return Ok(());
         }
     };
@@ -942,7 +961,18 @@ fn run_panel(args: &Args) -> Result<()> {
     osc_panel::run(store, Box::new(child))
 }
 
+/// Started from a terminal: write to it (a GUI-subsystem exe gets no console of its own). Started from
+/// Explorer, or with output already redirected to a file or pipe, this changes nothing.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // SAFETY: plain Win32 call with a constant argument; failure (no parent console) is expected and ignored.
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
 fn main() -> Result<()> {
+    #[cfg(windows)]
+    attach_parent_console();
     let args = parse_args()?;
     if args.list_devices {
         return sync::list_devices();
@@ -950,7 +980,7 @@ fn main() -> Result<()> {
     if !args.runs_visualiser() {
         return run_panel(&args);
     }
-    println!("oscililiser {}", osc_core::VERSION);
+    outln!("oscililiser {}", osc_core::VERSION);
     let store = open_store(&args)?;
     let settings_path = store.path().to_owned();
     // One visualiser at a time (the panel's Start reuses a running one).
@@ -958,18 +988,31 @@ fn main() -> Result<()> {
         match host::InstanceLock::acquire(&host::beside(&settings_path, "visualiser.lock")) {
             Ok(l) => l,
             Err(pid) => {
-                println!("the visualiser is already running (pid {pid})");
+                outln!("the visualiser is already running (pid {pid})");
                 return Ok(());
             }
         };
     let overrides = args.overrides();
     let config = overrides.apply(store.config());
     if config.flash.strobe_enabled {
-        println!(
-            "\n  ⚠  PHOTOSENSITIVITY WARNING: this visualiser flashes (at most {} flashes per second).\n     \
-             Press S to turn strobes off, or turn the strobe off in the control panel (F1).\n",
-            config.flash.max_per_second.floor()
+        let rate = if config.flash.limit_rate {
+            format!(
+                "at most {} flashes per second",
+                config.flash.max_per_second.floor()
+            )
+        } else {
+            "flashes-per-second limit OFF".to_string()
+        };
+        outln!(
+            "\n  ⚠  PHOTOSENSITIVITY WARNING: this visualiser flashes ({rate}).\n     \
+             Press S to turn strobes off, or turn the strobe off in the control panel (F1).\n"
         );
+        if !(config.flash.limit_brightness && config.flash.limit_rate) {
+            outln!(
+                "  ⚠  FLASH LIMIT OFF (not recommended): flashes can trigger seizures in people with \
+                 photosensitive epilepsy.\n"
+            );
+        }
     }
     let sync_devs = if config.audio.sync_out.enabled {
         sync::choose(&config.audio.sync_out)?
@@ -977,13 +1020,13 @@ fn main() -> Result<()> {
         None
     };
     if sync_devs.is_some() {
-        println!("\n{}\n", sync::SILENCE_WARNING);
-        println!(
+        outln!("\n{}\n", sync::SILENCE_WARNING);
+        outln!(
             "  keys: F1 panel · F11/F fullscreen · S strobe · P palette · ↑/↓ latency ±10 ms · [/] audio delay ±10 ms \
              (or type [ or ] + Enter here) · D debug · Esc quit\n"
         );
     } else {
-        println!(
+        outln!(
             "  keys: F1 panel · F11/F fullscreen · S strobe · P palette · ↑/↓ latency ±10 ms · D debug · Esc quit\n"
         );
     }
@@ -1018,7 +1061,7 @@ fn main() -> Result<()> {
     }
     let farewell = || {
         if sync_running {
-            println!(
+            outln!(
                 "\n  sync-out stopped. Your sound is still routed to the cable: switch Windows' output back \
                  to your speakers\n  (speaker icon in the taskbar, or Settings → System → Sound → Output).\n"
             );

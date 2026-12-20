@@ -382,6 +382,12 @@ max_per_second = 3.0           # WCAG general flash threshold; do not raise ligh
 max_luminance_change = 0.5     # max frame-to-frame mean-luminance jump from a flash
 large_area_fraction = 0.25     # flashes larger than this share of the screen are capped
 max_level = 0.85
+# Not recommended: risk for photosensitive viewers. false switches off the brightness limits
+# (max_luminance_change, the large-area cap and the max_level ceiling): flashes may hit full white at once.
+limit_brightness = true
+# Not recommended: risk for photosensitive viewers. false switches off max_per_second
+# (only a technical ceiling of one flash per frame, 32 per second, remains).
+limit_rate = true
 
 # --------------------------------------------------------------------------------------- palettes
 # Linear RGB. Values above 1 are HDR emission.
