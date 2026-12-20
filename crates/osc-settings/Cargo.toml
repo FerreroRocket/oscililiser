@@ -10,3 +10,6 @@ publish.workspace = true
 [dependencies]
 osc-core = { path = "../osc-core" }
 toml.workspace = true
+
+[lints]
+workspace = true

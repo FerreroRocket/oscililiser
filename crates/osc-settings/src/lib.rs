@@ -24,8 +24,13 @@
 
 #![forbid(unsafe_code)]
 
+mod schema;
+
+pub use schema::needs_restart;
+
 use osc_core::Config;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// One tunable key from `config/default.toml`, for the advanced panel.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,17 +52,230 @@ pub struct Setting {
     pub restart: bool,
 }
 
+/// The shipped defaults as a TOML table.
+fn defaults() -> &'static toml::Table {
+    static D: OnceLock<toml::Table> = OnceLock::new();
+    D.get_or_init(|| {
+        osc_core::config::DEFAULT_TOML
+            .parse::<toml::Table>()
+            .expect("config/default.toml parses")
+    })
+}
+
 /// Every key in `config/default.toml`, in file order. Arrays-of-tables such as `analysis.tempo.priors`
 /// appear as one `Setting` whose value is the whole array.
 pub fn schema() -> &'static [Setting] {
-    todo!("Phase 11 settings agent")
+    static S: OnceLock<Vec<Setting>> = OnceLock::new();
+    S.get_or_init(|| {
+        schema::parse(osc_core::config::DEFAULT_TOML, defaults())
+            .expect("config/default.toml comments parse")
+    })
+}
+
+/// The schema entry for `path`, if any. (Additive to the Phase 11 contract.)
+pub fn setting(path: &str) -> Option<&'static Setting> {
+    schema().iter().find(|s| s.path == path)
+}
+
+/// The settings whose effective values differ between two configs, in schema order. The visualiser uses
+/// this to decide what to apply live and what needs a restart. (Additive to the Phase 11 contract.)
+pub fn changed(old: &Config, new: &Config) -> Vec<&'static Setting> {
+    let (Ok(toml::Value::Table(a)), Ok(toml::Value::Table(b))) =
+        (toml::Value::try_from(old), toml::Value::try_from(new))
+    else {
+        return Vec::new();
+    };
+    schema()
+        .iter()
+        .filter(|s| schema::lookup(&a, &s.path) != schema::lookup(&b, &s.path))
+        .collect()
+}
+
+/// Deep-merge `over` into `base`: tables merge key by key, everything else is replaced whole.
+fn merge(base: &mut toml::Table, over: &toml::Table) {
+    for (k, v) in over {
+        match (base.get_mut(k), v) {
+            (Some(toml::Value::Table(b)), toml::Value::Table(o)) => merge(b, o),
+            _ => {
+                base.insert(k.clone(), v.clone());
+            }
+        }
+    }
+}
+
+/// Defaults + `user`, deserialized and validated.
+fn layer_table(user: &toml::Table) -> Result<Config, String> {
+    let mut merged = defaults().clone();
+    merge(&mut merged, user);
+    let config: Config = toml::Value::Table(merged)
+        .try_into()
+        .map_err(|e: toml::de::Error| e.to_string().trim().to_owned())?;
+    config.validate()?;
+    Ok(config)
 }
 
 /// Merge `user_toml` over the defaults, deserialize and validate.
 pub fn layered(user_toml: &str) -> Result<Config, String> {
-    let _ = user_toml;
-    todo!("Phase 11 settings agent")
+    let user: toml::Table = user_toml.parse().map_err(|e| format!("{e}"))?;
+    layer_table(&user)
 }
+
+/// `value` converted to the default's type (integers are accepted for floats, also inside arrays),
+/// or an error naming both types.
+fn coerce(path: &str, default: &toml::Value, value: toml::Value) -> Result<toml::Value, String> {
+    use toml::Value as V;
+    let mismatch = |v: &V| {
+        format!(
+            "{path}: expected {}, got {}",
+            default.type_str(),
+            v.type_str()
+        )
+    };
+    match (default, value) {
+        (V::Float(_), V::Integer(i)) => Ok(V::Float(i as f64)),
+        (V::Array(d), V::Array(items)) => match d.first() {
+            // Arrays of tables are type-checked by deserialization.
+            None | Some(V::Table(_)) => {
+                if items.iter().all(|x| x.is_table()) || d.is_empty() {
+                    Ok(V::Array(items))
+                } else {
+                    Err(format!("{path}: expected an array of tables"))
+                }
+            }
+            Some(first) => items
+                .into_iter()
+                .map(|x| coerce(path, first, x))
+                .collect::<Result<Vec<_>, _>>()
+                .map(V::Array),
+        },
+        (d, v) if d.same_type(&v) => Ok(v),
+        (_, v) => Err(mismatch(&v)),
+    }
+}
+
+/// Insert `value` at a dotted path, creating tables.
+fn insert_path(table: &mut toml::Table, path: &str, value: toml::Value) {
+    match path.split_once('.') {
+        None => {
+            table.insert(path.to_owned(), value);
+        }
+        Some((head, rest)) => {
+            let entry = table
+                .entry(head.to_owned())
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+            if !entry.is_table() {
+                *entry = toml::Value::Table(toml::Table::new());
+            }
+            if let toml::Value::Table(t) = entry {
+                insert_path(t, rest, value);
+            }
+        }
+    }
+}
+
+/// Remove a dotted path and prune tables left empty. Returns whether something was removed.
+fn remove_path(table: &mut toml::Table, path: &str) -> bool {
+    match path.split_once('.') {
+        None => table.remove(path).is_some(),
+        Some((head, rest)) => {
+            let Some(toml::Value::Table(t)) = table.get_mut(head) else {
+                return false;
+            };
+            let removed = remove_path(t, rest);
+            if t.is_empty() {
+                table.remove(head);
+            }
+            removed
+        }
+    }
+}
+
+/// The keys of `full` that differ from the defaults (for importing a whole legacy config file).
+fn diff_from(base: &toml::Table, full: &toml::Table) -> toml::Table {
+    let mut out = toml::Table::new();
+    for (k, v) in full {
+        match (base.get(k), v) {
+            (Some(toml::Value::Table(b)), toml::Value::Table(f)) => {
+                let d = diff_from(b, f);
+                if !d.is_empty() {
+                    out.insert(k.clone(), toml::Value::Table(d));
+                }
+            }
+            (Some(b), _) if values_equal(b, v) => {}
+            _ => {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Equality that treats `1` and `1.0` alike.
+fn values_equal(a: &toml::Value, b: &toml::Value) -> bool {
+    use toml::Value as V;
+    match (a, b) {
+        (V::Float(x), V::Integer(i)) | (V::Integer(i), V::Float(x)) => *x == *i as f64,
+        (V::Array(x), V::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(a, b)| values_equal(a, b))
+        }
+        (V::Table(x), V::Table(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, a)| y.get(k).is_some_and(|b| values_equal(a, b)))
+        }
+        _ => a == b,
+    }
+}
+
+/// The standard settings file: `%APPDATA%\oscililiser\settings.toml` on Windows,
+/// `$XDG_CONFIG_HOME/oscililiser/settings.toml` or `~/.config/oscililiser/settings.toml` elsewhere.
+/// (Additive to the Phase 11 contract.)
+pub fn default_path() -> Result<PathBuf, String> {
+    let var = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let base = if cfg!(windows) {
+        var("APPDATA").ok_or("APPDATA is not set")?
+    } else {
+        var("XDG_CONFIG_HOME")
+            .or_else(|| var("HOME").map(|h| h.join(".config")))
+            .ok_or("neither XDG_CONFIG_HOME nor HOME is set")?
+    };
+    Ok(base.join("oscililiser").join("settings.toml"))
+}
+
+/// Where a legacy `oscililiser.toml` may be: beside the exe, then the working directory.
+fn legacy_candidates() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("oscililiser.toml")))
+        .into_iter()
+        .collect();
+    v.push(PathBuf::from("oscililiser.toml"));
+    v
+}
+
+/// Read and validate a settings file. Missing = empty.
+fn read_user(path: &Path) -> Result<toml::Table, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(toml::Table::new()),
+        Err(e) => return Err(format!("reading {}: {e}", path.display())),
+    };
+    let user: toml::Table = text
+        .parse()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    layer_table(&user).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(user)
+}
+
+const FILE_HEADER: &str = "\
+# oscililiser settings: only the keys you changed. Everything else comes from the built-in defaults
+# (config/default.toml). Edited by the control panel; the visualiser picks up changes live.
+
+";
 
 /// The user's settings: only the overridden keys, plus where they are saved.
 #[derive(Debug, Clone)]
@@ -70,13 +288,42 @@ impl Store {
     /// Open the settings file at its standard location (see the module docs), importing a legacy
     /// `oscililiser.toml` the first time. A missing file is an empty store; a broken one is an error.
     pub fn open_default() -> Result<Store, String> {
-        todo!("Phase 11 settings agent")
+        Store::open_importing(&default_path()?, &legacy_candidates())
+    }
+
+    /// [`Store::open`], but if `path` doesn't exist, import the first valid file of `legacy` (a full or
+    /// partial old-style config): its differences from the defaults become the overrides and are saved.
+    /// (Additive to the Phase 11 contract; `open_default` uses it.)
+    pub fn open_importing(path: &Path, legacy: &[PathBuf]) -> Result<Store, String> {
+        if !path.exists() {
+            for old in legacy.iter().filter(|p| p.is_file()) {
+                match read_user(old) {
+                    Ok(full) => {
+                        let store = Store {
+                            user: diff_from(defaults(), &full),
+                            path: path.to_owned(),
+                        };
+                        store.save()?;
+                        eprintln!(
+                            "settings: imported {} into {}",
+                            old.display(),
+                            path.display()
+                        );
+                        return Ok(store);
+                    }
+                    Err(e) => eprintln!("settings: not importing {e}"),
+                }
+            }
+        }
+        Store::open(path)
     }
 
     /// Open (or start empty at) a given path. For tests and `--settings <file>`.
     pub fn open(path: &Path) -> Result<Store, String> {
-        let _ = path;
-        todo!("Phase 11 settings agent")
+        Ok(Store {
+            user: read_user(path)?,
+            path: path.to_owned(),
+        })
     }
 
     /// Where this store saves.
@@ -86,48 +333,104 @@ impl Store {
 
     /// The effective value at `path`: the user's if overridden, else the default. `None` if no such key.
     pub fn get(&self, path: &str) -> Option<toml::Value> {
-        let _ = (path, &self.user);
-        todo!("Phase 11 settings agent")
+        let default = schema::lookup(defaults(), path)?;
+        Some(schema::lookup(&self.user, path).unwrap_or(default).clone())
     }
 
     /// Whether the user has overridden `path`.
     pub fn is_overridden(&self, path: &str) -> bool {
-        let _ = path;
-        todo!("Phase 11 settings agent")
+        schema::lookup(&self.user, path).is_some()
     }
 
     /// Set `path` to `value`, after checking that the type matches the default's and that the whole layered
     /// config still validates. On error nothing changes. Setting a key back to its default removes the override.
     pub fn set(&mut self, path: &str, value: toml::Value) -> Result<(), String> {
-        let _ = (path, value);
-        todo!("Phase 11 settings agent")
+        let default =
+            schema::lookup(defaults(), path).ok_or_else(|| format!("unknown key {path}"))?;
+        if default.is_table() {
+            return Err(format!("{path} is a section, not a key"));
+        }
+        let value = coerce(path, default, value)?;
+        let mut user = self.user.clone();
+        remove_path(&mut user, path);
+        if !values_equal(default, &value) {
+            insert_path(&mut user, path, value);
+        }
+        layer_table(&user)?;
+        self.user = user;
+        Ok(())
     }
 
     /// Remove the override at `path` (back to default).
     pub fn reset(&mut self, path: &str) {
-        let _ = path;
-        todo!("Phase 11 settings agent")
+        let mut user = self.user.clone();
+        remove_path(&mut user, path);
+        // Removing one override can't break validation unless keys depend on each other
+        // (e.g. hop_size ≤ fft_size); then keep the store valid and leave it as it was.
+        if layer_table(&user).is_ok() {
+            self.user = user;
+        }
     }
 
     /// Remove every override.
     pub fn reset_all(&mut self) {
-        todo!("Phase 11 settings agent")
+        self.user.clear();
     }
 
     /// The effective, validated config.
     pub fn config(&self) -> Config {
-        todo!("Phase 11 settings agent")
+        layer_table(&self.user).expect("Store only holds validated overrides")
+    }
+
+    /// The overrides as TOML text (what [`Store::save`] writes). (Additive to the Phase 11 contract.)
+    pub fn to_toml(&self) -> String {
+        format!(
+            "{FILE_HEADER}{}",
+            toml::to_string(&self.user).unwrap_or_default()
+        )
     }
 
     /// Write the overrides to [`Store::path`] atomically (temp file + rename), creating the folder.
     pub fn save(&self) -> Result<(), String> {
-        todo!("Phase 11 settings agent")
+        let dir = self
+            .path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+        let name = self
+            .path
+            .file_name()
+            .ok_or_else(|| format!("{}: not a file path", self.path.display()))?;
+        let mut tmp_name = name.to_owned();
+        tmp_name.push(format!(".{}.tmp", std::process::id()));
+        let tmp = dir.join(tmp_name);
+        let write = || -> std::io::Result<()> {
+            use std::io::Write;
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(self.to_toml().as_bytes())?;
+            f.sync_all()?;
+            drop(f);
+            std::fs::rename(&tmp, &self.path)
+        };
+        write().map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("saving {}: {e}", self.path.display())
+        })
     }
 
     /// Re-read the file if it changed on disk. Returns whether anything changed. A broken file is an error,
     /// and the store keeps its previous contents.
     pub fn reload(&mut self) -> Result<bool, String> {
-        todo!("Phase 11 settings agent")
+        let user = read_user(&self.path)?;
+        if values_equal(
+            &toml::Value::Table(user.clone()),
+            &toml::Value::Table(self.user.clone()),
+        ) {
+            return Ok(false);
+        }
+        self.user = user;
+        Ok(true)
     }
 }
 
@@ -159,3 +462,6 @@ pub trait Host {
     /// Audio device names: (outputs, inputs), for the device pickers.
     fn devices(&mut self) -> (Vec<String>, Vec<String>);
 }
+
+#[cfg(test)]
+mod tests;
