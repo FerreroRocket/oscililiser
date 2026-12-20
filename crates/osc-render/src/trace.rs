@@ -5,7 +5,8 @@
 //! over its length (`k / max(seg_len, ε)`), which makes fast swings faint and slow parts blaze.
 
 use bytemuck::{Pod, Zeroable};
-use osc_core::{SceneParams, WAVEFORM_LEN, Waveform};
+use osc_core::color::GradientMode;
+use osc_core::{ElementSlot, SceneColors, SceneParams, WAVEFORM_LEN, Waveform};
 
 /// One beam segment as uploaded to the GPU (instance data). Positions in target pixels, y down.
 #[repr(C)]
@@ -82,6 +83,99 @@ const LIMIT: f32 = 0.98;
 /// Brightness of a beam moving at the reference speed, before `Beam::k` and element intensity.
 /// (`render.beam_k` in config is the tunable; this just fixes its unit.)
 const REFERENCE_LIGHT: f32 = 1.0;
+
+/// Phase 13: colours the scope trace per segment from [`SceneColors`]: the gradient (by screen position,
+/// distance from the centre, or amplitude) and the sound-rule tint over it, interpolated in linear RGB.
+/// Solid and untinted traces skip it and use one colour, exactly as before Phase 13.
+#[derive(Clone, Copy, Debug)]
+pub struct ScopePaint<'a> {
+    colors: &'a SceneColors,
+    width: f32,
+    height: f32,
+    /// Amplitude mode: the trace's centre line (px) and its band (largest distance from it, px).
+    centre_y: f32,
+    band: f32,
+    /// Corner distance from the screen centre, px.
+    corner: f32,
+}
+
+impl<'a> ScopePaint<'a> {
+    /// A painter for a trace drawn around the screen's horizontal centre line; `points` is the trace
+    /// (its largest excursion sets the amplitude band, at least a quarter of the screen half-height).
+    pub fn new(scene: &'a SceneParams, width: f32, height: f32, points: &[[f32; 2]]) -> Self {
+        let centre_y = height * 0.5;
+        let reach = points
+            .iter()
+            .map(|p| (p[1] - centre_y).abs())
+            .filter(|d| d.is_finite())
+            .fold(0.0f32, f32::max);
+        ScopePaint {
+            colors: &scene.scene_colors,
+            width: width.max(1.0),
+            height: height.max(1.0),
+            centre_y,
+            band: reach.max(0.25 * LIMIT * centre_y).max(1.0),
+            corner: (0.25 * (width * width + height * height)).sqrt().max(1.0),
+        }
+    }
+
+    /// One colour for the whole trace (no gradient, no tint): the scope slot colour.
+    pub fn solid(&self) -> Option<[f32; 3]> {
+        self.colors
+            .scope_is_solid()
+            .then(|| self.colors.get(ElementSlot::Scope))
+    }
+
+    /// Gradient position 0..1 of a point.
+    pub fn position(&self, p: [f32; 2]) -> f32 {
+        let t = match self.colors.scope_mode {
+            GradientMode::Solid => 0.0,
+            GradientMode::Horizontal => p[0] / self.width,
+            GradientMode::Vertical => 1.0 - p[1] / self.height,
+            GradientMode::Radial => {
+                let (dx, dy) = (p[0] - 0.5 * self.width, p[1] - 0.5 * self.height);
+                (dx * dx + dy * dy).sqrt() / self.corner
+            }
+            GradientMode::Amplitude => (p[1] - self.centre_y).abs() / self.band,
+        };
+        if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// The colour of the segment `a`–`b` (at its midpoint).
+    pub fn at(&self, a: [f32; 2], b: [f32; 2]) -> [f32; 3] {
+        let m = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+        self.colors.scope_at(self.position(m))
+    }
+
+    /// Push a scope polyline: one colour when solid, else a colour per segment. `map` post-processes
+    /// each colour (e.g. the harsh split's pull towards the accent).
+    pub fn polyline(
+        &self,
+        out: &mut Vec<Segment>,
+        points: &[[f32; 2]],
+        energy: f32,
+        width: f32,
+        map: impl Fn([f32; 3]) -> [f32; 3],
+    ) {
+        if let Some(c) = self.solid() {
+            push_polyline(out, points, map(c), energy, width);
+            return;
+        }
+        out.extend(points.windows(2).map(|w| {
+            let c = map(self.at(w[0], w[1]));
+            Segment {
+                a: w[0],
+                b: w[1],
+                color: [c[0] * energy, c[1] * energy, c[2] * energy],
+                width,
+            }
+        }));
+    }
+}
 
 /// Viewport geometry for one frame.
 #[derive(Clone, Copy, Debug)]
@@ -310,7 +404,6 @@ pub fn build_with_scope(
     scope.clear();
     let place = Placement::new(scene, view);
     let k = scene.beam.k;
-    let color = scene.colors.beam;
     let mono: Vec<f32> = wave
         .left
         .iter()
@@ -368,7 +461,9 @@ pub fn build_with_scope(
         // shows REFERENCE_LIGHT · k · intensity.
         let energy = REFERENCE_LIGHT * k * s.intensity * span / n as f32;
         let thick = s.thickness.max(1.0);
-        push_polyline(out, &points, color, energy * (1.0 - BUSY_DIM * busy), thick);
+        let paint = ScopePaint::new(scene, view.width, view.height, &points);
+        let same = |c: [f32; 3]| c;
+        paint.polyline(out, &points, energy * (1.0 - BUSY_DIM * busy), thick, same);
         scope.extend_from_slice(&points);
         if busy > 0.01 {
             // a smoothed copy on top: the shape of the music, readable inside the dense band
@@ -385,7 +480,7 @@ pub fn build_with_scope(
                     y_px(j, j as f32 / n as f32, y * 1.6, 1.0)
                 })
                 .collect();
-            push_polyline(out, &smooth, color, energy * BUSY_SMOOTH_GAIN * busy, thick);
+            paint.polyline(out, &smooth, energy * BUSY_SMOOTH_GAIN * busy, thick, same);
             // escaped fragments: short thin pieces of the trace that leave the band
             let frags = (FRAG_MAX * busy * (0.35 + 0.65 * excite)).round() as u32;
             let len = ((FRAG_LEN * n as f32) as usize).max(2);
@@ -396,7 +491,7 @@ pub fn build_with_scope(
                 let pts: Vec<[f32; 2]> = (j0..=(j0 + len).min(n))
                     .map(|j| y_px(j + 0x10000, j as f32 / n as f32, ys[j], sc))
                     .collect();
-                push_polyline(out, &pts, color, energy * FRAG_GAIN * busy, 1.0);
+                paint.polyline(out, &pts, energy * FRAG_GAIN * busy, 1.0, same);
             }
         }
     }
@@ -421,6 +516,7 @@ pub fn build_with_scope(
             .collect();
         // Reference: one screen-height of travel per window.
         let energy = REFERENCE_LIGHT * k * l.intensity * view.height / n as f32;
+        let color = scene.scene_colors.get(ElementSlot::Lissajous);
         push_polyline(out, &points, color, energy, 1.0);
     }
 }
@@ -616,5 +712,100 @@ mod tests {
         let mut segs = vec![Segment::zeroed()];
         build(&sc, &sine_wave(50.0, 0.5), VIEW, &mut segs);
         assert!(segs.is_empty());
+    }
+
+    fn gradient_scene(mode: GradientMode) -> SceneParams {
+        let mut sc = scene();
+        let c = &mut sc.scene_colors;
+        c.elements = [[0.0, 1.0, 0.0]; osc_core::ElementSlot::COUNT];
+        c.scope_mode = mode;
+        c.scope_stop_count = 2;
+        c.scope_stops[0] = (0.0, [0.0, 0.0, 1.0]);
+        c.scope_stops[1] = (1.0, [1.0, 0.0, 0.0]);
+        sc
+    }
+
+    /// Red share of a segment's colour (energy divides out).
+    fn redness(g: &Segment) -> f32 {
+        g.color[0] / (g.color[0] + g.color[2]).max(1e-9)
+    }
+
+    #[test]
+    fn scope_gradient_follows_its_mode() {
+        let wave = sine_wave(50.0, 0.5);
+        // horizontal: blue on the left, red on the right
+        let mut segs = Vec::new();
+        build(
+            &gradient_scene(GradientMode::Horizontal),
+            &wave,
+            VIEW,
+            &mut segs,
+        );
+        let (l, r) = (&segs[0], &segs[segs.len() - 1]);
+        assert!(l.a[0] < r.a[0]);
+        assert!(redness(l) < 0.1 && redness(r) > 0.9, "{l:?} {r:?}");
+        assert!(
+            segs.iter().all(|g| g.color[1] == 0.0),
+            "the solid colour is unused"
+        );
+        // radial: the middle of the trace is bluer than its ends
+        build(
+            &gradient_scene(GradientMode::Radial),
+            &wave,
+            VIEW,
+            &mut segs,
+        );
+        let mid = segs
+            .iter()
+            .min_by(|a, b| {
+                let d = |g: &Segment| (g.a[0] - 960.0).abs() + (g.a[1] - 540.0).abs();
+                d(a).total_cmp(&d(b))
+            })
+            .unwrap();
+        assert!(redness(mid) < 0.1 && redness(&segs[0]) > 0.6);
+        // amplitude: the peaks are red, the zero crossings blue
+        build(
+            &gradient_scene(GradientMode::Amplitude),
+            &wave,
+            VIEW,
+            &mut segs,
+        );
+        let peak = segs
+            .iter()
+            .max_by(|a, b| (a.a[1] - 540.0).abs().total_cmp(&(b.a[1] - 540.0).abs()))
+            .unwrap();
+        assert!(redness(peak) > 0.95 && redness(&segs[0]) < 0.05);
+        // vertical: higher is redder
+        build(
+            &gradient_scene(GradientMode::Vertical),
+            &wave,
+            VIEW,
+            &mut segs,
+        );
+        let top = segs
+            .iter()
+            .min_by(|a, b| a.a[1].total_cmp(&b.a[1]))
+            .unwrap();
+        let bot = segs
+            .iter()
+            .max_by(|a, b| a.a[1].total_cmp(&b.a[1]))
+            .unwrap();
+        assert!(redness(top) > redness(bot));
+        // the tint mixes over the gradient
+        let mut sc = gradient_scene(GradientMode::Horizontal);
+        sc.scene_colors.scope_tint = [0.0, 1.0, 0.0];
+        sc.scene_colors.scope_tint_mix = 1.0;
+        build(&sc, &wave, VIEW, &mut segs);
+        assert!(
+            segs.iter()
+                .all(|g| g.color[0] == 0.0 && g.color[2] == 0.0 && g.color[1] > 0.0)
+        );
+        // solid: one colour, the scope slot's
+        let mut sc = gradient_scene(GradientMode::Solid);
+        sc.scene_colors.elements[0] = [0.2, 0.4, 0.6];
+        build(&sc, &wave, VIEW, &mut segs);
+        let c0 = segs[0].color;
+        assert!(segs.iter().all(|g| g.color == c0));
+        assert!((c0[1] / c0[0] - 2.0).abs() < 1e-4);
     }
 }

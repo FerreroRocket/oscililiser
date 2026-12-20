@@ -8,9 +8,9 @@
 //! the lifetimes and animation of what was spawned. It is deterministic: shapes come from each spawn's
 //! seed and the scene time, never from a random generator or a clock.
 
-use crate::trace::Segment;
-use osc_core::SceneParams;
+use crate::trace::{ScopePaint, Segment};
 use osc_core::scene::{Spawn, SpawnKind, Sweeps};
+use osc_core::{ElementSlot, SceneParams};
 use std::collections::VecDeque;
 
 /// Most live spawns kept; the oldest are dropped first.
@@ -172,6 +172,8 @@ struct Live {
     strength: f32,
     born: f64,
     seed: u32,
+    /// Phase 13: a sound rule's colour for this spawn (else its element colour).
+    color: Option<[f32; 3]>,
 }
 
 /// Element state carried between frames.
@@ -507,6 +509,9 @@ impl Elements {
             strength: s.strength.clamp(0.0, 1.0),
             born: s.at,
             seed: s.seed,
+            color: s
+                .color
+                .filter(|c| c.iter().all(|x| x.is_finite() && *x >= 0.0)),
         });
     }
 
@@ -524,15 +529,16 @@ impl Elements {
     ) {
         let k = scene.beam.k.max(0.0);
         let t = scene.time;
-        let beam = scene.colors.beam;
-        let accent = scene.colors.accent;
+        let sc = &scene.scene_colors;
+        let accent = sc.get(ElementSlot::Accent);
         let cy = height * 0.5;
 
         // ---- harsh split: noisy parallel copies of the scope trace.
         let hs = &scene.harsh;
         if hs.amount > 0.01 && scope.len() >= 2 {
             let copies = (hs.split.round() as i32 - 1).clamp(0, 4);
-            let color = mix3(beam, accent, 0.5 + 0.5 * hs.hue_shift);
+            let pull = 0.5 + 0.5 * hs.hue_shift;
+            let paint = ScopePaint::new(scene, width, height, scope);
             let n = scope.len();
             let frame = (t * 60.0) as u32;
             for c in 0..copies {
@@ -548,7 +554,13 @@ impl Elements {
                     .collect();
                 let span = (scope[n - 1][0] - scope[0][0]).abs().max(1.0);
                 let energy = k * scene.scope.intensity * hs.amount * 0.45 * span / n as f32;
-                polyline(out, &pts, color, energy, 1.0);
+                match paint.solid() {
+                    Some(c) => polyline(out, &pts, mix3(c, accent, pull), energy, 1.0),
+                    None if energy > 0.0 => {
+                        paint.polyline(out, &pts, energy, 1.0, |c| mix3(c, accent, pull))
+                    }
+                    None => {}
+                }
             }
         }
 
@@ -574,13 +586,7 @@ impl Elements {
                     .collect();
                 let span = (g[g.len() - 1][0] - g[0][0]).abs().max(1.0);
                 let energy = k * scene.scope.intensity * w * span / g.len() as f32;
-                polyline(
-                    out,
-                    &pts,
-                    mix3(beam, scene.colors.flash_tint, 0.3),
-                    energy,
-                    1.0,
-                );
+                polyline(out, &pts, sc.get(ElementSlot::Ghosts), energy, 1.0);
             }
         }
 
@@ -623,7 +629,8 @@ impl Elements {
                         .collect();
                     // equal energy per time slice across the burst, scaled to span
                     let energy = b * span / n as f32;
-                    polyline(out, &pts, beam, energy, 1.0);
+                    let col = l.color.unwrap_or(sc.get(ElementSlot::Zigzag));
+                    polyline(out, &pts, col, energy, 1.0);
                 }
                 SpawnKind::Laser => {
                     let lz = &scene.lasers;
@@ -649,6 +656,7 @@ impl Elements {
                     let count = lz.count.round().clamp(1.0, 16.0) as usize;
                     let sweep = h11(l.seed ^ 11) * 0.9 * age; // fans drift as they fade
                     let len = (width * width + height * height).sqrt() * 1.2;
+                    let col = l.color.unwrap_or(sc.get(ElementSlot::Lasers));
                     for i in 0..count {
                         let f = if count == 1 {
                             0.5
@@ -660,7 +668,7 @@ impl Elements {
                             + (f - 0.5) * lz.fan
                             + h11(l.seed ^ (i as u32 + 100)) * 0.03;
                         let tip = [o[0] + a.cos() * len, o[1] + a.sin() * len];
-                        line(out, o, tip, accent, b, 0.7);
+                        line(out, o, tip, col, b, 0.7);
                     }
                 }
                 SpawnKind::Flare => {
@@ -671,24 +679,11 @@ impl Elements {
                     let x = (0.2 + 0.6 * h01(l.seed)) * width;
                     let y = scope_y(scope, x, cy);
                     let half = width * (0.15 + 0.25 * l.strength) * (0.6 + 0.4 * env);
-                    line(
-                        out,
-                        [x - half, y],
-                        [x + half, y],
-                        scene.colors.flash_tint,
-                        b,
-                        1.6,
-                    );
+                    let col = l.color.unwrap_or(sc.get(ElementSlot::Flares));
+                    line(out, [x - half, y], [x + half, y], col, b, 1.6);
                     // a faint vertical cross for the hot core
                     let v = height * 0.03 * l.strength;
-                    line(
-                        out,
-                        [x, y - v],
-                        [x, y + v],
-                        scene.colors.flash_tint,
-                        b * 1.5,
-                        1.2,
-                    );
+                    line(out, [x, y - v], [x, y + v], col, b * 1.5, 1.2);
                 }
                 SpawnKind::Spotlight => {
                     Elements::build_spotlight(scene, l, age, width, height, out)
@@ -728,7 +723,7 @@ impl Elements {
             return;
         }
         let c = Elements::spotlight_centre(l.seed, width, height);
-        let col = Elements::seed_color(scene, l.seed ^ 0x5107_0003);
+        let col = Elements::spawn_color(scene, l, ElementSlot::Spotlight, 0x5107_0003);
         let white = mix3(col, [1.0; 3], 0.75);
         let size = sane(sp.size).clamp(0.005, 0.5);
         let disc = SPOT_DISC_R * size * height * (0.8 + 0.4 * l.strength);
@@ -759,7 +754,15 @@ impl Elements {
         let glare = peak * SPOT_CORE_GAIN;
         // anamorphic streak: a thin hot line and a softer wide one, both ways
         let streak = SPOT_STREAK_LEN * height * (0.6 + 0.4 * l.strength) * (0.7 + 0.3 * env);
-        let tint = unit3(mix3(col, unit3(scene.colors.flash_tint), 0.5));
+        let tint = if Elements::own_color(scene, l, ElementSlot::Spotlight) {
+            col
+        } else {
+            unit3(mix3(
+                col,
+                unit3(scene.scene_colors.get(ElementSlot::FlashTint)),
+                0.5,
+            ))
+        };
         for dx in [1.0f32, -1.0] {
             ray(out, [dx, 0.0], streak, glare * SPOT_STREAK_GAIN, 1.0, white);
             ray(
@@ -799,17 +802,36 @@ impl Elements {
         }
     }
 
-    /// A colour from the palette chosen by `seed`: accent 45 %, flash tint 30 %, beam 25 % (unit peak).
-    fn seed_color(scene: &SceneParams, seed: u32) -> [f32; 3] {
+    /// A colour chosen by `seed` (built-in variety): the element's colour 45 %, flash tint 30 %, scope 25 %
+    /// (unit peak).
+    fn seed_color(scene: &SceneParams, slot: ElementSlot, seed: u32) -> [f32; 3] {
         let pick = h01(seed);
-        let colors = &scene.colors;
+        let sc = &scene.scene_colors;
         unit3(if pick < 0.45 {
-            colors.accent
+            sc.get(slot)
         } else if pick < 0.75 {
-            colors.flash_tint
+            sc.get(ElementSlot::FlashTint)
         } else {
-            colors.beam
+            sc.get(ElementSlot::Scope)
         })
+    }
+
+    /// True when a spawn is drawn in one set colour (a sound rule's, or a preset's element colour)
+    /// rather than the built-in per-seed variety.
+    fn own_color(scene: &SceneParams, l: &Live, slot: ElementSlot) -> bool {
+        l.color.is_some() || !scene.scene_colors.is_varied(slot)
+    }
+
+    /// A spawn's colour (unit peak): its sound-rule colour, else its element colour, else (built-in
+    /// palettes) a seeded pick, see [`Elements::seed_color`].
+    fn spawn_color(scene: &SceneParams, l: &Live, slot: ElementSlot, salt: u32) -> [f32; 3] {
+        match l.color {
+            Some(c) => unit3(c),
+            None if scene.scene_colors.is_varied(slot) => {
+                Elements::seed_color(scene, slot, l.seed ^ salt)
+            }
+            None => unit3(scene.scene_colors.get(slot)),
+        }
     }
 
     /// Origin (px), aim (radians, screen space with y down) and cone half-angle of a spot beam, from its
@@ -862,7 +884,7 @@ impl Elements {
         }
         let (o, aim0, half) = Elements::spot_beam_geometry(l.seed, width, height);
         let aim = aim0 + h11(l.seed ^ 0xB3A0_0006) * BEAM_PAN * age;
-        let col = Elements::seed_color(scene, l.seed ^ 0xB3A0_0007);
+        let col = Elements::spawn_color(scene, l, ElementSlot::SpotBeam, 0xB3A0_0007);
         let len = (width * width + height * height).sqrt() * 0.95;
         let sigma = (sane(scene.beam.width_px) * height / 1080.0).max(0.3);
         let haze = 0.5 + sane(scene.post.haze).min(1.0) + 0.5 * sane(scene.lasers.haze).min(1.0);
@@ -966,7 +988,8 @@ impl Elements {
         };
         // Branches share the light, but the fan stays bright (light isn't strictly conserved by eye).
         let b = total / (n as f32).powf(0.6);
-        let color = mix3(lz_color(scene), [1.0, 1.0, 1.0], 0.15 * (1.0 - p));
+        let base = l.color.map_or_else(|| lz_color(scene), unit3);
+        let color = mix3(base, [1.0, 1.0, 1.0], 0.15 * (1.0 - p));
         let haze = SHEATH_GAIN * (0.2 + sane(lz.haze).min(1.0));
         for i in 0..n {
             let f = at_level(i, lvl) + (at_level(i, lvl + 1) - at_level(i, lvl)) * frac;
@@ -1004,8 +1027,10 @@ impl Elements {
             SHEATH_GAIN * (0.4 + sane(scene.lasers.haze).min(1.0) + sane(scene.post.haze).min(1.0));
         let len = (width * width + height * height).sqrt() * 1.1;
         let sigma = (sane(scene.beam.width_px) * height / 1080.0).max(0.3);
-        let accent = unit3(scene.colors.accent);
-        let tint = unit3(scene.colors.flash_tint);
+        let sc = &scene.scene_colors;
+        let accent = unit3(sc.get(ElementSlot::Sweeps));
+        let tint = unit3(sc.get(ElementSlot::FlashTint));
+        let varied = sc.is_varied(ElementSlot::Sweeps);
         let p1 = self.sweep_phase;
         let step = (p1 - self.sweep_prev).clamp(-0.25, 0.25);
         // Tip travel this frame (the scan covers `spread` per cycle).
@@ -1021,7 +1046,7 @@ impl Elements {
             }
             let o = [slot.x * width, height + 2.0];
             let lo = (slot.mid - 0.5 * spread).max(SWEEP_FLOOR);
-            let base = mix3(accent, tint, if j % 2 == 0 { 0.0 } else { 0.35 });
+            let base = mix3(accent, tint, if j % 2 == 0 || !varied { 0.0 } else { 0.35 });
             let color = mix3(base, [1.0; 3], 0.5 * hot);
             // trail weights 1..subs-1 (linear ramp), normalised to (1 − head)
             let trail_n = (subs - 1) as f32;
@@ -1086,9 +1111,9 @@ impl Elements {
     }
 }
 
-/// Laser colour: the palette accent at unit peak.
+/// Split-laser colour: its element colour at unit peak.
 fn lz_color(scene: &SceneParams) -> [f32; 3] {
-    unit3(scene.colors.accent)
+    unit3(scene.scene_colors.get(ElementSlot::SplitLaser))
 }
 
 #[cfg(test)]
@@ -1312,6 +1337,7 @@ mod tests {
         s.colors.accent = [1.0, 0.05, 0.1];
         s.colors.flash_tint = [0.55, 0.2, 1.0];
         s.colors.beam = [0.45, 1.0, 0.1];
+        s.scene_colors = osc_core::SceneColors::from_palette(&s.colors);
         s.spotlights = Spotlights {
             intensity: 0.8,
             size: 0.08,
@@ -1730,5 +1756,70 @@ mod tests {
             all
         };
         assert_eq!(run(), run());
+    }
+
+    #[test]
+    fn spawn_colour_overrides_the_element_colour() {
+        let mut s = phase8_scene(1.0);
+        s.zigzag = Zigzag {
+            intensity: 1.0,
+            amplitude: 0.1,
+            density: 6.0,
+            sharpness: 0.5,
+            decay: 0.3,
+        };
+        s.lasers.intensity = 1.0;
+        s.lasers.count = 3.0;
+        s.lasers.decay = 0.3;
+        let light_blue = [0.25, 0.6, 1.0];
+        let unit = |c: [f32; 3]| unit3(c);
+        for (kind, slot) in [
+            (SpawnKind::Zigzag, ElementSlot::Zigzag),
+            (SpawnKind::Laser, ElementSlot::Lasers),
+            (SpawnKind::Flare, ElementSlot::Flares),
+            (SpawnKind::Spotlight, ElementSlot::Spotlight),
+            (SpawnKind::SpotBeam, ElementSlot::SpotBeam),
+            (SpawnKind::SplitLaser, ElementSlot::SplitLaser),
+        ] {
+            let draw = |color: Option<[f32; 3]>, s: &SceneParams| {
+                let mut e = Elements::default();
+                let mut sp = spawn(kind, 1.0, 1);
+                sp.color = color;
+                let mut s1 = s.clone();
+                s1.spawns = vec![sp];
+                e.update(&s1, &[]);
+                let mut s2 = s.clone();
+                s2.time = 1.02;
+                let mut out = Vec::new();
+                e.build(&s2, &[], 1280.0, 720.0, &mut out);
+                assert!(!out.is_empty(), "{kind:?} draws");
+                out
+            };
+            // a sound rule's colour: most pieces are light blue (glints and a split laser's young fork whiten it a
+            // little)
+            let out = draw(Some(light_blue), &s);
+            let lb = unit(light_blue);
+            let hit = out
+                .iter()
+                .filter(|g| {
+                    let c = unit(g.color);
+                    (c[0] - lb[0]).abs() < 0.15 && (c[1] - lb[1]).abs() < 0.15 && c[2] > 0.99
+                })
+                .count();
+            assert!(hit * 2 >= out.len(), "{kind:?}: {hit}/{}", out.len());
+            // a preset element colour (no variety) is used as is
+            let mut s3 = s.clone();
+            s3.scene_colors.elements[slot as usize] = [1.0, 0.5, 0.0];
+            s3.scene_colors.varied = 0;
+            let out = draw(None, &s3);
+            let hit = out
+                .iter()
+                .filter(|g| {
+                    let c = unit(g.color);
+                    c[0] > 0.99 && (c[1] - 0.5).abs() < 0.1 && c[2] < 0.15
+                })
+                .count();
+            assert!(hit * 2 >= out.len(), "{kind:?} slot: {hit}/{}", out.len());
+        }
     }
 }

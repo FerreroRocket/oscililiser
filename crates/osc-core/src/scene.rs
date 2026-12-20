@@ -333,23 +333,79 @@ pub struct SceneColors {
     pub scope_tint: Rgb,
     /// How much of `scope_tint` to mix in. 0..1 (0 = none).
     pub scope_tint_mix: f32,
+    /// Additive (Phase 13): elements that keep the built-in per-spawn colour variety, one bit per
+    /// [`crate::color::ElementSlot`] ([`crate::color::ElementSlot::bit`]). Spotlights and spot beams then
+    /// pick their slot colour, the flash tint or the scope colour by seed; sweep beams alternate with a
+    /// touch of the flash tint. A cleared bit draws the element in exactly its slot colour (a preset
+    /// that sets the element's colour clears it).
+    #[serde(default)]
+    pub varied: u16,
 }
 
 impl SceneColors {
-    /// Plain built-in palette colours with no gradient, cycle or tint. The renderer agent owns which
-    /// palette colour each element uses today; this mapping must reproduce the pre-Phase-13 look.
+    /// Plain built-in palette colours with no gradient, cycle or tint: exactly what the renderer drew
+    /// from [`PaletteColors`] before Phase 13. Beam: scope, Lissajous, zigzags. Accent: lasers, split
+    /// lasers, sweeps, spotlights and spot beams (the last three keep their per-spawn variety, see
+    /// [`SceneColors::varied`]). Flash tint: flares. Ghosts: 30 % of the way from the beam to the flash tint.
     pub fn from_palette(p: &PaletteColors) -> SceneColors {
         use crate::color::ElementSlot as E;
         let mut elements = [p.beam; E::COUNT];
-        for s in [E::Lasers, E::SplitLaser, E::Accent] {
+        for s in [
+            E::Lasers,
+            E::SplitLaser,
+            E::Spotlight,
+            E::SpotBeam,
+            E::Sweeps,
+            E::Accent,
+        ] {
             elements[s as usize] = p.accent;
         }
+        elements[E::Flares as usize] = p.flash_tint;
+        elements[E::Ghosts as usize] = crate::color::mix_rgb(p.beam, p.flash_tint, 0.3);
         elements[E::FlashTint as usize] = p.flash_tint;
         elements[E::Strobe as usize] = p.strobe;
         elements[E::Background as usize] = p.background;
         SceneColors {
             elements,
+            varied: E::Spotlight.bit() | E::SpotBeam.bit() | E::Sweeps.bit(),
             ..SceneColors::default()
+        }
+    }
+
+    /// The colour of one element.
+    pub fn get(&self, slot: crate::color::ElementSlot) -> Rgb {
+        self.elements[slot as usize]
+    }
+
+    /// True when `slot` keeps the built-in per-spawn colour variety (see [`SceneColors::varied`]).
+    pub fn is_varied(&self, slot: crate::color::ElementSlot) -> bool {
+        self.varied & slot.bit() != 0
+    }
+
+    /// True when the scope trace is one colour everywhere (no gradient, no tint).
+    pub fn scope_is_solid(&self) -> bool {
+        (self.scope_mode == crate::color::GradientMode::Solid || self.scope_stop_count < 2)
+            && self.scope_tint_mix <= 0.0
+    }
+
+    /// The scope trace colour at gradient position `t` (0..1 along the gradient's mode), tint included.
+    pub fn scope_at(&self, t: f32) -> Rgb {
+        use crate::color::{GradientMode, MAX_GRADIENT_STOPS, gradient_at, mix_rgb};
+        let n = usize::from(self.scope_stop_count).min(MAX_GRADIENT_STOPS);
+        let c = if self.scope_mode == GradientMode::Solid || n < 2 {
+            self.elements[crate::color::ElementSlot::Scope as usize]
+        } else {
+            gradient_at(&self.scope_stops[..n], t)
+        };
+        let m = if self.scope_tint_mix.is_finite() {
+            self.scope_tint_mix.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if m > 0.0 {
+            mix_rgb(c, self.scope_tint, m)
+        } else {
+            c
         }
     }
 }
@@ -363,6 +419,7 @@ impl Default for SceneColors {
             scope_stop_count: 0,
             scope_tint: [0.0; 3],
             scope_tint_mix: 0.0,
+            varied: 0,
         }
     }
 }

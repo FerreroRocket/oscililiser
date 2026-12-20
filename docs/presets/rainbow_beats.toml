@@ -1,0 +1,18 @@
+# A 5-stop rainbow across the screen that also steps 45° round the colour wheel on every beat.
+[color]
+preset = "rainbow_beats"
+
+[color.presets.rainbow_beats]
+scope.mode = "horizontal"
+scope.stops = [
+  { at = 0.05, color = "#ff1a1a" },
+  { at = 0.27, color = "#ffd000" },
+  { at = 0.5,  color = "#20ff40" },
+  { at = 0.73, color = "#1a70ff" },
+  { at = 0.95, color = "#c020ff" },
+]
+cycle.trigger = "beat"
+cycle.style = "rainbow"
+cycle.step_degrees = 45
+cycle.glide_ms = 80
+cycle.target = "all"

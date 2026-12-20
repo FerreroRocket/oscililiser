@@ -1,0 +1,20 @@
+# Blue in the centre fading to purple at the edges; the hue turns 60° on every drop; strong kicks light blue.
+# Preview: osc-lab render <track> --at 60 --out f.png --preset docs/presets/ice.toml
+[color]
+preset = "ice"
+
+[color.presets.ice]
+base = "prodigy"
+elements.lasers = "#ff40c0"
+scope.mode = "radial"                    # centre -> edges
+scope.stops = [{ at = 0.0, color = "#1060ff" }, { at = 0.3, color = "#2050ff" }, { at = 0.8, color = "#a020ff" }]
+cycle.trigger = "drop"                   # every drop...
+cycle.style = "rainbow"                  # ...rotates the hue
+cycle.step_degrees = 60
+
+[[color.presets.ice.sounds]]
+sound = "kick"
+min_strength = 0.7
+color = "#88ccff"                        # strong quick bass hits: light blue
+target = "both"
+hold_ms = 150

@@ -1,0 +1,10 @@
+# One preset's body (the file name is its name): strong kicks turn their effects and the scope light blue.
+base = "prodigy"
+
+[[sounds]]
+sound = "kick"
+min_strength = 0.7
+color = "#88ccff"
+target = "both"
+hold_ms = 120
+mix = 0.85
