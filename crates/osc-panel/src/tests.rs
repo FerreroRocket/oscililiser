@@ -29,7 +29,9 @@ fn frames(panel: &mut Panel, n: usize) {
             time: Some(i as f64 / 60.0),
             ..Default::default()
         };
-        let _ = ctx.run_ui(raw, |ui| panel.ui(ui));
+        let mut out = ctx.run_ui(raw, |ui| panel.ui(ui));
+        // Nothing uploads the textures here; epaint debug-asserts on dropping unapplied deltas.
+        out.textures_delta.clear();
     }
 }
 
