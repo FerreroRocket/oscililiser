@@ -667,7 +667,7 @@ impl App {
             .nth(self.config.display.monitor)
             .or_else(|| event_loop.primary_monitor());
         let fullscreen = (self.config.display.mode == osc_core::config::DisplayMode::Fullscreen)
-            .then(|| Fullscreen::Borderless(monitor));
+            .then_some(Fullscreen::Borderless(monitor));
         let window = Arc::new(
             event_loop.create_window(
                 Window::default_attributes()

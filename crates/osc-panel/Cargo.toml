@@ -11,3 +11,6 @@ publish.workspace = true
 osc-core = { path = "../osc-core" }
 osc-settings = { path = "../osc-settings" }
 anyhow.workspace = true
+
+[lints]
+workspace = true
