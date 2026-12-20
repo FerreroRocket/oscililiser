@@ -1,26 +1,47 @@
 //! Phase 11: the control panel. A Windows 98 window frame with a black-and-green CRT inside.
 //!
 //! **Simple tab** (the everyday settings, one click away):
-//! - photosensitivity / strobe filter
-//! - display mode (fullscreen / edge / window)
-//! - palette
-//! - sync-out (enable, devices, delay)
-//! - latency nudge
-//! - overall intensity
-//! - a few friendly "sensitivity" sliders mapped onto advanced keys
+//! - photosensitivity / strobe filter (can only be made safer here)
+//! - display mode (fullscreen / edge / window), edge thickness and cap, monitor, palette
+//! - capture device, sync-out (enable, device, delay), latency nudge
+//! - friendly "feel" sliders mapped onto advanced keys ([`model::Feel`])
+//! - start / stop / restart the visualiser
 //!
 //! **Advanced tab:** every key from [`osc_settings::schema`], grouped by section, with help text, search,
 //! a per-key reset and a "changed" marker.
 //!
-//! Edits are validated by [`osc_settings::Store::set`], saved, and picked up live by the visualiser.
-//! Restart-only keys offer a restart through [`osc_settings::Host`].
+//! Edits are validated by [`osc_settings::Store::set`], saved (debounced), and picked up live by the
+//! visualiser. Restart-only keys offer a restart through [`osc_settings::Host`].
+//!
+//! The UI talks to a [`backend::Settings`] trait, implemented for the real `Store` and for
+//! [`mock::MockStore`] (tests, screenshots: `cargo run --release -p osc-panel --example screenshots`).
 
 #![forbid(unsafe_code)]
 
+mod about;
+mod advanced;
+pub mod app;
+pub mod backend;
+mod gpu;
+#[doc(hidden)]
+pub mod mock;
+pub mod model;
+#[doc(hidden)]
+pub mod offscreen;
+mod simple;
+pub mod theme;
+mod window;
+
 use osc_settings::{Host, Store};
+
+pub use app::{Panel, Tab};
 
 /// Open the panel window and run until it is closed. Owns its own winit event loop.
 pub fn run(store: Store, host: Box<dyn Host>) -> anyhow::Result<()> {
-    let _ = (store, host);
-    todo!("Phase 11 panel agent")
+    run_with(Box::new(store), host)
+}
+
+/// [`run`] over any settings backend (e.g. [`mock::MockStore`]).
+pub fn run_with(settings: Box<dyn backend::Settings>, host: Box<dyn Host>) -> anyhow::Result<()> {
+    window::run(Panel::new(settings, host))
 }
