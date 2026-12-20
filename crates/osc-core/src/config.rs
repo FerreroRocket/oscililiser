@@ -1047,7 +1047,7 @@ pub struct StageRenderConfig {
     pub forward_scatter: f32,
     /// Laser beam core diameter. Millimetres.
     pub laser_width_mm: f32,
-    /// Share of the stage light that feeds the bloom (glow, halation). 0..2.
+    /// Share of the hot parts of the stage light (lenses, laser cores) that feeds the bloom (glow, halation). 0..2.
     pub bloom: f32,
     /// Frame rate the `auto` quality tier aims to hold. Frames per second.
     pub auto_target_fps: f32,
@@ -1062,10 +1062,10 @@ impl Default for StageRenderConfig {
             glare: 1.0,
             spill: 1.0,
             sparkle: 1.0,
-            haze_contrast: 0.8,
-            forward_scatter: 0.55,
+            haze_contrast: 0.9,
+            forward_scatter: 0.45,
             laser_width_mm: 3.0,
-            bloom: 0.4,
+            bloom: 0.6,
             auto_target_fps: 60.0,
         }
     }

@@ -246,6 +246,8 @@ pub struct StageUniform {
     pub look: [f32; 4],
     /// haze contrast, edge (1/0), stage target height px, unused.
     pub misc: [f32; 4],
+    /// Fine-wisp noise offset (fastest drift), w unused.
+    pub off3: [f32; 4],
 }
 
 /// Mirror of `Cone` in stage.wgsl: a moving head or wash.
@@ -504,24 +506,23 @@ impl StagePack {
             f64::from(hz.drift[2]),
         ];
         let tile = f64::from(NOISE_TILE_M);
-        // Two layers: the billows drift with the air; the detail drifts faster and the other way a little,
-        // so the structure churns instead of sliding past as one rigid texture.
-        let off1 = wrap3(
-            [
-                -drift[0] * time + seed,
-                -drift[1] * time + seed * 0.7,
-                -drift[2] * time + 0.05 * time,
-            ],
-            tile,
-        );
-        let off2 = wrap3(
-            [
-                -drift[0] * time * 1.9 + 0.031 * time + seed * 1.3,
-                -drift[1] * time * 1.4 - 0.043 * time,
-                -drift[2] * time * 1.6 + 0.027 * time + seed,
-            ],
-            tile,
-        );
+        // Three octaves drifting at different speeds and slightly different headings: the large patches
+        // ride the air, the billows roll faster, the wisps faster still, so fog visibly rolls through a beam
+        // instead of sliding past as one rigid texture. Offsets are in noise-lookup space (the shader scales
+        // world positions by each octave's frequency), so `speed` is in multiples of the drift.
+        let layer = |speed: f64, freq: f64, swirl: [f64; 3], s: f64| {
+            wrap3(
+                [
+                    (-drift[0] * speed + swirl[0]) * time * freq + seed * s,
+                    (-drift[1] * speed + swirl[1]) * time * freq + seed * s * 0.7,
+                    (-drift[2] * speed + swirl[2]) * time * freq + seed * s * 1.3,
+                ],
+                tile,
+            )
+        };
+        let off1 = layer(1.0, 1.0, [0.0, 0.0, 0.02], 1.0);
+        let off2 = layer(1.8, 3.0, [0.03, 0.05, -0.04], 1.7);
+        let off3 = layer(3.0, 7.0, [-0.06, 0.08, 0.05], 2.3);
 
         let g = |x: f32| if x.is_finite() { x.max(0.0) } else { 0.0 };
         let mut u = StageUniform {
@@ -572,6 +573,7 @@ impl StagePack {
                 target_height.max(1) as f32,
                 0.0,
             ],
+            off3,
         };
         u.off1[3] = self.cones.len() as f32;
         u.off2[3] = self.rays.len() as f32;

@@ -117,7 +117,10 @@ impl FrameUniform {
             encode_srgb: if encode_srgb { 1.0 } else { 0.0 },
             strobe_level: scene.strobe.level.clamp(0.0, 1.0),
             edge_overlay: if edge_overlay { 1.0 } else { 0.0 },
-            stage_bloom: if stage_bloom.is_finite() {
+            // Edge overlay: no stage glow (it would tint the band evenly); beams only.
+            stage_bloom: if edge_overlay {
+                0.0
+            } else if stage_bloom.is_finite() {
                 stage_bloom.clamp(0.0, 2.0)
             } else {
                 0.5

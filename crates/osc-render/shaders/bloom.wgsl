@@ -12,7 +12,13 @@
 // so bloom takes the beams; later passes bind black to t1 and t5).
 fn src(uv: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(t0, smp, uv, 0.0).rgb + textureSampleLevel(t1, smp, uv, 0.0).rgb
-        + textureSampleLevel(t5, smp, unwarp(uv), 0.0).rgb * F.stage_bloom;
+        + stage_glow(textureSampleLevel(t5, smp, unwarp(uv), 0.0).rgb);
+}
+
+// Only the hot parts of the stage light (lenses, laser cores, beams near the lens) feed the bloom: dim
+// haze glow spread over the wide halation levels would lay a grey veil over the whole scope.
+fn stage_glow(c: vec3<f32>) -> vec3<f32> {
+    return c * F.stage_bloom * smoothstep(0.6, 2.5, max3(c));
 }
 
 // crt.wgsl samples the bloom through the glass curvature, but draws the stage light flat (it is in front

@@ -94,7 +94,9 @@ fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
     c *= pow(v, F.vignette * 0.55);
     let n = hash12(in.pos.xy + fract(F.time * 7.31) * 517.0) - 0.5;
     c += (c + F.background.rgb) * n * F.grain * 2.0;
-    c = c * screen + stage;
+    // Edge overlay: the stage light is composited separately below (beams only, fading towards the centre).
+    let stage_main = select(stage, vec3(0.0), F.edge_overlay > 0.5);
+    c = c * screen + stage_main;
 
     // --- tonemap: hue-preserving 1 - e^-x on the brightest channel (per-channel curves would
     // clip green first and turn the phosphor mint), then overdriven spots bleed toward white.
@@ -126,9 +128,20 @@ fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
         // Same geometry as the edge-only strobe mask above (the FlashLimiter assumes ≈0.25 of the screen).
                 // Opacity follows brightness, so dark glass is see-through and only light covers the desktop:
         // glow over your windows rather than a black frame. (alpha ≥ every colour channel: premultiplied.)
-        let band = smoothstep(0.86, 0.94, max(abs(p.x), abs(p.y)));
-        let a = band * clamp(2.0 * max3(t), 0.0, 1.0);
-        return vec4(t * band, max(a, max3(t * band)));
+        let e = max(abs(p.x), abs(p.y));
+        let band = smoothstep(0.86, 0.94, e);
+        // Stage beams reach a little further in than the band and fade out towards the centre. Only light
+        // is drawn: no glass, no haze veil, nothing where there is no beam (alpha follows brightness).
+        let sx = max(stage, vec3(0.0)) * F.exposure;
+        let speak = max3(sx);
+        var ts = sx * ((1.0 - exp(-speak)) / max(speak, 1e-6));
+        if (F.encode_srgb > 0.5) {
+            ts = srgb_encode(ts);
+        }
+        let reach = smoothstep(0.55, 0.9, e);
+        let col = min(t * band + ts * reach, vec3(1.0));
+        let a = max(band * clamp(2.0 * max3(t), 0.0, 1.0), reach * clamp(2.0 * max3(ts), 0.0, 1.0));
+        return vec4(col, max(a, max3(col)));
     }
     return vec4(t, 1.0);
 }

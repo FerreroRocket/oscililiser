@@ -20,6 +20,7 @@ struct Stage {
     gains: vec4<f32>,      // beam, laser, lens, spill
     look: vec4<f32>,       // glare, sparkle, HG g, laser core radius (m)
     misc: vec4<f32>,       // haze contrast, edge, target height px, -
+    off3: vec4<f32>,       // wisp noise offset (lookup space)
 };
 
 struct Cone {
@@ -58,19 +59,21 @@ fn ign(p: vec2<f32>) -> f32 {
 // Haze density at a world point: billows (domain-warped fBm drifting with the air), denser near the
 // floor, a turbulent puff on top, faded out at the near end of the volume.
 fn haze_at(p: vec3<f32>) -> f32 {
-    // Large patches (~1.5 m) drifting with the air, domain-warping the billows (~0.4 m) and the fine
-    // wisps (~0.15 m), which drift faster: the structure churns rather than sliding past as one block.
+    // Three octaves, each drifting at its own speed (offsets from stage.rs, in lookup space):
+    // patches (~1.5 m) ride the air and domain-warp the billows (~0.5 m) and the wisps (~0.2 m).
     let n1 = textureSampleLevel(noise_t, noise_s, (p + S.off1.xyz) * (1.0 / NOISE_TILE), 0.0);
-    let warp = (n1.gba - vec3(0.5)) * 1.2;
-    let n2 = textureSampleLevel(noise_t, noise_s, (p * 3.0 + S.off1.zxy * 2.0 + warp) * (1.0 / NOISE_TILE), 0.0);
-    let n3 = textureSampleLevel(noise_t, noise_s, (p * 7.0 + S.off2.xyz + warp * 2.0) * (1.0 / NOISE_TILE), 0.0).r;
-    let billow = n2.r * 0.55 + n3 * 0.3 + n1.r * 0.3 - 0.075;
-    let structured = smoothstep(0.3, 0.8, billow);
-    var d = mix(0.5, structured * structured * 3.0, S.misc.x);
+    let warp = (n1.gba - vec3(0.5)) * 1.4;
+    let n2 = textureSampleLevel(noise_t, noise_s, (p * 3.0 + S.off2.xyz + warp) * (1.0 / NOISE_TILE), 0.0);
+    let n3 = textureSampleLevel(noise_t, noise_s, (p * 7.0 + S.off3.xyz + warp * 2.0) * (1.0 / NOISE_TILE), 0.0).r;
+    // The fBm is concentrated around 0.5: stretch it, then threshold into clumps and voids.
+    let billow = (n1.r - 0.5) * 0.9 + (n2.r - 0.5) * 1.3 + (n3 - 0.5) * 0.6;
+    let clump = smoothstep(-0.28, 0.32, billow);
+    let structured = 0.04 + 3.4 * clump * clump * clump;
+    var d = mix(1.0, structured, S.misc.x);
     d *= 1.0 + 0.35 * clamp(-p.y * 0.6, 0.0, 1.0);
     // The puff: a dense, turbulent cloud rolling out at floor level.
     let puff = S.haze.y * (0.3 + 3.0 * smoothstep(0.4, 0.85, n2.g * 0.6 + n3 * 0.5)) * (1.0 - 0.5 * clamp(p.y, 0.0, 1.0));
-    let fade = smoothstep(NEAR_Z, NEAR_Z + 0.8, p.z);
+    let fade = smoothstep(NEAR_Z, NEAR_Z + 1.3, p.z);
     return (S.haze.x * d + puff) * fade;
 }
 
@@ -282,7 +285,7 @@ fn laser_light(r: Ray, ro: vec3<f32>, rd: vec3<f32>, t_end: f32, pix: f32,
 fn fs_stage(in: FsIn) -> @location(0) vec4<f32> {
     let ndc = vec2(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
     // Edge mode: only the frame band is shown (crt.wgsl masks it); don't spend time inside.
-    if (S.misc.y > 0.5 && max(abs(ndc.x), abs(ndc.y)) < 0.8) {
+    if (S.misc.y > 0.5 && max(abs(ndc.x), abs(ndc.y)) < 0.5) {
         return vec4(0.0);
     }
     let th = S.cam_pos.w;

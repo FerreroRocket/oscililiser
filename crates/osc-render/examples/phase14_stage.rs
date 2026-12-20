@@ -109,24 +109,108 @@ fn rig_with(fixtures: &[Fixture], density: f32, puff: f32) -> RigState {
     rig
 }
 
-/// (a) six moving heads on a truss just inside the top of the frame, fanned out, panning slowly.
+/// (a) a club truss in perspective: five heads on the back truss (z = −0.5, lenses just inside the top of
+/// the frame) and two on a forward pipe (z = −1.5), aimed at varied depths: some down onto the glass, some
+/// out over the floor towards the viewer (foreshortened, widening, brighter near you), crossing in depth.
+/// All pan slowly with phase offsets.
 fn truss(t: f64, sweep_eye: bool) -> RigState {
+    let t = t as f32;
+    let cool = [0.65, 0.82, 1.0];
+    let blue = [0.25, 0.45, 1.0];
+    let magenta = [1.0, 0.2, 0.85];
+    let amber = [1.0, 0.6, 0.2];
+    // (position, base aim, colour, beam angle, softness, pan depth, pan rate)
+    #[allow(clippy::type_complexity)]
+    let spec: [(Vec3, Vec3, [f32; 3], f32, f32, f32, f32); 7] = [
+        // back truss, left to right
+        (
+            [-1.7, 0.9, -0.5],
+            [0.45, -0.75, -1.0],
+            cool,
+            0.16,
+            0.35,
+            0.25,
+            0.55,
+        ),
+        (
+            [-0.85, 0.9, -0.5],
+            [0.15, -1.0, 0.22],
+            magenta,
+            0.11,
+            0.25,
+            0.2,
+            0.7,
+        ),
+        (
+            [0.0, 0.9, -0.5],
+            [0.0, -0.55, -1.0],
+            cool,
+            0.22,
+            0.5,
+            0.18,
+            0.45,
+        ),
+        (
+            [0.85, 0.9, -0.5],
+            [-0.65, -1.0, -0.35],
+            blue,
+            0.08,
+            0.15,
+            0.3,
+            0.8,
+        ),
+        (
+            [1.7, 0.9, -0.5],
+            [-0.45, -0.75, -1.0],
+            cool,
+            0.16,
+            0.35,
+            0.25,
+            0.6,
+        ),
+        // forward pipe: cross back towards the screen, through the other beams
+        (
+            [-1.15, 0.72, -1.5],
+            [0.75, -1.0, 0.45],
+            amber,
+            0.1,
+            0.2,
+            0.22,
+            0.65,
+        ),
+        (
+            [1.15, 0.72, -1.5],
+            [-0.75, -1.0, 0.5],
+            magenta,
+            0.1,
+            0.2,
+            0.22,
+            0.5,
+        ),
+    ];
     let mut f = Vec::new();
-    let cols = [[0.6, 0.8, 1.0], [1.0, 0.2, 0.85], [0.6, 0.8, 1.0]];
-    for i in 0..6 {
-        let x = -1.75 + 0.7 * i as f32;
-        let s = i as f32 / 5.0 - 0.5; // -0.5..0.5
-        let pan = s * 0.7 + 0.22 * (t as f32 * 0.6 + i as f32 * 0.5).sin();
-        let fwd = 0.45 + 0.2 * (t as f32 * 0.8 + i as f32 * 0.9).cos();
-        // Aim down and out over the audience (−z), fanning in x.
-        let mut dir = [pan.sin(), -1.0, -fwd];
+    for (i, (pos, aim, col, angle, soft, depth, rate)) in spec.into_iter().enumerate() {
+        let ph = i as f32 * 1.3;
+        let pan = depth * (t * rate + ph).sin();
+        let tilt = 0.12 * (t * rate * 0.7 + ph * 0.6).cos();
+        let (s, c) = pan.sin_cos();
+        // Pan about the vertical axis, tilt by nudging y.
+        let mut dir = [
+            aim[0] * c - aim[2] * s,
+            aim[1] + tilt,
+            aim[0] * s + aim[2] * c,
+        ];
         if sweep_eye && i == 2 {
-            // This one tilts up through the viewer's eye and back (glare test).
-            let k = ((t as f32 - 2.0) / 1.75).clamp(0.0, 1.0);
-            let up = -1.0 + 1.25 * (k * std::f32::consts::PI).sin();
-            dir = [0.05 + 0.25 * (k - 0.5), up, -1.6];
+            // The centre head tilts up through the viewer's eye and back (glare test).
+            let k = ((t - 2.0) / 1.75).clamp(0.0, 1.0);
+            dir = [0.0, -0.55 + 0.75 * (k * std::f32::consts::PI).sin(), -1.0];
         }
-        f.push(head(i as u8, [x, 0.98, -0.6], dir, cols[i % 3], 0.05, 0.12));
+        // Beams aimed at the viewer forward-scatter hard: run the wide ones lower, as an LD would.
+        let towards_viewer =
+            (-dir[2] / (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt()).max(0.0);
+        let mut fx = head(i as u8, pos, dir, col, angle, soft);
+        fx.intensity = 1.0 - 0.6 * towards_viewer * (angle / 0.22).min(1.0);
+        f.push(fx);
     }
     rig_with(&f, 0.4, 0.0)
 }
@@ -269,16 +353,28 @@ fn save(path: &Path, px: &[u8], w: u32, h: u32) {
     enc.write_header().unwrap().write_image_data(px).unwrap();
 }
 
-/// Premultiplied overlay over a grey desktop with a lighter "window", for viewing edge mode.
-fn over_desktop(px: &[u8], w: u32) -> Vec<u8> {
+/// Premultiplied overlay over a fake desktop (dark blue wallpaper, a white window, a taskbar), for viewing
+/// edge mode: any veil over the desktop shows at once on the white window.
+fn over_desktop(px: &[u8], w: u32, h: u32) -> Vec<u8> {
     px.chunks(4)
         .enumerate()
         .flat_map(|(i, p)| {
             let (x, y) = (i as u32 % w, i as u32 / w);
-            let bg: u8 = if (x / 40 + y / 40) % 2 == 0 { 120 } else { 140 };
+            let window = x > w / 5 && x < w * 3 / 5 && y > h / 6 && y < h * 2 / 3;
+            let title = window && y < h / 6 + 22;
+            let taskbar = y > h - 26;
+            let bg: [u8; 3] = if title {
+                [60, 90, 160]
+            } else if window {
+                [235, 235, 232]
+            } else if taskbar {
+                [30, 30, 34]
+            } else {
+                [18, 40, 78]
+            };
             let a = 1.0 - f32::from(p[3]) / 255.0;
-            let c = |v: u8| (f32::from(v) + f32::from(bg) * a).min(255.0) as u8;
-            [c(p[0]), c(p[1]), c(p[2]), 255]
+            let c = |v: u8, b: u8| (f32::from(v) + f32::from(b) * a).min(255.0) as u8;
+            [c(p[0], bg[0]), c(p[1], bg[1]), c(p[2], bg[2]), 255]
         })
         .collect()
 }
@@ -308,9 +404,16 @@ fn main() {
         vec!["truss", "fans", "tunnel", "wash", "motion", "edge"]
     };
     let knobs = FakePlayerConfig::embedded();
-    let cfg: Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
+    let mut cfg: Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
+    // Look-dev override: PHASE14_BLOOM=<share of stage light into bloom>.
+    if let Some(b) = std::env::var("PHASE14_BLOOM")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        cfg.render.stage.bloom = b;
+    }
     for name in names {
-        let edge = name == "edge";
+        let edge = name == "edge" || name == "edgeoff";
         let mut director = Director::new(&cfg);
         if edge {
             let mut c = director.controls();
@@ -355,13 +458,17 @@ fn main() {
                 t,
             );
             if edge {
-                scene.rig.master = cfg.show.edge_intensity;
+                scene.rig.master = if name == "edgeoff" {
+                    0.0
+                } else {
+                    cfg.show.edge_intensity
+                };
             }
             let t0 = Instant::now();
             let mut px = off.frame(&scene, &wave);
             let ms = t0.elapsed().as_secs_f32() * 1000.0;
             if edge {
-                px = over_desktop(&px, w);
+                px = over_desktop(&px, w, h);
             }
             let file = if captures.len() > 1 {
                 out.join(format!("{name}_{k:03}.png"))

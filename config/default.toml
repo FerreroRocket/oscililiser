@@ -466,10 +466,10 @@ lens_gain = 1.0                # the fixtures' lenses
 glare = 1.0                    # glare around a lens or laser aperture pointing at the viewer
 spill = 1.0                    # light spilled onto the screen where beams hit it
 sparkle = 1.0                  # laser sparkle where the haze is densest
-haze_contrast = 0.8            # 0 = uniform glow, 1 = strongly billowing haze
-forward_scatter = 0.55         # Henyey-Greenstein g, 0..0.9: beams aimed at you look brighter
+haze_contrast = 0.9            # 0 = uniform glow, 1 = strongly billowing haze
+forward_scatter = 0.45         # Henyey-Greenstein g, 0..0.9: beams aimed at you look brighter
 laser_width_mm = 3.0           # laser beam core diameter
-bloom = 0.4                    # share of the stage light that feeds the bloom and halation, 0..2
+bloom = 0.6                    # share of the hot parts of the stage light (lenses, laser cores) that feeds the bloom, 0..2
 auto_target_fps = 60.0         # the frame rate quality = "auto" tries to hold
 
 # --------------------------------------------------------------------------------------- display

@@ -33,24 +33,36 @@ clipped to the haze slab z ∈ [-3, 0] (the screen at z = 0 is opaque) and gathe
   fine noise channel adds **sparkle** where the haze is dense. The aperture is a bright point that flares when a
   ray points within ~1.3° of the eye. Beams that end on the screen burn a dot there.
 - **Haze**: a 64³ RGBA8 tiling value-noise fBm volume, generated once on the CPU (`stage::noise_volume`). Density
-  = 3 lookups: large patches (~1.5 m) drifting with `haze.drift`, which domain-warp the billows (~0.4 m) and the
-  fine wisps (~0.15 m). The wisps drift faster and on another heading, so the haze churns rather than sliding as
-  one block. `haze_contrast` mixes from a uniform glow to strong structure. The haze is slightly denser low down.
-  `haze.puff` adds a dense turbulent cloud, mostly at floor level. `haze.seed` offsets the field. It fades out
-  over the last 0.8 m towards the viewer.
+  = 3 lookups, **three octaves each drifting at its own speed**: patches (~1.5 m) at 1× `haze.drift`, billows
+  (~0.5 m) at 1.8×, wisps (~0.2 m) at 3×, each with a small extra swirl on its own heading. The patches also
+  domain-warp the other two. The sum is contrast-stretched and thresholded (`0.04 + 3.4·smoothstep³`) into bright
+  **clumps and near-empty voids**. Only beams scatter, so this contrast lives inside the beams and there is no
+  ambient veil. `haze_contrast` mixes from a uniform glow (0) to that structure (1). The haze is slightly denser
+  low down. `haze.puff` adds a dense turbulent cloud, mostly at floor level. `haze.seed` offsets the field. It fades
+  out over the 1.3 m nearest the viewer, so wide cones aimed at you don't flood the picture.
 - **Spill**: where the camera ray reaches the screen (z = 0) inside a cone, the cone's irradiance lights the
   glass: a soft hotspot.
 - `rig.master` scales everything.
 
 **Composition (HDR, before tone mapping).** `crt.wgsl` samples the stage target bilinearly at the *unwarped* uv and
 adds it after scanlines/mask/vignette. The light is in front of the glass, so it isn't curved or scanlined, and
-it continues over the bezel. The bloom's first downsample also takes the stage light (× `[render.stage] bloom`),
-sampled through the inverse of the CRT's barrel warp so its glow lines up with the flat beams. So bloom, halation
-and the post haze take the beams. The strobe stays on top, as before.
+it continues over the bezel. The bloom's first downsample also takes the **hot parts** of the stage light
+(`× bloom × smoothstep(0.6, 2.5, peak)`: lenses, laser cores, beams near the lens), sampled through the inverse of
+the CRT's barrel warp so its glow lines up with the flat beams. Dim haze light is kept out of the bloom: through
+the wide halation levels it laid a grey veil over the whole scope (measured: background 48 → 13 with it removed).
+The strobe stays on top, as before.
 
-**Edge mode.** The overlay's band mask in `crt.wgsl` applies to the stage light like everything else. The stage
-shader skips the interior (|ndc| < 0.8) in edge mode, so it costs ~1/3. The level is `rig.master`, which the
-desk/Director sets to `show.edge_intensity` (0.45) in edge mode (the preview does this).
+**Edge mode.** The stage light is composited separately from the scope band:
+- It is tone-mapped on its own and faded in by `smoothstep(0.55, 0.9, |ndc|∞)`, so beams reach a little further in
+  than the 0.86–0.94 band and fade out towards the centre.
+- Alpha follows the beams' own brightness, so there is no glass, no veil and no tint where there is no beam.
+- The stage glow is not fed to the bloom.
+- The stage shader skips |ndc| < 0.5.
+
+Verified on `f_edge.jpg`, over a fake desktop (dark wallpaper and a white window): 0 of 8160 sampled pixels in the
+central half differ from the desktop. The level is `rig.master`, which the desk/Director sets to
+`show.edge_intensity` (0.45) in edge mode (the preview does this). The faint lighter strip along the very edge is the
+pre-existing scope band.
 
 ## Quality tiers
 | tier | stage target | steps / cone | laser rays (budget) |
@@ -111,8 +123,8 @@ policy stays with the FlashLimiter/Director (14D).
   `cap_master`. Ideally the FlashLimiter also counts `report.mean` as background, so a strobe on top of a blinding
   beam stays within `max_luminance_change` in total. That last part is a FlashLimiter change, so it is outside 14A.
 
-Measured on the previews (Medium, before any cap): truss 0.009 mean / 0 % bright; laser fans 0.076 / 5.6 %;
-motion with a head sweeping through the eye ≤ 0.019 / 1 %; edge 0.002.
+Measured on the previews (Medium, before any cap): truss 0.073 mean / 4.4 % bright; laser fans 0.072 / 5.6 %;
+tunnel 0.027 / 1.3 %; wash 0.068 / 1.7 %; motion with a head sweeping through the eye ≤ 0.080 / 4.5 %; edge 0.028.
 
 ## Knobs (`[render.stage]` in config/default.toml)
 | key | default | effect |
@@ -123,10 +135,10 @@ motion with a head sweeping through the eye ≤ 0.019 / 1 %; edge 0.002.
 | `glare` | 1.0 | glare and star when a fixture aims at the viewer |
 | `spill` | 1.0 | hotspots on the glass |
 | `sparkle` | 1.0 | laser twinkle in dense haze |
-| `haze_contrast` | 0.8 | 0 uniform glow … 1 strong billows |
-| `forward_scatter` | 0.55 | HG g: how much brighter beams aimed at you look |
+| `haze_contrast` | 0.9 | 0 uniform glow … 1 strong clumps and voids inside the beams |
+| `forward_scatter` | 0.45 | HG g: how much brighter beams aimed at you look |
 | `laser_width_mm` | 3.0 | laser core diameter |
-| `bloom` | 0.4 | share of the stage light that feeds bloom/halation (higher = more glow, less scope contrast) |
+| `bloom` | 0.6 | share of the *hot* stage light (lenses, laser cores) that feeds bloom/halation |
 | `auto_target_fps` | 60 | the frame rate `auto` holds |
 
 Per-frame inputs come from the rig: `haze.density`, `haze.puff`, `haze.drift`, `haze.seed`, `master`, and per
@@ -134,9 +146,16 @@ fixture `intensity`, `color`, `beam_angle`, `softness`. Shader calibration const
 `LENS_K`, `SPILL_K`) sit at the top of stage.wgsl, which hot-reloads in debug builds.
 
 ## Notes for the desk (14B/14D)
-- With the default camera, which frames exactly the screen, the frame's top edge at z = −0.5 is y ≈ 1.07. **A
-  truss at y = 1.4 is out of frame**: you see beams but no lenses. The previews use y = 0.98, z = −0.6, where the
-  lenses hang along the top of the picture. Floor fixtures at y ≈ −1.0 are just inside the bottom.
+- With the default camera, which frames exactly the screen, the top of the frame is y ≈ 0.267·(z + 4.5): 1.07 at
+  z = −0.5 and 0.8 at z = −1.5. **A truss at y = 1.4 is out of frame**: you see beams but no lenses. The preview
+  rig puts a back truss at (y 0.9, z −0.5) and a forward pipe at (y 0.72, z −1.5), which gives parallax.
+- Depth reads when aims vary in z. Some beams should go down onto the glass (spill), some out over the floor
+  towards the viewer (they widen and foreshorten), and the forward pipe can cross back through the others. Wide
+  beams aimed at the viewer scatter forward strongly, so run them at a lower dimmer (the preview uses
+  1 − 0.6·towards·width).
+- **Camera: unchanged on purpose.** The CRT picture always fills the output, so an elevated or tilted camera would
+  make the z = 0 plane (where spill and laser dots land) disagree with the scope backdrop. Depth comes from the
+  rig instead. A camera move needs the scope re-projected first (a later phase).
 - Beams aimed hard towards the audience (−z) leave the frame quickly. Fans "over the audience" need ~0.3–0.5 of
   upward tilt to cross the picture.
 - Avoid moving the camera off the default unless the scope backdrop is also re-projected: the CRT picture always
@@ -147,12 +166,12 @@ fixture `intensity`, `color`, `beam_angle`, `softness`. Shader calibration const
 
 | file | what |
 |---|---|
-| `a_truss.jpg` | 6 moving heads on a truss, fanned and panning, medium haze |
+| `a_truss.jpg` | 5 heads on a back truss + 2 on a forward pipe, aimed at varied depths and crossing, medium haze |
 | `b_fans.jpg` | green floor laser fans sweeping over the audience |
 | `c_tunnel.jpg` | laser tunnel aimed just off the camera |
 | `d_wash.jpg` | two wide washes (magenta, amber), two hard white beams, a fog puff |
 | `e_motion_0..7.jpg`, `e_motion_sheet.jpg` | 8 frames, 0.25 s apart: panning, one head sweeping through the eye, haze drift |
-| `f_edge.jpg` | the truss in edge mode at master 0.45, over a checker "desktop" |
+| `f_edge.jpg` | the truss in edge mode at master 0.45, over a fake desktop (wallpaper + white window) |
 | `tiers.jpg` | fans at Medium, Low, High; the truss at High |
 | `motion.mp4` | 3 s at 24 fps of the motion rig |
 
