@@ -1,6 +1,7 @@
 //! The panel's view of the settings: a small trait over [`osc_settings::Store`] so the UI can be
 //! driven by the real store in the app and by [`crate::mock::MockStore`] in tests and screenshots.
 
+use osc_core::color::ColorPreset;
 use osc_settings::{Setting, Store};
 
 /// Everything the panel needs from a settings store.
@@ -21,6 +22,20 @@ pub trait Settings {
     fn save(&self) -> Result<(), String>;
     /// Where the overrides are saved, for the status bar.
     fn location(&self) -> String;
+
+    // Phase 13: custom colour presets (`color.presets.<name>`, outside the schema).
+    /// Custom preset names, sorted.
+    fn presets(&self) -> Vec<String>;
+    /// One custom preset.
+    fn preset(&self, name: &str) -> Option<ColorPreset>;
+    /// Create or replace a preset (validated; on error nothing changes).
+    fn set_preset(&mut self, name: &str, preset: &ColorPreset) -> Result<(), String>;
+    /// Rename (the active-preset key follows).
+    fn rename_preset(&mut self, from: &str, to: &str) -> Result<(), String>;
+    /// Copy under a new name.
+    fn duplicate_preset(&mut self, from: &str, to: &str) -> Result<(), String>;
+    /// Delete (deleting the active one goes back to the built-in palette).
+    fn delete_preset(&mut self, name: &str) -> Result<(), String>;
 }
 
 impl Settings for Store {
@@ -47,6 +62,24 @@ impl Settings for Store {
     }
     fn location(&self) -> String {
         self.path().display().to_string()
+    }
+    fn presets(&self) -> Vec<String> {
+        Store::presets(self)
+    }
+    fn preset(&self, name: &str) -> Option<ColorPreset> {
+        Store::preset(self, name)
+    }
+    fn set_preset(&mut self, name: &str, preset: &ColorPreset) -> Result<(), String> {
+        Store::set_preset(self, name, preset)
+    }
+    fn rename_preset(&mut self, from: &str, to: &str) -> Result<(), String> {
+        Store::rename_preset(self, from, to)
+    }
+    fn duplicate_preset(&mut self, from: &str, to: &str) -> Result<(), String> {
+        Store::duplicate_preset(self, from, to)
+    }
+    fn delete_preset(&mut self, name: &str) -> Result<(), String> {
+        Store::delete_preset(self, name)
     }
 }
 

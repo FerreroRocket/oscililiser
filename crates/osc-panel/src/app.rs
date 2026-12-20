@@ -16,6 +16,7 @@ pub const IDLE_REPAINT: Duration = Duration::from_millis(500);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Simple,
+    Colours,
     Advanced,
     About,
 }
@@ -53,6 +54,8 @@ pub struct Panel {
     pub(crate) devices: (Vec<String>, Vec<String>),
     pub(crate) status: HostStatus,
     pub window: WindowRequests,
+    /// Phase 13: the Colours tab's editor state.
+    pub colors: crate::colours::ColorsState,
 }
 
 impl Panel {
@@ -77,11 +80,17 @@ impl Panel {
             devices,
             status,
             window: WindowRequests::default(),
+            colors: Default::default(),
         }
     }
 
     pub fn settings(&self) -> &dyn Settings {
         self.settings.as_ref()
+    }
+
+    /// Direct access to the store (screenshots, tests). Bypasses the panel's bookkeeping.
+    pub fn settings_mut(&mut self) -> &mut dyn Settings {
+        self.settings.as_mut()
     }
 
     /// Set one key from any editor. Records the error inline on failure; schedules a save on success.
@@ -266,12 +275,9 @@ impl Panel {
             pos2(inner.left() + 6.0, title.bottom() + 6.0),
             pos2(inner.right() - 6.0, title.bottom() + 28.0),
         );
-        let labels = ["Simple", "Advanced", "About"];
-        let sel = match self.tab {
-            Tab::Simple => 0,
-            Tab::Advanced => 1,
-            Tab::About => 2,
-        };
+        let labels = ["Simple", "Colours", "Advanced", "About"];
+        const TABS: [Tab; 4] = [Tab::Simple, Tab::Colours, Tab::Advanced, Tab::About];
+        let sel = TABS.iter().position(|t| *t == self.tab).unwrap_or(0);
         // Page: a raised panel under the tabs.
         let mut page = Rect::from_min_max(
             pos2(tabs_rect.left(), tabs_rect.bottom()),
@@ -283,7 +289,7 @@ impl Panel {
         }
         bevel_raised(&p, page);
         if let Some(i) = tab_strip(ui, tabs_rect, &labels, sel) {
-            self.tab = [Tab::Simple, Tab::Advanced, Tab::About][i];
+            self.tab = TABS[i];
         }
         // Fix the selected tab's join with the page (no white line under it).
         let content = page.shrink2(vec2(10.0, 10.0));
@@ -295,6 +301,7 @@ impl Panel {
         child.set_clip_rect(content.expand(2.0));
         match self.tab {
             Tab::Simple => crate::simple::ui(self, &mut child),
+            Tab::Colours => crate::colours::ui(self, &mut child),
             Tab::Advanced => crate::advanced::ui(self, &mut child),
             Tab::About => crate::about::ui(self, &mut child),
         }
@@ -458,25 +465,25 @@ impl Panel {
 pub const WARN_RED: egui::Color32 = egui::Color32::from_rgb(0xb0, 0x00, 0x00);
 
 #[derive(Clone, Copy)]
-enum DialogIcon {
+pub(crate) enum DialogIcon {
     Question,
     Warning,
 }
 
-struct Dialog<'a> {
-    id: &'static str,
-    title: &'a str,
-    icon: DialogIcon,
-    heading: Option<&'a str>,
-    text: &'a str,
-    ok: &'a str,
-    cancel: &'a str,
-    default_ok: bool,
-    size: egui::Vec2,
+pub(crate) struct Dialog<'a> {
+    pub id: &'static str,
+    pub title: &'a str,
+    pub icon: DialogIcon,
+    pub heading: Option<&'a str>,
+    pub text: &'a str,
+    pub ok: &'a str,
+    pub cancel: &'a str,
+    pub default_ok: bool,
+    pub size: egui::Vec2,
 }
 
 /// A modal Win98 message box. `Some(true)` = OK, `Some(false)` = cancel / close / Esc, `None` = still open.
-fn dialog(ctx: &egui::Context, d: &Dialog) -> Option<bool> {
+pub(crate) fn dialog(ctx: &egui::Context, d: &Dialog) -> Option<bool> {
     let screen = ctx.content_rect();
     // Swallow clicks behind the dialog (it's modal), without dimming — Win98 didn't.
     egui::Area::new(egui::Id::unique(("modal-block", d.id)))

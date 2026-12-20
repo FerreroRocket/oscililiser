@@ -5,6 +5,7 @@
 
 use crate::backend::Settings;
 use osc_core::Config;
+use osc_core::color::ColorPreset;
 use osc_settings::{Host, HostStatus, Setting};
 use std::collections::BTreeMap;
 
@@ -187,6 +188,7 @@ pub struct MockStore {
     schema: Vec<Setting>,
     user: BTreeMap<String, toml::Value>,
     defaults: toml::Table,
+    presets: BTreeMap<String, ColorPreset>,
     /// How many times [`Settings::save`] was called.
     pub saves: std::cell::Cell<usize>,
 }
@@ -205,6 +207,7 @@ impl MockStore {
             defaults: osc_core::config::DEFAULT_TOML
                 .parse()
                 .expect("default.toml parses"),
+            presets: BTreeMap::new(),
             saves: std::cell::Cell::new(0),
         }
     }
@@ -215,9 +218,21 @@ impl MockStore {
     }
 
     fn layered(&self, user: &BTreeMap<String, toml::Value>) -> Result<Config, String> {
+        self.layered_with(user, &self.presets)
+    }
+
+    fn layered_with(
+        &self,
+        user: &BTreeMap<String, toml::Value>,
+        presets: &BTreeMap<String, ColorPreset>,
+    ) -> Result<Config, String> {
         let mut t = self.defaults.clone();
         for (p, v) in user {
             insert(&mut t, p, v.clone());
+        }
+        for (name, p) in presets {
+            let v = toml::Value::try_from(p).map_err(|e| e.to_string())?;
+            insert(&mut t, &format!("color.presets.{name}"), v);
         }
         let cfg: Config = toml::Value::Table(t)
             .try_into()
@@ -269,6 +284,7 @@ impl Settings for MockStore {
         self.user.remove(path);
     }
     fn reset_all(&mut self) {
+        // Like the real store: presets are kept.
         self.user.clear();
     }
     fn save(&self) -> Result<(), String> {
@@ -277,6 +293,59 @@ impl Settings for MockStore {
     }
     fn location(&self) -> String {
         "%APPDATA%\\oscililiser\\settings.toml".into()
+    }
+    fn presets(&self) -> Vec<String> {
+        self.presets.keys().cloned().collect()
+    }
+    fn preset(&self, name: &str) -> Option<ColorPreset> {
+        self.presets.get(name).cloned()
+    }
+    fn set_preset(&mut self, name: &str, preset: &ColorPreset) -> Result<(), String> {
+        if !osc_settings::valid_preset_name(name) {
+            return Err(format!(
+                "preset name {name:?}: use 1–32 letters, digits, _ or -"
+            ));
+        }
+        let mut next = self.presets.clone();
+        next.insert(name.to_string(), preset.clone());
+        self.layered_with(&self.user, &next)
+            .map_err(|e| format!("preset {name}: {e}"))?;
+        self.presets = next;
+        Ok(())
+    }
+    fn rename_preset(&mut self, from: &str, to: &str) -> Result<(), String> {
+        if from == to {
+            return Ok(());
+        }
+        let p = self.preset(from).ok_or(format!("no preset named {from}"))?;
+        if self.presets.contains_key(to) {
+            return Err(format!("a preset named {to} already exists"));
+        }
+        self.set_preset(to, &p)?;
+        self.presets.remove(from);
+        if self.get(osc_settings::ACTIVE_PRESET) == Some(toml::Value::String(from.into())) {
+            self.user.insert(
+                osc_settings::ACTIVE_PRESET.into(),
+                toml::Value::String(to.into()),
+            );
+        }
+        Ok(())
+    }
+    fn duplicate_preset(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let p = self.preset(from).ok_or(format!("no preset named {from}"))?;
+        if self.presets.contains_key(to) {
+            return Err(format!("a preset named {to} already exists"));
+        }
+        self.set_preset(to, &p)
+    }
+    fn delete_preset(&mut self, name: &str) -> Result<(), String> {
+        if self.presets.remove(name).is_none() {
+            return Err(format!("no preset named {name}"));
+        }
+        if self.get(osc_settings::ACTIVE_PRESET) == Some(toml::Value::String(name.into())) {
+            self.user.remove(osc_settings::ACTIVE_PRESET);
+        }
+        Ok(())
     }
 }
 

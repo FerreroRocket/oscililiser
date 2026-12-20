@@ -29,6 +29,7 @@ mod schema;
 pub use schema::needs_restart;
 
 use osc_core::Config;
+use osc_core::color::ColorPreset;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -85,10 +86,62 @@ pub fn changed(old: &Config, new: &Config) -> Vec<&'static Setting> {
     else {
         return Vec::new();
     };
-    schema()
+    let mut out: Vec<&'static Setting> = schema()
         .iter()
         .filter(|s| schema::lookup(&a, &s.path) != schema::lookup(&b, &s.path))
-        .collect()
+        .collect();
+    if old.color.presets != new.color.presets {
+        out.push(presets_setting());
+    }
+    out
+}
+
+/// Phase 13: the pseudo-setting `color.presets` that [`changed`] reports when any custom colour preset
+/// differs. Presets are dynamic keys (`color.presets.<name>`), so they aren't in [`schema`]; they apply live.
+pub fn presets_setting() -> &'static Setting {
+    static S: OnceLock<Setting> = OnceLock::new();
+    S.get_or_init(|| Setting {
+        path: PRESETS.to_owned(),
+        section: "color".to_owned(),
+        key: "presets".to_owned(),
+        default: toml::Value::Table(toml::Table::new()),
+        help: "Custom colour presets (made in the control panel's Colours tab).".to_owned(),
+        section_help: String::new(),
+        restart: false,
+    })
+}
+
+/// Where custom presets live in the settings file.
+pub const PRESETS: &str = "color.presets";
+/// The active-preset key (a normal schema key).
+pub const ACTIVE_PRESET: &str = "color.preset";
+
+/// Whether `name` is a valid preset name: 1–32 letters, digits, `_` and `-`.
+pub fn valid_preset_name(name: &str) -> bool {
+    (1..=32).contains(&name.chars().count())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// A preset as a TOML value, with `f32` noise removed (`0.7`, not `0.699999988079071`).
+fn preset_value(p: &ColorPreset) -> Result<toml::Value, String> {
+    fn clean(v: &mut toml::Value) {
+        match v {
+            toml::Value::Float(f) => {
+                let short = (*f as f32).to_string();
+                if let Ok(x) = short.parse::<f64>() {
+                    *f = x;
+                }
+            }
+            toml::Value::Array(a) => a.iter_mut().for_each(clean),
+            toml::Value::Table(t) => t.iter_mut().for_each(|(_, v)| clean(v)),
+            _ => {}
+        }
+    }
+    let mut v = toml::Value::try_from(p).map_err(|e| format!("preset: {e}"))?;
+    clean(&mut v);
+    Ok(v)
 }
 
 /// Deep-merge `over` into `base`: tables merge key by key, everything else is replaced whole.
@@ -372,9 +425,135 @@ impl Store {
         }
     }
 
-    /// Remove every override.
+    // ------------------------------------------------------------------ Phase 13: colour presets
+    // (Additive to the Phase 11 contract.) Presets are dynamic keys `color.presets.<name>`, outside the
+    // schema, so `Store::set` doesn't take them; these do, with the same validate-or-nothing-changes rule.
+
+    /// The user's custom preset names, sorted.
+    pub fn presets(&self) -> Vec<String> {
+        let mut v: Vec<String> = match schema::lookup(&self.user, PRESETS) {
+            Some(toml::Value::Table(t)) => t.keys().cloned().collect(),
+            _ => Vec::new(),
+        };
+        v.sort();
+        v
+    }
+
+    /// One custom preset, if it exists.
+    pub fn preset(&self, name: &str) -> Option<ColorPreset> {
+        self.config().color.presets.get(name).cloned()
+    }
+
+    /// Create or replace preset `name`. The whole layered config must still deserialise and validate;
+    /// on error nothing changes.
+    pub fn set_preset(&mut self, name: &str, preset: &ColorPreset) -> Result<(), String> {
+        if !valid_preset_name(name) {
+            return Err(format!(
+                "preset name {name:?}: use 1–32 letters, digits, _ or -"
+            ));
+        }
+        let value = preset_value(preset)?;
+        let mut user = self.user.clone();
+        insert_path(&mut user, &format!("{PRESETS}.{name}"), value);
+        layer_table(&user).map_err(|e| format!("preset {name}: {e}"))?;
+        self.user = user;
+        Ok(())
+    }
+
+    /// Rename a preset (and the active-preset key if it pointed at it).
+    pub fn rename_preset(&mut self, from: &str, to: &str) -> Result<(), String> {
+        if from == to {
+            return Ok(());
+        }
+        let p = self
+            .preset(from)
+            .ok_or_else(|| format!("no preset named {from}"))?;
+        if self.presets().iter().any(|n| n == to) {
+            return Err(format!("a preset named {to} already exists"));
+        }
+        let before = self.user.clone();
+        let r = (|| {
+            self.set_preset(to, &p)?;
+            if self.active_preset() == from {
+                self.set(ACTIVE_PRESET, toml::Value::String(to.to_owned()))?;
+            }
+            self.remove_preset_raw(from)
+        })();
+        if r.is_err() {
+            self.user = before;
+        }
+        r
+    }
+
+    /// Copy preset `from` to a new name `to`.
+    pub fn duplicate_preset(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let p = self
+            .preset(from)
+            .ok_or_else(|| format!("no preset named {from}"))?;
+        if self.presets().iter().any(|n| n == to) {
+            return Err(format!("a preset named {to} already exists"));
+        }
+        self.set_preset(to, &p)
+    }
+
+    /// Delete a preset. Deleting the active one switches back to the built-in palette (`color.preset = ""`).
+    pub fn delete_preset(&mut self, name: &str) -> Result<(), String> {
+        if !self.presets().iter().any(|n| n == name) {
+            return Err(format!("no preset named {name}"));
+        }
+        let before = self.user.clone();
+        if self.active_preset() == name {
+            remove_path(&mut self.user, ACTIVE_PRESET);
+        }
+        let r = self.remove_preset_raw(name);
+        if r.is_err() {
+            self.user = before;
+        }
+        r
+    }
+
+    /// The active preset name (`""` = built-in palette).
+    pub fn active_preset(&self) -> String {
+        match self.get(ACTIVE_PRESET) {
+            Some(toml::Value::String(s)) => s,
+            _ => String::new(),
+        }
+    }
+
+    fn remove_preset_raw(&mut self, name: &str) -> Result<(), String> {
+        let mut user = self.user.clone();
+        if let Some(toml::Value::Table(t)) = user
+            .get_mut("color")
+            .and_then(|c| c.as_table_mut())
+            .and_then(|c| c.get_mut("presets"))
+        {
+            t.remove(name);
+        }
+        // Prune `color.presets` / `color` if now empty.
+        if let Some(toml::Value::Table(c)) = user.get_mut("color") {
+            if c.get("presets")
+                .and_then(|p| p.as_table())
+                .is_some_and(|p| p.is_empty())
+            {
+                c.remove("presets");
+            }
+            if c.is_empty() {
+                user.remove("color");
+            }
+        }
+        layer_table(&user)?;
+        self.user = user;
+        Ok(())
+    }
+
+    /// Remove every override. Custom colour presets are the user's own work, not overrides of a default,
+    /// so they are kept (the active preset goes back to the built-in palette).
     pub fn reset_all(&mut self) {
+        let presets = schema::lookup(&self.user, PRESETS).cloned();
         self.user.clear();
+        if let Some(p) = presets {
+            insert_path(&mut self.user, PRESETS, p);
+        }
     }
 
     /// The effective, validated config.

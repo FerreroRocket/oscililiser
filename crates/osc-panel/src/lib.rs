@@ -7,6 +7,9 @@
 //! - friendly "feel" sliders mapped onto advanced keys ([`model::Feel`])
 //! - start / stop / restart the visualiser
 //!
+//! **Colours tab** (Phase 13): custom colour presets: per-element colours, an oscilloscope gradient,
+//! colour cycling and sound-colour rules ([`presets`] holds the logic, [`colours`] the UI).
+//!
 //! **Advanced tab:** every key from [`osc_settings::schema`], grouped by section, with help text, search,
 //! a per-key reset and a "changed" marker.
 //!
@@ -22,12 +25,14 @@ mod about;
 mod advanced;
 pub mod app;
 pub mod backend;
+pub mod colours;
 mod gpu;
 #[doc(hidden)]
 pub mod mock;
 pub mod model;
 #[doc(hidden)]
 pub mod offscreen;
+pub mod presets;
 mod simple;
 pub mod theme;
 mod window;

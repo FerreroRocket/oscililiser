@@ -138,7 +138,7 @@ fn saves_are_debounced_and_land_on_disk() {
 fn every_tab_draws_with_the_real_store() {
     let (s, _) = temp_store("ui");
     let mut p = Panel::new(Box::new(s), Box::new(MockHost::default()));
-    for tab in [Tab::Simple, Tab::Advanced, Tab::About] {
+    for tab in [Tab::Simple, Tab::Colours, Tab::Advanced, Tab::About] {
         p.tab = tab;
         frames(&mut p, 2);
     }
@@ -234,4 +234,123 @@ fn opt_outs_reach_the_real_config() {
         .unwrap();
     assert!(!s.config().flash.limit_brightness);
     assert!(s.config().flash.limit_rate);
+}
+
+// ------------------------------------------------------------------------------ Phase 13: Colours tab
+
+mod colours {
+    use super::*;
+    use crate::colours::{PickTarget, PromptKind};
+    use crate::presets::{self as pm, Selection};
+    use egui::Color32;
+    use osc_core::color::{Color, CycleTrigger, ElementSlot, GradientMode, SoundClass};
+    use osc_core::scene::Palette;
+
+    fn colours_panel(name: &str) -> (Panel, PathBuf) {
+        let (s, path) = temp_store(name);
+        let mut p = Panel::new(Box::new(s), Box::new(MockHost::default()));
+        p.tab = Tab::Colours;
+        (p, path)
+    }
+
+    #[test]
+    fn new_preset_edit_save_and_reload() {
+        let (mut p, path) = colours_panel("colours-flow");
+        p.apply("director.palette", Value::String("prodigy".into()))
+            .unwrap();
+        assert_eq!(p.colors_selection(), Selection::Builtin(Palette::Prodigy));
+        // [New…] proposes a free name from the built-in and activates the new preset.
+        p.colors_prompt(PromptKind::New);
+        assert_eq!(p.colors.prompt.as_ref().unwrap().text, "prodigy-custom");
+        p.colors.prompt.as_mut().unwrap().text = "ice".into();
+        p.colors_prompt_ok().unwrap();
+        assert_eq!(p.colors_selection(), Selection::Custom("ice".into()));
+        assert_eq!(p.settings().preset("ice").unwrap().base, Palette::Prodigy);
+        // The user's example, through the editor's own operations.
+        pm::apply_gradient_preset(&mut p.colors.draft.scope, 0);
+        p.colors.draft.cycle.trigger = CycleTrigger::Drop;
+        pm::add_rule(&mut p.colors.draft.sounds, pm::rule_examples()[0].1.clone());
+        p.colors_commit();
+        assert_eq!(p.colors.error, None);
+        // Picker: OK sets the colour; "Use base colour" unsets it.
+        p.colors_pick(PickTarget::Element(ElementSlot::Lasers));
+        assert!(p.colors.picker.as_ref().unwrap().base.is_some());
+        p.colors_pick_done(Some(Color32::from_rgb(0xff, 0x40, 0xc0)));
+        let saved = p.settings().preset("ice").unwrap();
+        assert_eq!(saved.elements.lasers, Some(Color::Hex("#ff40c0".into())));
+        assert_eq!(saved.scope.mode, GradientMode::Radial);
+        assert_eq!(saved.sounds[0].sound, SoundClass::Kick);
+        p.colors_pick(PickTarget::Element(ElementSlot::Lasers));
+        p.colors_pick_done(None);
+        assert_eq!(p.settings().preset("ice").unwrap().elements.lasers, None);
+        // Debounced save lands on disk with the preset and the activation.
+        p.flush(true);
+        let r = Store::open(&path).unwrap();
+        assert_eq!(r.preset("ice"), p.settings().preset("ice"));
+        assert_eq!(r.config().color.preset, "ice");
+        // An invalid edit is refused inline and not stored.
+        p.colors.draft.scope.stops.truncate(1);
+        p.colors_commit();
+        assert!(p.colors.error.as_deref().unwrap().contains("stops"));
+        assert_eq!(p.settings().preset("ice").unwrap().scope.stops.len(), 2);
+        frames(&mut p, 2);
+    }
+
+    #[test]
+    fn builtins_offer_save_as_and_presets_rename_duplicate_delete() {
+        let (mut p, _) = colours_panel("colours-ops");
+        // Editing a built-in marks it edited and writes nothing.
+        pm::set_mode(&mut p.colors.draft, GradientMode::Vertical, Color32::GREEN);
+        p.colors_sync();
+        pm::set_mode(&mut p.colors.draft, GradientMode::Vertical, Color32::GREEN);
+        p.colors_commit();
+        assert!(p.colors.edited_builtin);
+        assert!(p.settings().presets().is_empty());
+        frames(&mut p, 1);
+        // Save as new keeps the edits.
+        p.colors_prompt(PromptKind::SaveAs);
+        p.colors_prompt_ok().unwrap();
+        let name = "phosphor_green-custom".to_string();
+        assert_eq!(p.colors_selection(), Selection::Custom(name.clone()));
+        assert_eq!(
+            p.settings().preset(&name).unwrap().scope.mode,
+            GradientMode::Vertical
+        );
+        // Duplicate, rename (taken names refused, prompt stays open), delete with confirm.
+        p.colors_prompt(PromptKind::Duplicate);
+        p.colors_prompt_ok().unwrap();
+        let dup = format!("{name}-copy");
+        assert_eq!(p.colors_selection(), Selection::Custom(dup.clone()));
+        p.colors_prompt(PromptKind::Rename);
+        p.colors.prompt.as_mut().unwrap().text = name.clone();
+        assert!(p.colors_prompt_ok().is_err());
+        assert!(p.colors.prompt.is_some());
+        p.colors.prompt.as_mut().unwrap().text = "glacier".into();
+        p.colors_prompt_ok().unwrap();
+        assert_eq!(p.settings().presets(), ["glacier", name.as_str()]);
+        assert_eq!(p.settings().str_at(pm::ACTIVE_PRESET), "glacier");
+        p.colors.confirm_delete = true;
+        frames(&mut p, 2);
+        p.colors_delete();
+        assert_eq!(p.settings().presets(), [name.as_str()]);
+        assert_eq!(
+            p.colors_selection(),
+            Selection::Builtin(Palette::PhosphorGreen),
+            "deleting the active preset goes back to the built-in"
+        );
+        // Every dialog draws.
+        p.colors_select(&Selection::Custom(name));
+        for t in [
+            PickTarget::Element(ElementSlot::Scope),
+            PickTarget::Stop(0),
+            PickTarget::Cycle(0),
+            PickTarget::Rule(0),
+        ] {
+            p.colors_pick(t);
+            frames(&mut p, 1);
+            p.colors.picker = None;
+        }
+        p.colors_prompt(PromptKind::Rename);
+        frames(&mut p, 1);
+    }
 }

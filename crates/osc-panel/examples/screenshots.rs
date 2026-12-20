@@ -2,11 +2,17 @@
 //!
 //! ```text
 //! WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless \
-//!   cargo run --release -p osc-panel --example screenshots [-- out_dir]
+//!   cargo run --release -p osc-panel --example screenshots [-- out_dir [colours]]
 //! ```
+//! With `colours`, only the Phase 13 Colours-tab shots are written (e.g. `-- docs/img/phase13 colours`).
 
+use osc_core::color::{
+    Color, ColorPreset, CycleStyle, CycleTrigger, ElementSlot, GradientMode, GradientStop,
+};
+use osc_panel::colours::PickTarget;
 use osc_panel::mock::{MockHost, MockStore};
 use osc_panel::offscreen::Offscreen;
+use osc_panel::presets;
 use osc_panel::{Panel, Tab};
 use std::path::Path;
 use toml::Value;
@@ -17,9 +23,15 @@ fn panel() -> Panel {
     Panel::new(Box::new(MockStore::new()), Box::new(MockHost::default()))
 }
 
+const TALL: [u32; 2] = [900, 800];
+
 fn save(path: &Path, rgba: &[u8]) {
+    save_sized(path, rgba, SIZE);
+}
+
+fn save_sized(path: &Path, rgba: &[u8], size: [u32; 2]) {
     let f = std::fs::File::create(path).expect("create png");
-    let mut e = png::Encoder::new(std::io::BufWriter::new(f), SIZE[0], SIZE[1]);
+    let mut e = png::Encoder::new(std::io::BufWriter::new(f), size[0], size[1]);
     e.set_color(png::ColorType::Rgba);
     e.set_depth(png::BitDepth::Eight);
     e.write_header()
@@ -36,6 +48,10 @@ fn main() {
     std::fs::create_dir_all(out).expect("out dir");
     let mut off = Offscreen::new().expect("offscreen GPU");
     let t = Some(0.1); // cursor-blink phase: on
+    if std::env::args().nth(2).as_deref() == Some("colours") {
+        colours(&mut off, out, t);
+        return;
+    }
 
     // 1. Simple tab, defaults.
     let mut p = panel();
@@ -120,6 +136,102 @@ fn main() {
     p.tab = Tab::About;
     save(
         &out.join("about.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+}
+
+/// The user's example: radial blue → purple, a rainbow step on every drop, strong kicks light blue.
+fn ice() -> ColorPreset {
+    let mut p = presets::builtin_preset(osc_core::scene::Palette::Prodigy);
+    *presets::element_mut(&mut p.elements, ElementSlot::Lasers) =
+        Some(Color::Hex("#ff40c0".into()));
+    *presets::element_mut(&mut p.elements, ElementSlot::Flares) =
+        Some(Color::Hex("#88ccff".into()));
+    presets::apply_gradient_preset(&mut p.scope, 0);
+    p.cycle.trigger = CycleTrigger::Drop;
+    p.cycle.style = CycleStyle::Rainbow;
+    p.cycle.step_degrees = 60.0;
+    p.sounds.push(presets::rule_examples()[0].1.clone());
+    p
+}
+
+fn colours_panel() -> Panel {
+    let mut p = panel();
+    p.tab = Tab::Colours;
+    p.apply("director.palette", Value::String("prodigy".into()))
+        .unwrap();
+    let s = p.settings_mut();
+    s.set_preset("ice", &ice()).unwrap();
+    s.set_preset(
+        "acid-house",
+        &presets::builtin_preset(osc_core::scene::Palette::PhosphorGreen),
+    )
+    .unwrap();
+    p.apply(presets::ACTIVE_PRESET, Value::String("ice".into()))
+        .unwrap();
+    p
+}
+
+fn colours(off: &mut Offscreen, out: &Path, t: Option<f64>) {
+    // 1. The Colours tab with the custom preset.
+    // Taller than the default window so the sound rules show too (the tab scrolls at 900×640).
+    let mut p = colours_panel();
+    save_sized(
+        &out.join("colours.png"),
+        &off.render(&mut p, TALL, 3, vec![], t),
+        TALL,
+    );
+
+    // 2. The colour picker dialog, on Lasers.
+    let mut p = colours_panel();
+    p.colors_sync();
+    p.colors_pick(PickTarget::Element(ElementSlot::Lasers));
+    save(
+        &out.join("colour_picker.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+
+    // 3. The gradient editor mid-edit: a third stop added, selected and being dragged.
+    let mut p = colours_panel();
+    p.colors_sync();
+    {
+        let d = &mut p.colors.draft;
+        d.scope.mode = GradientMode::Horizontal;
+        d.scope.stops = vec![
+            GradientStop {
+                at: 0.0,
+                color: Color::Hex("#3060ff".into()),
+            },
+            GradientStop {
+                at: 0.42,
+                color: Color::Hex("#20e0c0".into()),
+            },
+            GradientStop {
+                at: 1.0,
+                color: Color::Hex("#9030ff".into()),
+            },
+        ];
+    }
+    p.colors_commit();
+    p.colors.stop_sel = Some(1);
+    p.colors.stop_drag = Some(1);
+    save(
+        &out.join("gradient_edit.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+
+    // 4. An edited built-in: read-only, offers Save as new preset.
+    let mut p = panel();
+    p.tab = Tab::Colours;
+    p.colors_sync();
+    presets::set_mode(
+        &mut p.colors.draft,
+        GradientMode::Vertical,
+        egui::Color32::from_rgb(0x40, 0xff, 0x60),
+    );
+    p.colors_commit();
+    save(
+        &out.join("colours_builtin.png"),
         &off.render(&mut p, SIZE, 3, vec![], t),
     );
 }

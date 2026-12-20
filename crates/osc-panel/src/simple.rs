@@ -255,6 +255,10 @@ fn display(panel: &mut Panel, ui: &mut Ui) {
     crt_label(ui, "> PALETTE", GREEN).on_hover_text("director.palette");
     ui.add_space(2.0);
     let current = panel.settings.str_at("director.palette");
+    let custom_active = !panel
+        .settings
+        .str_at(crate::presets::ACTIVE_PRESET)
+        .is_empty();
     let pals = model::palettes(panel.settings.as_ref());
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -263,7 +267,7 @@ fn display(panel: &mut Panel, ui: &mut Ui) {
         for (name, cols) in &pals {
             let (rect, resp) = ui.allocate_exact_size(vec2(sw, 46.0), Sense::click());
             let p = ui.painter();
-            let sel = *name == current;
+            let sel = *name == current && !custom_active;
             let swatch = Rect::from_min_size(rect.min, vec2(sw, 26.0));
             p.rect_filled(swatch, 0.0, CRT_BG);
             let bw = (sw - 6.0) / cols.len() as f32;
@@ -303,7 +307,12 @@ fn display(panel: &mut Panel, ui: &mut Ui) {
                 .clicked()
                 && !sel
             {
-                let r = panel.apply("director.palette", Value::String(name.clone()));
+                // A built-in palette replaces any active custom preset (Colours tab).
+                let r = panel
+                    .apply("director.palette", Value::String(name.clone()))
+                    .and_then(|()| {
+                        panel.apply(crate::presets::ACTIVE_PRESET, Value::String(String::new()))
+                    });
                 err(panel, r);
             }
         }

@@ -387,3 +387,134 @@ fn default_path_shape() {
         );
     }
 }
+
+// ------------------------------------------------------------------------------ Phase 13: presets
+
+/// The doc example in osc-core's color.rs, as a settings file.
+const ICE: &str = r##"
+[color]
+preset = "ice"
+
+[color.presets.ice]
+base = "prodigy"
+elements.lasers = "#ff40c0"
+scope.mode = "radial"
+scope.stops = [{ at = 0.0, color = "#3060ff" }, { at = 1.0, color = "#9030ff" }]
+cycle.trigger = "drop"
+cycle.style = "rainbow"
+cycle.step_degrees = 60
+[[color.presets.ice.sounds]]
+sound = "kick"
+min_strength = 0.7
+color = "#88ccff"
+target = "both"
+hold_ms = 150
+"##;
+
+fn ice() -> osc_core::color::ColorPreset {
+    layered(ICE).unwrap().color.presets["ice"].clone()
+}
+
+#[test]
+fn preset_round_trip() {
+    use osc_core::color::*;
+    let dir = temp_dir("preset-rt");
+    let mut s = Store::open(&dir.join("settings.toml")).unwrap();
+    assert!(s.presets().is_empty());
+    let p = ice();
+    assert_eq!(p.scope.mode, GradientMode::Radial);
+    assert_eq!(p.sounds[0].sound, SoundClass::Kick);
+    s.set_preset("ice", &p).unwrap();
+    assert_eq!(s.presets(), ["ice"]);
+    assert_eq!(s.preset("ice"), Some(p.clone()));
+    assert_eq!(s.config().color.presets["ice"], p);
+    // Clean floats in the file, and only set elements written.
+    let text = s.to_toml();
+    assert!(text.contains("min_strength = 0.7\n"), "{text}");
+    assert!(!text.contains("zigzag"), "{text}");
+    // A normal schema key activates it.
+    s.set(ACTIVE_PRESET, V::String("ice".into())).unwrap();
+    assert_eq!(s.active_preset(), "ice");
+    // Bad names are refused; nothing changes.
+    for bad in ["", "has space", "a.b", &"x".repeat(33)] {
+        assert!(s.set_preset(bad, &p).is_err(), "{bad:?}");
+    }
+    assert_eq!(s.presets(), ["ice"]);
+    // Unknown key path through Store::set is still refused.
+    assert!(
+        s.set("color.presets.ice.base", V::String("amber".into()))
+            .is_err()
+    );
+}
+
+#[test]
+fn preset_rename_duplicate_delete() {
+    let dir = temp_dir("preset-ops");
+    let mut s = Store::open(&dir.join("settings.toml")).unwrap();
+    let p = ice();
+    s.set_preset("ice", &p).unwrap();
+    s.set(ACTIVE_PRESET, V::String("ice".into())).unwrap();
+
+    s.duplicate_preset("ice", "ice-2").unwrap();
+    assert_eq!(s.presets(), ["ice", "ice-2"]);
+    assert_eq!(s.preset("ice-2"), Some(p.clone()));
+    assert!(s.duplicate_preset("ice", "ice-2").is_err(), "exists");
+    assert!(s.duplicate_preset("nope", "x").is_err());
+
+    // Renaming the active preset follows it.
+    s.rename_preset("ice", "glacier").unwrap();
+    assert_eq!(s.presets(), ["glacier", "ice-2"]);
+    assert_eq!(s.active_preset(), "glacier");
+    assert!(s.rename_preset("glacier", "ice-2").is_err(), "taken");
+    assert!(s.rename_preset("glacier", "bad name").is_err());
+    assert_eq!(s.presets(), ["glacier", "ice-2"], "unchanged on error");
+    assert_eq!(s.active_preset(), "glacier");
+
+    // Deleting an inactive one leaves the active one alone.
+    s.delete_preset("ice-2").unwrap();
+    assert_eq!(s.active_preset(), "glacier");
+    // Deleting the active one resets color.preset.
+    s.delete_preset("glacier").unwrap();
+    assert!(s.presets().is_empty());
+    assert_eq!(s.active_preset(), "");
+    assert!(!s.is_overridden(ACTIVE_PRESET));
+    assert!(s.delete_preset("glacier").is_err());
+    assert_eq!(s.config(), default_config(), "nothing left behind");
+}
+
+#[test]
+fn presets_survive_save_reload_and_reset_all() {
+    let dir = temp_dir("preset-save");
+    let path = dir.join("settings.toml");
+    let mut s = Store::open(&path).unwrap();
+    s.set_preset("ice", &ice()).unwrap();
+    s.set_preset("plain", &Default::default()).unwrap();
+    s.set(ACTIVE_PRESET, V::String("ice".into())).unwrap();
+    s.set("flash.max_per_second", V::Float(2.0)).unwrap();
+    s.save().unwrap();
+    let mut r = Store::open(&path).unwrap();
+    assert_eq!(r.presets(), ["ice", "plain"]);
+    assert_eq!(r.preset("ice"), Some(ice()));
+    assert_eq!(r.config(), s.config());
+    // An edit by another writer reloads, and `changed` reports it (so the visualiser applies it live).
+    let mut p = ice();
+    p.cycle.step_degrees = 90.0;
+    s.set_preset("ice", &p).unwrap();
+    s.save().unwrap();
+    let old = r.config();
+    assert!(r.reload().unwrap());
+    let c = changed(&old, &r.config());
+    assert_eq!(
+        c.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(),
+        [PRESETS]
+    );
+    assert!(!c[0].restart);
+    // Reset all keeps the user's presets but goes back to the built-in palette.
+    r.reset_all();
+    assert_eq!(r.presets(), ["ice", "plain"]);
+    assert_eq!(r.active_preset(), "");
+    assert_eq!(
+        r.config().flash.max_per_second,
+        default_config().flash.max_per_second
+    );
+}
