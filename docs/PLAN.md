@@ -294,6 +294,8 @@ That reads as "PNGs flashing up". Phase 14 replaces them with a **persistent lig
     `report_frame_time(s)`, and `stage_luminance()` → `stage::cap_master` for the Director (rule 6).
 - **Scope:** lasers and beams drawn as phosphor vectors through the existing beam pipeline.
 - **Hybrid:** stage haze and spill, with phosphor-vector lasers.
+  - **14C (done, docs/PHASE14C.md):** `osc-render::vector` (Scope: all fixtures as vectors; Hybrid: vector lasers, and
+    `StagePack::build(.., lasers = false)`). At most `MAX_VECTOR_SEGMENTS` (2048) per frame. No contract change.
 
 **Stages and agents.**
 1. **14A, look development (stage renderer, part 1).** Volumetric pass and quality tiers, driven by hand-written test rigs. Stills and clips go to the user. ∥ **14B, the desk** (`osc-show`): fixtures, physics, modulators, cues, memory. Validated with lab metrics.

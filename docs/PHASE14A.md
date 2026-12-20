@@ -7,6 +7,9 @@ Code: `crates/osc-render/src/stage.rs` (CPU side, pure and tested), `crates/osc-
 (scattering + luminance report), the composition in `gpu.rs`, `bloom.wgsl` and `crt.wgsl`.
 Previews: `crates/osc-render/examples/phase14_stage.rs`. Images: `docs/img/phase14/`.
 
+**Phase 14C:** Scope and Hybrid styles (the rig as phosphor vectors, and Hybrid's stage pass without lasers) are in
+docs/PHASE14C.md.
+
 ## When it runs
 `stage::stage_wanted(rig)`: style **Stage** or **Hybrid**, `rig.count > 0` and `rig.master > 0`. Otherwise the pass
 is skipped entirely (no draw, the bloom/CRT bind the 1×1 black texture), so Classic and Scope render exactly as before.

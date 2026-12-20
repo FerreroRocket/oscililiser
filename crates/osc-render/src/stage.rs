@@ -38,6 +38,12 @@ pub fn stage_wanted(rig: &RigState) -> bool {
     matches!(rig.style, ShowStyle::Stage | ShowStyle::Hybrid) && rig.count > 0 && rig.master > 0.0
 }
 
+/// True if the stage pass draws the rig's lasers itself: Stage style only. In Hybrid the lasers are
+/// phosphor vectors instead (see [`crate::vector`]).
+pub fn stage_draws_lasers(rig: &RigState) -> bool {
+    rig.style == ShowStyle::Stage
+}
+
 // ------------------------------------------------------------------------------------- quality
 
 /// A concrete quality tier of the scattering pass.
@@ -364,7 +370,8 @@ fn clip_ray(o: Vec3, d: Vec3) -> Option<(f32, bool)> {
 
 impl StagePack {
     /// Pack `rig` for the GPU. `aspect` = output width / height, `time` the stream time, `frame` a frame
-    /// counter (noise jitter), `edge` the edge overlay. Pure and deterministic.
+    /// counter (noise jitter), `edge` the edge overlay. `lasers` false skips the lasers (Hybrid style: they
+    /// are drawn as phosphor vectors). Pure and deterministic.
     #[allow(clippy::too_many_arguments)]
     pub fn build(
         &mut self,
@@ -376,6 +383,7 @@ impl StagePack {
         frame: u32,
         target_height: u32,
         edge: bool,
+        lasers: bool,
     ) {
         self.cones.clear();
         self.rays.clear();
@@ -418,14 +426,14 @@ impl StagePack {
                         extra: [norm_k, soft, h, if wash { 0.09 } else { 0.055 }],
                     });
                 }
-                FixtureKind::Laser => {
+                FixtureKind::Laser if lasers => {
                     let n = match f.laser.shape {
                         rig::LaserShape::Single => 1,
                         _ => (f.laser.count as usize).clamp(1, MAX_LASER_RAYS),
                     };
                     self.scratch.push((n, f.id as usize));
                 }
-                FixtureKind::Off => {}
+                FixtureKind::Laser | FixtureKind::Off => {}
             }
         }
 
@@ -434,7 +442,8 @@ impl StagePack {
         let budget = tier.ray_budget();
         let mut dirs = [[0.0f32; 3]; MAX_LASER_RAYS];
         for f in fixtures {
-            if f.kind != FixtureKind::Laser
+            if !lasers
+                || f.kind != FixtureKind::Laser
                 || f.intensity <= 0.0
                 || !finite3(f.position)
                 || !finite3(f.direction)
@@ -823,8 +832,8 @@ mod tests {
         let mut a = StagePack::default();
         let mut b = StagePack::default();
         for tier in [StageTier::Low, StageTier::Medium, StageTier::High] {
-            a.build(&rig, &look, tier, 16.0 / 9.0, 12.5, 3, 540, false);
-            b.build(&rig, &look, tier, 16.0 / 9.0, 12.5, 3, 540, false);
+            a.build(&rig, &look, tier, 16.0 / 9.0, 12.5, 3, 540, false, true);
+            b.build(&rig, &look, tier, 16.0 / 9.0, 12.5, 3, 540, false, true);
             assert_eq!(a.uniform, b.uniform);
             assert_eq!(a.cones, b.cones);
             assert_eq!(a.rays, b.rays);
@@ -854,6 +863,7 @@ mod tests {
             0,
             1080,
             false,
+            true,
         );
         assert_eq!(a.rays.len(), 144);
         assert!(a.rays.iter().all(|r| r.color[3] == 0.0));
@@ -861,6 +871,23 @@ mod tests {
         let mut dirs = [[0.0; 3]; MAX_LASER_RAYS];
         laser_rays(&rig.fixtures[1], &mut dirs);
         assert_eq!(&a.rays[0].dir[..3], &dirs[0]);
+        // Hybrid: the lasers are vectors, so the stage pass keeps the heads and drops the rays.
+        let mut hybrid = rig;
+        hybrid.style = ShowStyle::Hybrid;
+        assert!(stage_wanted(&hybrid) && !stage_draws_lasers(&hybrid) && stage_draws_lasers(&rig));
+        a.build(
+            &hybrid,
+            &look,
+            StageTier::High,
+            16.0 / 9.0,
+            0.0,
+            0,
+            1080,
+            false,
+            stage_draws_lasers(&hybrid),
+        );
+        assert_eq!((a.cones.len(), a.rays.len()), (1, 0));
+        assert_eq!(a.uniform.off2[3], 0.0);
     }
 
     #[test]

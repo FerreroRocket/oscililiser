@@ -10,6 +10,7 @@
 //!
 //! The renderer only reads `SceneParams` + `Waveform`; it never looks at `MusicState`.
 //! - [`stage`]: Phase 14A stage light: the rig's fixtures shining through haze in front of the scope.
+//! - [`vector`]: Phase 14C scope style: the rig as phosphor vectors through the beam pipeline.
 //! - [`elements`]: Phase 6b zigzag bursts, laser fans, flares, harsh split and repetition ghosts (spawn lifetimes).
 
 pub mod elements;
@@ -19,6 +20,7 @@ pub mod player;
 pub mod shaders;
 pub mod stage;
 pub mod trace;
+pub mod vector;
 
 pub use gpu::Renderer;
 pub use offscreen::Offscreen;
@@ -225,5 +227,111 @@ mod tests {
         off.frame(&scene, &wave);
         let lum = off.stage_luminance();
         assert_eq!(lum.mean, 0.0, "{lum:?}");
+    }
+
+    /// Phase 14C: style switching on the GPU. Scope draws the rig as vectors without a stage pass (and the
+    /// laser lights its line), Hybrid runs the stage pass without lasers and draws the lasers as vectors,
+    /// Classic draws nothing from the rig. Skips without a GPU.
+    #[test]
+    fn scope_style_draws_vectors_and_styles_switch() {
+        use osc_core::rig::{Fixture, FixtureKind, LaserPattern, LaserShape, RigState, ShowStyle};
+        let cfg: Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
+        let (w, h) = (320u32, 180u32);
+        let mut off = match Offscreen::new(w, h, &cfg.render) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("skipping GPU test: {e}");
+                return;
+            }
+        };
+        off.set_stage_quality(osc_core::config::ShowQuality::Low);
+        let player = player::FakePlayer::new(cfg, player::FakePlayerConfig::embedded());
+        let mut scene = player.scene(&osc_core::MusicState::default(), 1.0 / 60.0);
+        scene.scope.intensity = 0.0;
+        scene.lissajous.intensity = 0.0;
+        scene.spawns.clear();
+        let wave = osc_core::Waveform::default();
+        let lum_at = |px: &[u8], x: u32, y: u32| {
+            let i = ((y * w + x) * 4) as usize;
+            u32::from(px[i]) + u32::from(px[i + 1]) + u32::from(px[i + 2])
+        };
+        let dark = off.frame(&scene, &wave);
+
+        // A single green beam from the left edge straight across the middle, landing far right; and a head.
+        let mut rig = RigState {
+            style: ShowStyle::Scope,
+            count: 2,
+            ..RigState::default()
+        };
+        rig.fixtures[0] = Fixture {
+            kind: FixtureKind::Laser,
+            id: 0,
+            position: [-2.0, 0.0, -0.5],
+            direction: [0.97, 0.0, 0.24],
+            color: [0.1, 1.0, 0.2],
+            intensity: 1.0,
+            laser: LaserPattern {
+                shape: LaserShape::Single,
+                ..LaserPattern::default()
+            },
+            ..Fixture::default()
+        };
+        rig.fixtures[1] = Fixture {
+            kind: FixtureKind::MovingHead,
+            id: 1,
+            position: [0.0, 0.9, -0.5],
+            direction: [0.0, -1.0, 0.3],
+            color: [1.0, 0.3, 0.8],
+            intensity: 1.0,
+            beam_angle: 0.15,
+            ..Fixture::default()
+        };
+        scene.rig = rig;
+        let mut px = Vec::new();
+        for _ in 0..4 {
+            px = off.frame(&scene, &wave);
+        }
+        let v = off.renderer.vector_stats();
+        assert_eq!(off.renderer.stage_passes(), 0, "Scope runs no stage pass");
+        assert!(v.segments > 10 && v.rays_kept == 1, "{v:?}");
+        // The beam crosses the middle row (y = 0 in the world is the centre line).
+        let beam = lum_at(&px, w * 2 / 5, h / 2);
+        let off_beam = lum_at(&px, w * 2 / 5, h * 5 / 6);
+        assert!(beam > 120, "beam {beam} ({})", off.adapter());
+        assert!(beam > off_beam * 2, "beam {beam} vs {off_beam}");
+        assert!(lum_at(&dark, w * 2 / 5, h / 2) < 60);
+
+        // Hybrid: the stage pass runs with no laser rays; the laser is still a vector, the head is not.
+        scene.rig.style = ShowStyle::Hybrid;
+        off.frame(&scene, &wave);
+        let v = off.renderer.vector_stats();
+        assert_eq!(off.renderer.stage_passes(), 1);
+        assert_eq!(off.renderer.stage_rays(), 0);
+        assert!(v.segments > 0 && v.rays_kept == 1, "{v:?}");
+        let mut lasers_only = scene.rig;
+        lasers_only.style = ShowStyle::Scope;
+        lasers_only.fixtures[1].kind = FixtureKind::Off;
+        let mut want = Vec::new();
+        vector::VectorRig::build(
+            &lasers_only,
+            vector::VectorParts::All,
+            scene.beam.k,
+            w as f32,
+            h as f32,
+            &mut want,
+        );
+        assert_eq!(v.segments, want.len());
+
+        // Stage: the lasers go back into the haze.
+        scene.rig.style = ShowStyle::Stage;
+        off.frame(&scene, &wave);
+        assert_eq!(off.renderer.vector_stats().segments, 0);
+        assert!(off.renderer.stage_rays() > 0);
+
+        // Classic: nothing from the rig.
+        scene.rig.style = ShowStyle::Classic;
+        off.frame(&scene, &wave);
+        assert_eq!(off.renderer.vector_stats().segments, 0);
+        assert_eq!(off.renderer.stage_passes(), 2);
     }
 }

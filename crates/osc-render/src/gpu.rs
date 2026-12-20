@@ -10,6 +10,7 @@ use crate::elements::Elements;
 use crate::shaders::ShaderSource;
 use crate::stage::{self, StageLuminance, StagePack, StageQuality, StageTier};
 use crate::trace::{self, Segment, View};
+use crate::vector::{self, VectorRig, VectorStats};
 use bytemuck::{Pod, Zeroable};
 use osc_core::config::{RenderConfig, ShowQuality, StageRenderConfig};
 use osc_core::{ElementSlot, SceneParams, Waveform};
@@ -232,6 +233,7 @@ pub struct Renderer {
     scope_points: Vec<[f32; 2]>,
     edge_overlay: bool,
     stage: StageGpu,
+    vector_stats: VectorStats,
 }
 
 const ADDITIVE: wgpu::BlendState = wgpu::BlendState {
@@ -389,6 +391,7 @@ impl Renderer {
             scope_points: Vec::new(),
             edge_overlay: false,
             stage,
+            vector_stats: VectorStats::default(),
         })
     }
 
@@ -429,6 +432,16 @@ impl Renderer {
     /// offscreen use after a device poll.
     pub fn collect_stage_luminance(&mut self) {
         self.stage.collect_luminance();
+    }
+
+    /// What the last frame drew of the rig as phosphor vectors (Phase 14C).
+    pub fn vector_stats(&self) -> VectorStats {
+        self.vector_stats
+    }
+
+    /// Laser rays the last stage pass drew in the haze (0 in Hybrid style, where lasers are vectors).
+    pub fn stage_rays(&self) -> usize {
+        self.stage.pack.rays.len()
     }
 
     /// How many stage passes have been rendered (0 while there is no rig).
@@ -663,6 +676,15 @@ impl Renderer {
             view.height,
             &mut self.segments,
         );
+        // Phase 14C: the rig as phosphor vectors (Scope: everything; Hybrid: the lasers).
+        self.vector_stats = VectorRig::build(
+            &scene.rig,
+            vector::vector_parts(&scene.rig),
+            scene.beam.k,
+            view.width,
+            view.height,
+            &mut self.segments,
+        );
         if self.segments.len() > self.segment_capacity {
             self.segment_capacity = self.segments.len().next_power_of_two();
             self.segment_buf = segment_buffer(device, self.segment_capacity);
@@ -721,6 +743,7 @@ impl Renderer {
                 (sg.frame % 1024) as u32,
                 st.size[1],
                 self.edge_overlay,
+                stage::stage_draws_lasers(&scene.rig),
             );
             queue.write_buffer(&sg.uniform, 0, bytemuck::bytes_of(&sg.pack.uniform));
             if !sg.pack.cones.is_empty() {
