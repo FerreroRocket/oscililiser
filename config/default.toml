@@ -434,6 +434,39 @@ energy = 1.0                   # overall light level, 0..1.5
 fog = 0.35                     # haze density, 0..1
 edge_intensity = 0.45          # light-show level in edge mode, 0..1 (toned down so the desktop shows through)
 
+[show.desk]                    # Phase 14B: the lighting desk (physics, modulators, event pushes, choreography)
+head_freq_hz = 1.4             # moving-head pan/tilt spring natural frequency, Hz
+head_damping = 0.78            # spring damping ratio (1 = critically damped; < 1 overshoots a touch, like real heads)
+head_max_speed = 4.5           # moving-head max angular speed, rad/s
+head_max_accel = 40.0          # moving-head max angular acceleration, rad/s²
+galvo_hz = 7.0                 # laser pattern (spread, rotation, count) smoothing, Hz
+dimmer_attack_ms = 6.0         # dimmer attack, ms
+dimmer_release_ms = 160.0      # dimmer release for heads and lasers, ms
+wash_release_ms = 650.0        # dimmer release for washes, ms
+idle_motion = 0.15             # motion that never stops, even in quiet passages (fraction of full), 0..1
+idle_level = 0.12              # lowest dimmer of a lit fixture in a quiet passage, 0..1
+kick_push = 0.65               # kick: floor-laser dimmer push, 0..1
+tunnel_kick = 0.22             # kick: tunnel-radius kick, rad
+snare_push = 0.9               # snare/clap: head dimmer hit, 0..1
+hat_twinkle = 0.35             # hats: laser twinkle depth, 0..1
+push_decay_ms = 140.0          # event pushes decay with this time constant, ms
+shake_rad = 0.035              # harshness: aim shake at full harshness, rad
+twitch_rad = 0.06              # jitter: small fast twitches at full jitter, rad
+rays_per_stream = 6.0          # laser fan rays per active onset stream (kick, snare, hat, other)
+min_rays = 3.0                 # fewest rays in a fan
+converge_beats = 1.0           # impact (sub return): beams converge for this many beats…
+fanout_beats = 3.0             # …then fan out over this many
+puff_decay_s = 2.5             # drop haze puff decay, s
+look_min_bars = 8              # a look lasts at least this many bars…
+look_max_bars = 16             # …and at most this many (shorter when the track is more novel)
+memory = 6                     # recent looks remembered by the anti-repetition memory
+section_hold_bars = 2          # a section change waits until the current look has held this many bars
+drop_hold_bars = 8             # a drop look holds at least this many bars (a re-drop inside only puffs the haze)
+edge_bias = 0.6                # edge mode: steer beams out towards the screen edges, 0..1
+wash_background_mix = 0.25     # washes take this much of the background colour (rest: accent), 0..1
+tint_hold_ms = 180.0           # sound-rule tints on pushed fixtures hold this long, then fade, ms
+free_bpm = 120.0               # internal clock tempo when the beat clock isn't locked, BPM
+
 # --------------------------------------------------------------------------------------- render
 [render]
 beam_width_px = 1.6            # Gaussian 1σ at 1080p

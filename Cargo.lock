@@ -2420,6 +2420,7 @@ dependencies = [
  "osc-core",
  "osc-director",
  "osc-render",
+ "osc-show",
  "plotters",
  "png 0.18.1",
  "realfft",
@@ -2471,6 +2472,7 @@ name = "osc-show"
 version = "0.2.0"
 dependencies = [
  "osc-core",
+ "toml",
 ]
 
 [[package]]

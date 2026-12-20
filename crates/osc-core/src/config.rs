@@ -1167,6 +1167,114 @@ pub struct ShowConfig {
     pub fog: f32,
     /// Light-show level in edge mode, 0..1 (toned down so the desktop shows through).
     pub edge_intensity: f32,
+    /// Phase 14B: the lighting desk's tunables (`[show.desk]`).
+    pub desk: DeskConfig,
+}
+
+/// `[show.desk]`: Phase 14B lighting-desk tunables (physics, modulators, pushes, choreography).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DeskConfig {
+    /// Moving-head pan/tilt spring natural frequency. Hz.
+    pub head_freq_hz: f32,
+    /// Moving-head spring damping ratio ζ (1 = critically damped, < 1 overshoots a touch).
+    pub head_damping: f32,
+    /// Moving-head maximum angular speed. rad/s.
+    pub head_max_speed: f32,
+    /// Moving-head maximum angular acceleration. rad/s².
+    pub head_max_accel: f32,
+    /// Laser pattern (galvo) smoothing natural frequency. Hz.
+    pub galvo_hz: f32,
+    /// Dimmer attack. Milliseconds.
+    pub dimmer_attack_ms: f32,
+    /// Dimmer release for heads and lasers. Milliseconds.
+    pub dimmer_release_ms: f32,
+    /// Dimmer release for washes. Milliseconds.
+    pub wash_release_ms: f32,
+    /// Motion that never stops, even in silence (fraction of the full behaviour amplitude), 0..1.
+    pub idle_motion: f32,
+    /// Lowest dimmer of a lit fixture in a quiet passage, 0..1.
+    pub idle_level: f32,
+    /// Kick: floor-laser dimmer push, 0..1.
+    pub kick_push: f32,
+    /// Kick: tunnel-radius kick (added to the spread, radians).
+    pub tunnel_kick: f32,
+    /// Snare / clap: head dimmer hit, 0..1.
+    pub snare_push: f32,
+    /// Hat: laser twinkle depth, 0..1.
+    pub hat_twinkle: f32,
+    /// Event pushes decay with this time constant. Milliseconds.
+    pub push_decay_ms: f32,
+    /// Harshness: aim shake amplitude at full harshness. Radians.
+    pub shake_rad: f32,
+    /// Jitter: twitch amplitude at full jitter. Radians.
+    pub twitch_rad: f32,
+    /// Fan count per active onset stream (kick, snare, hat, other).
+    pub rays_per_stream: f32,
+    /// Fewest rays in a fan.
+    pub min_rays: f32,
+    /// Impact (SubReturn): converge time, then fan-out time. Beats.
+    pub converge_beats: f32,
+    /// Impact fan-out, in beats.
+    pub fanout_beats: f32,
+    /// Haze puff decay time constant on a drop. Seconds.
+    pub puff_decay_s: f32,
+    /// A look lasts at least this many bars.
+    pub look_min_bars: u32,
+    /// A look lasts at most this many bars.
+    pub look_max_bars: u32,
+    /// How many recent looks the anti-repetition memory remembers.
+    pub memory: u32,
+    /// A section change waits until the current look has held this many bars (section detectors flap).
+    pub section_hold_bars: u32,
+    /// A drop look holds at least this many bars; a repeated drop within them only puffs the haze.
+    pub drop_hold_bars: u32,
+    /// Edge mode: how strongly beams are steered out towards the screen edges, 0..1.
+    pub edge_bias: f32,
+    /// Washes take this much of the background colour (the rest is the accent), 0..1.
+    pub wash_background_mix: f32,
+    /// Sound-rule tints hold for this long before fading. Milliseconds.
+    pub tint_hold_ms: f32,
+    /// Tempo used for the internal clock when the beat clock is not locked. BPM.
+    pub free_bpm: f32,
+}
+
+impl Default for DeskConfig {
+    fn default() -> Self {
+        DeskConfig {
+            head_freq_hz: 1.4,
+            head_damping: 0.78,
+            head_max_speed: 4.5,
+            head_max_accel: 40.0,
+            galvo_hz: 7.0,
+            dimmer_attack_ms: 6.0,
+            dimmer_release_ms: 160.0,
+            wash_release_ms: 650.0,
+            idle_motion: 0.15,
+            idle_level: 0.12,
+            kick_push: 0.65,
+            tunnel_kick: 0.22,
+            snare_push: 0.9,
+            hat_twinkle: 0.35,
+            push_decay_ms: 140.0,
+            shake_rad: 0.035,
+            twitch_rad: 0.06,
+            rays_per_stream: 6.0,
+            min_rays: 3.0,
+            converge_beats: 1.0,
+            fanout_beats: 3.0,
+            puff_decay_s: 2.5,
+            look_min_bars: 8,
+            look_max_bars: 16,
+            memory: 6,
+            section_hold_bars: 2,
+            drop_hold_bars: 8,
+            edge_bias: 0.6,
+            wash_background_mix: 0.25,
+            tint_hold_ms: 180.0,
+            free_bpm: 120.0,
+        }
+    }
 }
 
 impl Default for ShowConfig {
@@ -1179,6 +1287,7 @@ impl Default for ShowConfig {
             energy: 1.0,
             fog: 0.35,
             edge_intensity: 0.45,
+            desk: DeskConfig::default(),
         }
     }
 }
@@ -1482,6 +1591,36 @@ impl Config {
             if !(lo..=hi).contains(&x) {
                 errs.push(format!("show.{name} must be in {lo}..={hi}"));
             }
+        }
+        let d = &sh.desk;
+        for (name, x, lo, hi) in [
+            ("head_freq_hz", d.head_freq_hz, 0.05, 20.0),
+            ("head_damping", d.head_damping, 0.3, 2.0),
+            ("head_max_speed", d.head_max_speed, 0.1, 30.0),
+            ("head_max_accel", d.head_max_accel, 0.5, 500.0),
+            ("galvo_hz", d.galvo_hz, 0.1, 60.0),
+            ("dimmer_attack_ms", d.dimmer_attack_ms, 0.0, 500.0),
+            ("dimmer_release_ms", d.dimmer_release_ms, 1.0, 5000.0),
+            ("wash_release_ms", d.wash_release_ms, 1.0, 10000.0),
+            ("idle_motion", d.idle_motion, 0.0, 1.0),
+            ("idle_level", d.idle_level, 0.0, 1.0),
+            ("push_decay_ms", d.push_decay_ms, 1.0, 5000.0),
+            (
+                "min_rays",
+                d.min_rays,
+                1.0,
+                crate::rig::MAX_LASER_RAYS as f32,
+            ),
+            ("edge_bias", d.edge_bias, 0.0, 1.0),
+            ("wash_background_mix", d.wash_background_mix, 0.0, 1.0),
+            ("free_bpm", d.free_bpm, 30.0, 300.0),
+        ] {
+            if !(lo..=hi).contains(&x) {
+                errs.push(format!("show.desk.{name} must be in {lo}..={hi}"));
+            }
+        }
+        if d.look_min_bars == 0 || d.look_min_bars > d.look_max_bars {
+            errs.push("show.desk.look_min_bars must be in 1..=look_max_bars".into());
         }
         let f = &self.flash;
         if f.max_per_second <= 0.0 {

@@ -12,3 +12,6 @@ osc-core = { path = "../osc-core" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+toml.workspace = true

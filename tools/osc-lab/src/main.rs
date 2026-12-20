@@ -4,6 +4,7 @@
 //! - `gen-fixtures [--out <dir>]`: the synthetic fixtures of PLAN §2.5 as WAV + annotation TOML.
 //! - `import-labels <labels.txt> --bpm <bpm>`: Audacity label export → annotation TOML.
 //! - `direct [<annotation.toml|dir>...] --out <dir>`: drive the Director with scripted MusicState (Phase 6a).
+//! - `show [--audio <dir>]`: the Phase 14B lighting desk over the reference tracks (aliveness metrics).
 //! - `render <wav|csv> --at <t> --out f.png` / `--clip a..b --out c.mp4`: offline frames and clips.
 
 mod analyze;
@@ -20,6 +21,7 @@ mod latency;
 mod plot;
 mod render;
 mod scripted;
+mod show;
 mod wav;
 
 use anyhow::{Context, Result};
@@ -204,6 +206,22 @@ enum Cmd {
         /// Print every label's match.
         #[arg(long)]
         verbose: bool,
+    },
+    /// Phase 14B: run Analyzer → Director events → lighting desk over the reference tracks and measure
+    /// how alive the show is (variance, correlations, repetition, static frames, looks); drop schematics.
+    Show {
+        /// Folder with the reference tracks.
+        #[arg(long, default_value = "testdata/tracks")]
+        audio: PathBuf,
+        /// Output directory.
+        #[arg(long, default_value = "target/lab/show")]
+        out: PathBuf,
+        /// Simulated frame rate. Hz.
+        #[arg(long, default_value_t = 60.0)]
+        fps: f64,
+        /// Only tracks whose file name contains this.
+        #[arg(long)]
+        only: Option<String>,
     },
     /// Score Phase 4 (sections, drops, jitter/flow/harshness) against the annotations.
     EvalCharacter {
@@ -469,6 +487,15 @@ fn main() -> Result<()> {
                     detail,
                 },
             )
+        }
+        Cmd::Show {
+            audio,
+            out,
+            fps,
+            only,
+        } => {
+            let config = load_config(cli.config.as_deref())?;
+            show::run(&config, &audio, &out, fps, only.as_deref())
         }
         Cmd::Render(args) => render::render(args, load_config(cli.config.as_deref())?),
     }
