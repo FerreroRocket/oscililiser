@@ -1,0 +1,70 @@
+name: Release
+
+# Push a tag like v0.1.0 (or run manually with a tag name) to build the Windows
+# portable zip and installer and publish them on the GitHub Releases page.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release (must exist), e.g. v0.1.0"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Version
+        id: v
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag || github.ref_name }}"
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$($tag.TrimStart('v'))" >> $env:GITHUB_OUTPUT
+      - name: Build
+        run: cargo build --release -p osc-app
+      - name: Stage files
+        shell: pwsh
+        run: |
+          $d = "dist/oscililiser"
+          New-Item -ItemType Directory -Force -Path "$d/licenses" | Out-Null
+          Copy-Item target/release/osc-app.exe "$d/oscililiser.exe"
+          Copy-Item packaging/README.txt "$d/README.txt"
+          Copy-Item LICENSE "$d/licenses/oscililiser-LICENSE.txt"
+          Copy-Item crates/osc-panel/assets/VT323-OFL.txt "$d/licenses/VT323-OFL.txt"
+          Copy-Item config/default.toml "$d/default-settings-reference.toml"
+      - name: Portable zip
+        shell: pwsh
+        run: Compress-Archive -Path dist/oscililiser/* -DestinationPath "dist/oscililiser-${{ steps.v.outputs.version }}-portable.zip"
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc "/DAppVersion=${{ steps.v.outputs.version }}" packaging/oscililiser.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.v.outputs.tag }}"
+          $files = Get-ChildItem dist -File | ForEach-Object { $_.FullName }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $files --clobber
+          } else {
+            gh release create $tag $files --title "oscililiser $tag" --notes-file packaging/RELEASE_NOTES.md --prerelease
+          }
