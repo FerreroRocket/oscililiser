@@ -22,12 +22,21 @@
 //! Keys (window focused): Esc quit · F11/F fullscreen · S strobe on/off · P next palette ·
 //! ↑/↓ latency offset ±10 ms · [/] sync-out delay ±10 ms · D one-line debug readout.
 //! In sync-out mode, typing `[` or `]` + Enter in the console also works (edge mode takes no keys).
-//! Not yet: edge mode, tray icon, global hotkeys, settings UI, device-change handling (Phase 7).
+//! F1 opens the control panel.
+//!
+//! Phase 11 process model: `osc-app` with no mode flags opens the control panel (osc-panel), which runs
+//! the visualiser as a child process (`osc-app --visualise`, see `host.rs`). Both read the settings file
+//! (`osc_settings`, `--settings <file>` for another one); the visualiser watches it and applies changes
+//! live (`reload.rs`), printing which keys need a restart. The old flags (`--edge`, `--sync-out`, …) run
+//! the visualiser directly, overriding the settings for that run.
+//! Not yet: tray icon, global hotkeys, device-change handling.
 
 use anyhow::{Context, Result, bail};
 
 #[cfg(windows)]
 mod edge;
+mod host;
+mod reload;
 mod sync;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use osc_analysis::Analyzer;
@@ -37,6 +46,7 @@ use osc_director::Director;
 use osc_render::Renderer;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -62,32 +72,6 @@ impl Default for Snapshot {
             at: Instant::now(),
         }
     }
-}
-
-/// User config: `oscililiser.toml` beside the executable or in the working directory, else the built-in default.
-fn load_config() -> Result<Config> {
-    let candidates = [
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("oscililiser.toml"))),
-        Some(std::path::PathBuf::from("oscililiser.toml")),
-    ];
-    let (text, name) = match candidates.into_iter().flatten().find(|p| p.is_file()) {
-        Some(p) => (
-            std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?,
-            p.display().to_string(),
-        ),
-        None => (
-            osc_core::config::DEFAULT_TOML.to_string(),
-            "built-in default.toml".into(),
-        ),
-    };
-    let config: Config = toml::from_str(&text).with_context(|| format!("parsing {name}"))?;
-    config
-        .validate()
-        .map_err(|e| anyhow::anyhow!("invalid config {name}:\n{e}"))?;
-    println!("config: {name}");
-    Ok(config)
 }
 
 /// Open the capture stream with `cfg`; each attempt gets its own ring (the callback owns the producer).
@@ -135,6 +119,25 @@ fn open_capture(
     Ok((stream, consumer))
 }
 
+/// The device to loop back: `audio.device` (any part of the name, case-insensitive), else the default output.
+fn output_device(host: &cpal::Host, name: &str) -> Result<cpal::Device> {
+    let name = name.trim().to_lowercase();
+    if !name.is_empty() {
+        if let Some(d) = host
+            .output_devices()
+            .ok()
+            .and_then(|mut it| it.find(|d| sync::device_name(d).to_lowercase().contains(&name)))
+        {
+            return Ok(d);
+        }
+        println!(
+            "audio.device \"{name}\" not found; using the default output (see --list-devices)"
+        );
+    }
+    host.default_output_device()
+        .context("no default output device")
+}
+
 /// Phase 10A: the capture buffer to request, in frames, clamped to the device's range. `None` = default.
 fn capture_frames(
     config: &Config,
@@ -170,6 +173,7 @@ fn start_audio(
     config: &Config,
     stop: Arc<AtomicBool>,
     sync_devs: Option<sync::Devices>,
+    reconfigure: mpsc::Receiver<Config>,
 ) -> Result<Audio> {
     let epoch = Instant::now();
     let failed = Arc::new(AtomicBool::new(false));
@@ -177,9 +181,7 @@ fn start_audio(
         Some(d) => (d.capture.clone(), d.capture_config, d.loopback),
         None => {
             let host = cpal::default_host();
-            let device = host
-                .default_output_device()
-                .context("no default output device")?;
+            let device = output_device(&host, &config.audio.device)?;
             let supported = device
                 .default_output_config()
                 .context("default_output_config")?;
@@ -295,6 +297,11 @@ fn start_audio(
             let mut fed_frames = 0u64;
             let sr = f64::from(sample_rate);
             let hop = analyzer.hop_size() as u64;
+            // Phase 11: a live settings change rebuilds the analyser (fresh state). Its stream time then
+            // restarts at 0, so its outputs are shifted to continue where the old one stopped.
+            let mut base_frames = 0u64; // input frames fed before the current analyser
+            let mut base_hops = 0u64;
+            let mut last_hops = 0u64;
             // Sync-out: snapshots wait here until they are heard. At most one per 4 ms, 512 of them:
             // covers 2 s (D ≤ 1 s + output latency), ~8 MB of waveforms.
             let mut held: Option<(StateDelay<Snapshot>, sync::SyncCtl)> =
@@ -302,6 +309,11 @@ fn start_audio(
             let mut published = f64::NAN;
             let wall = |i: Instant| i.saturating_duration_since(epoch).as_secs_f64();
             while !stop.load(Ordering::Relaxed) {
+                if let Some(cfg) = reconfigure.try_iter().last() {
+                    analyzer = Analyzer::new(sample_rate, &cfg);
+                    base_frames = fed_frames;
+                    base_hops = last_hops;
+                }
                 if let Some((hist, ctl)) = &mut held {
                     let delay = ctl.handle.heard_delay_s(ctl.fallback_latency_s);
                     if let Some((snap, t, heard_at)) = hist.pick(wall(Instant::now()), delay)
@@ -363,8 +375,19 @@ fn start_audio(
                     continue;
                 }
                 fed_frames += (stereo.len() / 2) as u64;
-                let (state, events) = analyzer.process(&stereo);
-                for e in events {
+                let (mut state, events) = analyzer.process(&stereo);
+                let base_time = base_frames as f64 / sr;
+                let leftover_frames = (fed_frames - base_frames).saturating_sub(state.frame * hop);
+                if base_frames > 0 {
+                    state.time += base_time;
+                    state.frame += base_hops;
+                    if state.next_beat_at > 0.0 {
+                        state.next_beat_at += base_time;
+                    }
+                }
+                last_hops = state.frame;
+                for mut e in events {
+                    e.time += base_time;
                     let _ = ev_in.push(e); // render thread behind: drop rather than block
                 }
                 // `at` is the instant at which stream time `state.time` was "now". The newest sample
@@ -372,7 +395,7 @@ fn start_audio(
                 // leftover sub-hop samples, so back-date `at` by exactly that. The renderer's
                 // extrapolation `state.time + at.elapsed()` then lands on the newest sample's time, and
                 // only moves forward as more samples are fed.
-                let leftover = fed_frames.saturating_sub(state.frame * hop) as f64 / sr;
+                let leftover = leftover_frames as f64 / sr;
                 let at = arrived
                     .checked_sub(Duration::from_secs_f64(leftover))
                     .unwrap_or(arrived);
@@ -458,11 +481,22 @@ pub(crate) struct Live {
     pub latency_offset_s: f64,
     /// Sync-out delay control (`[` / `]`), if running.
     pub sync: Option<sync::SyncCtl>,
+    /// Phase 11: the config in effect (restart-only keys at their start-up values).
+    config: Config,
+    /// New configs from the settings-file watcher.
+    settings: Option<mpsc::Receiver<Config>>,
+    /// Rebuild the analyser with a new config.
+    reconfigure: mpsc::Sender<Config>,
+    /// Restart-only keys whose saved value differs from the running one (printed once per change).
+    pending_restart: Vec<String>,
 }
 
 impl Live {
     /// This frame's scene and the waveform to draw it with.
     pub fn next(&mut self) -> (osc_core::SceneParams, &Waveform) {
+        if let Some(new) = self.settings.as_ref().and_then(|rx| rx.try_iter().last()) {
+            self.apply(&new);
+        }
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.25);
         self.last_frame = now;
@@ -480,6 +514,65 @@ impl Live {
         (scene, &snap.wave)
     }
 
+    /// Phase 11: apply a reloaded config live; report what needs a restart.
+    fn apply(&mut self, saved: &Config) {
+        let new = reload::effective(&self.config, saved);
+        let changed = osc_settings::changed(&self.config, &new);
+        let restart: Vec<String> = osc_settings::changed(&new, saved)
+            .iter()
+            .map(|s| s.path.clone())
+            .collect();
+        if restart != self.pending_restart {
+            if !restart.is_empty() {
+                println!(
+                    "settings: restart needed for {} (Restart in the panel)",
+                    restart.join(", ")
+                );
+            }
+            self.pending_restart = restart;
+        }
+        if changed.is_empty() {
+            return;
+        }
+        let has = |p: &str| changed.iter().any(|s| s.path == p);
+        // Director: director/flash/palettes/render values (the renderer's post, palette and beam values
+        // come in the SceneParams) and the edge cap. Flashes stay behind the FlashLimiter.
+        self.director.set_config(&new);
+        let mut c = self.director.controls();
+        if has("director.palette") {
+            c.palette = new.director.palette;
+        }
+        if has("flash.strobe_enabled") {
+            c.strobe_enabled = new.flash.strobe_enabled;
+        }
+        self.director.set_controls(c);
+        if has("audio.latency_offset_ms") {
+            self.latency_offset_s = f64::from(new.audio.latency_offset_ms) / 1000.0;
+        }
+        if has("audio.sync_out.delay_ms")
+            && let Some(ctl) = &self.sync
+        {
+            ctl.handle
+                .set_delay_s(f64::from(new.audio.sync_out.delay_ms.clamp(20.0, 1000.0)) / 1000.0);
+            ctl.print();
+        }
+        let analysis = reload::analysis_changed(&changed);
+        if analysis {
+            let _ = self.reconfigure.send(new.clone());
+        }
+        let names: Vec<&str> = changed.iter().map(|s| s.path.as_str()).collect();
+        println!(
+            "settings: applied {}{}",
+            names.join(", "),
+            if analysis {
+                " (analysis restarted: tempo and sections relearn for a few seconds)"
+            } else {
+                ""
+            }
+        );
+        self.config = new;
+    }
+
     /// The latest analyser state (debug readout).
     pub fn state(&mut self) -> MusicState {
         self.snaps.read().state
@@ -491,6 +584,8 @@ struct App {
     gpu: Option<Gpu>,
     live: Live,
     stop: Arc<AtomicBool>,
+    /// The settings file (F1 opens the panel on it).
+    settings: std::path::PathBuf,
 }
 
 impl ApplicationHandler for App {
@@ -566,11 +661,19 @@ impl ApplicationHandler for App {
 
 impl App {
     fn create_gpu(&self, event_loop: &ActiveEventLoop) -> Result<Gpu> {
+        // display.mode / display.monitor: borderless fullscreen on the chosen monitor (0 = primary).
+        let monitor = event_loop
+            .available_monitors()
+            .nth(self.config.display.monitor)
+            .or_else(|| event_loop.primary_monitor());
+        let fullscreen = (self.config.display.mode == osc_core::config::DisplayMode::Fullscreen)
+            .then_some(Fullscreen::Borderless(monitor));
         let window = Arc::new(
             event_loop.create_window(
                 Window::default_attributes()
                     .with_title("oscililiser")
-                    .with_inner_size(PhysicalSize::new(1280, 720)),
+                    .with_inner_size(PhysicalSize::new(1280, 720))
+                    .with_fullscreen(fullscreen),
             )?,
         );
         let instance =
@@ -621,6 +724,7 @@ impl App {
         match key {
             Key::Named(NamedKey::Escape) => event_loop.exit(),
             Key::Named(NamedKey::F11) => self.toggle_fullscreen(),
+            Key::Named(NamedKey::F1) => host::open_panel(&self.settings),
             Key::Named(NamedKey::ArrowUp) => {
                 self.live.latency_offset_s += 0.010;
                 println!(
@@ -706,31 +810,78 @@ impl App {
     }
 }
 
-/// Command line. Everything else lives in the config file.
+/// Command line. Everything else lives in the settings file.
 #[derive(Default)]
 struct Args {
+    visualise: bool,
     edge: bool,
+    fullscreen: bool,
+    windowed: bool,
     sync_out: bool,
     list_devices: bool,
     output: Option<String>,
     capture: Option<String>,
     delay_ms: Option<f32>,
+    settings: Option<std::path::PathBuf>,
+}
+
+impl Args {
+    /// Any flag that runs the visualiser directly (rather than the control panel).
+    fn runs_visualiser(&self) -> bool {
+        self.visualise
+            || self.edge
+            || self.fullscreen
+            || self.windowed
+            || self.sync_out
+            || self.output.is_some()
+            || self.capture.is_some()
+            || self.delay_ms.is_some()
+    }
+
+    fn overrides(&self) -> reload::Overrides {
+        use osc_core::config::DisplayMode;
+        reload::Overrides {
+            sync_out: self.sync_out,
+            output: self.output.clone(),
+            capture: self.capture.clone(),
+            delay_ms: self.delay_ms,
+            mode: if self.edge {
+                Some(DisplayMode::Edge)
+            } else if self.fullscreen {
+                Some(DisplayMode::Fullscreen)
+            } else if self.windowed {
+                Some(DisplayMode::Windowed)
+            } else {
+                None
+            },
+        }
+    }
 }
 
 const USAGE: &str = "\
-usage: osc-app [--edge] [--sync-out [--output <name part>] [--capture <name part>] [--delay <ms>]]
+usage: osc-app [--settings <file>]                  control panel (starts and configures the visualiser)
+       osc-app --visualise [--settings <file>]      the visualiser, as the settings say
+       osc-app [--edge | --fullscreen | --windowed] [--sync-out [--output <name part>] [--capture <name part>] [--delay <ms>]]
        osc-app --list-devices
+  --settings <file> settings file to use (default: %APPDATA%\\oscililiser\\settings.toml)
+  --visualise       run the visualiser (display.mode and audio.sync_out.enabled from the settings)
   --edge            frame-band overlay around the screen (Windows)
+  --fullscreen      borderless fullscreen on display.monitor
+  --windowed        a window
   --sync-out        delay the audio through a virtual cable so the visuals land on the sound (docs/SYNC_OUT.md)
   --output <name>   speakers/headphones for --sync-out (any part of the name, see --list-devices)
   --capture <name>  the cable to capture (default \"CABLE\")
   --delay <ms>      audio delay D for --sync-out (default 120; [ and ] change it live)
-  --list-devices    print the audio devices and exit";
+  --list-devices    print the audio devices and exit
+Mode and sync-out flags override the settings for that run.";
 
 fn parse_args() -> Result<Args> {
     let mut a = Args::default();
-    let mut it = std::env::args().skip(1);
+    let mut it = std::env::args_os().skip(1);
     while let Some(arg) = it.next() {
+        let arg = arg
+            .into_string()
+            .map_err(|a| anyhow::anyhow!("argument {a:?} isn't valid Unicode"))?;
         let (key, inline) = match arg.split_once('=') {
             Some((k, v)) if k.starts_with("--") => (k.to_owned(), Some(v.to_owned())),
             _ => (arg.clone(), None),
@@ -738,13 +889,17 @@ fn parse_args() -> Result<Args> {
         let mut value = |name: &str| -> Result<String> {
             inline
                 .clone()
-                .or_else(|| it.next())
+                .or_else(|| it.next().and_then(|v| v.into_string().ok()))
                 .with_context(|| format!("{name} needs a value\n{USAGE}"))
         };
         match key.as_str() {
+            "--visualise" | "--visualize" => a.visualise = true,
             "--edge" => a.edge = true,
+            "--fullscreen" => a.fullscreen = true,
+            "--windowed" => a.windowed = true,
             "--sync-out" => a.sync_out = true,
             "--list-devices" => a.list_devices = true,
+            "--settings" => a.settings = Some(value("--settings")?.into()),
             "--output" => a.output = Some(value("--output")?),
             "--capture" => a.capture = Some(value("--capture")?),
             "--delay" => {
@@ -765,30 +920,54 @@ fn parse_args() -> Result<Args> {
     Ok(a)
 }
 
+fn open_store(args: &Args) -> Result<osc_settings::Store> {
+    match &args.settings {
+        Some(p) => osc_settings::Store::open(p),
+        None => osc_settings::Store::open_default(),
+    }
+    .map_err(|e| anyhow::anyhow!("settings: {e}"))
+}
+
+/// No mode flags: the control panel. One panel at a time; the visualiser it starts outlives it.
+fn run_panel(args: &Args) -> Result<()> {
+    let store = open_store(args)?;
+    let _lock = match host::InstanceLock::acquire(&host::beside(store.path(), "panel.lock")) {
+        Ok(l) => l,
+        Err(pid) => {
+            println!("the control panel is already open (pid {pid})");
+            return Ok(());
+        }
+    };
+    let child = host::ChildHost::new().with_settings(store.path());
+    osc_panel::run(store, Box::new(child))
+}
+
 fn main() -> Result<()> {
     let args = parse_args()?;
     if args.list_devices {
         return sync::list_devices();
     }
-    println!("oscililiser {}", osc_core::VERSION);
-    let mut config = load_config()?;
-    {
-        let so = &mut config.audio.sync_out;
-        so.enabled |= args.sync_out;
-        if let Some(o) = &args.output {
-            so.output_device = o.clone();
-        }
-        if let Some(c) = &args.capture {
-            so.capture_device = c.clone();
-        }
-        if let Some(d) = args.delay_ms {
-            so.delay_ms = d.clamp(20.0, 1000.0);
-        }
+    if !args.runs_visualiser() {
+        return run_panel(&args);
     }
+    println!("oscililiser {}", osc_core::VERSION);
+    let store = open_store(&args)?;
+    let settings_path = store.path().to_owned();
+    // One visualiser at a time (the panel's Start reuses a running one).
+    let _instance =
+        match host::InstanceLock::acquire(&host::beside(&settings_path, "visualiser.lock")) {
+            Ok(l) => l,
+            Err(pid) => {
+                println!("the visualiser is already running (pid {pid})");
+                return Ok(());
+            }
+        };
+    let overrides = args.overrides();
+    let config = overrides.apply(store.config());
     if config.flash.strobe_enabled {
         println!(
             "\n  ⚠  PHOTOSENSITIVITY WARNING: this visualiser flashes (at most {} flashes per second).\n     \
-             Press S to turn strobes off, or set [flash] strobe_enabled = false in oscililiser.toml.\n",
+             Press S to turn strobes off, or turn the strobe off in the control panel (F1).\n",
             config.flash.max_per_second.floor()
         );
     }
@@ -800,16 +979,18 @@ fn main() -> Result<()> {
     if sync_devs.is_some() {
         println!("\n{}\n", sync::SILENCE_WARNING);
         println!(
-            "  keys: F11/F fullscreen · S strobe · P palette · ↑/↓ latency ±10 ms · [/] audio delay ±10 ms \
+            "  keys: F1 panel · F11/F fullscreen · S strobe · P palette · ↑/↓ latency ±10 ms · [/] audio delay ±10 ms \
              (or type [ or ] + Enter here) · D debug · Esc quit\n"
         );
     } else {
         println!(
-            "  keys: F11/F fullscreen · S strobe · P palette · ↑/↓ latency ±10 ms · D debug · Esc quit\n"
+            "  keys: F1 panel · F11/F fullscreen · S strobe · P palette · ↑/↓ latency ±10 ms · D debug · Esc quit\n"
         );
     }
+    let settings_rx = reload::watch(store, overrides);
     let stop = Arc::new(AtomicBool::new(false));
-    let audio = start_audio(&config, stop.clone(), sync_devs)?;
+    let (reconfigure_tx, reconfigure_rx) = mpsc::channel();
+    let audio = start_audio(&config, stop.clone(), sync_devs, reconfigure_rx)?;
     let _streams = audio.streams;
     if let Some(ctl) = &audio.sync {
         ctl.spawn_console_keys();
@@ -825,7 +1006,16 @@ fn main() -> Result<()> {
         last_frame: Instant::now(),
         last_time: 0.0,
         sync: audio.sync,
+        config: config.clone(),
+        settings: settings_rx,
+        reconfigure: reconfigure_tx,
+        pending_restart: Vec::new(),
     };
+    if !config.flash.strobe_enabled {
+        let mut c = live.director.controls();
+        c.strobe_enabled = false;
+        live.director.set_controls(c);
+    }
     let farewell = || {
         if sync_running {
             println!(
@@ -834,7 +1024,7 @@ fn main() -> Result<()> {
             );
         }
     };
-    if args.edge {
+    if config.display.mode == osc_core::config::DisplayMode::Edge {
         #[cfg(windows)]
         {
             let r = edge::run(&config, &mut live);
@@ -843,7 +1033,7 @@ fn main() -> Result<()> {
             return r;
         }
         #[cfg(not(windows))]
-        bail!("--edge needs Windows (DirectComposition overlay)");
+        bail!("edge mode needs Windows (DirectComposition overlay)");
     }
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Wait);
@@ -852,6 +1042,7 @@ fn main() -> Result<()> {
         gpu: None,
         live,
         stop,
+        settings: settings_path,
     };
     let r = event_loop.run_app(&mut app);
     farewell();

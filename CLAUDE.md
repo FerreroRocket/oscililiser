@@ -24,7 +24,9 @@ crates/
   osc-analysis/  PURE: samples in -> MusicState out. Deterministic, no IO, no clocks.
   osc-director/  PURE: MusicState stream -> SceneParams (what the visuals should do).
   osc-render/    wgpu: beam/phosphor accumulation, elements, bloom, CRT post.
-  osc-app/       binary: windows, display modes, tray, hotkeys, settings, wiring.
+  osc-settings/  layered user settings (defaults + user overrides), schema + help from default.toml, Host trait.
+  osc-panel/     the control panel (egui).
+  osc-app/       binary: control panel launcher, visualiser (windows, display modes, live settings), wiring.
 tools/
   osc-lab/       CLI: analyse WAV -> CSV/JSON + PNG feature plots; render frames/video offline.
 ```
@@ -47,7 +49,11 @@ tools/
   (hybrid with real analysis when audio is given): scene.csv, director.png, summary.md in target/lab/direct/
 - `cargo run --release -p osc-lab -- latency [--audio testdata/tracks]` reports analysis report lag per event kind
   and the Director/renderer attack lag (hit → visual peak); see docs/PHASE10A.md
-- `cargo run -p osc-app --release` (live, Windows only)
+- `cargo check --release -p osc-app` / `cargo clippy --release --workspace --all-targets -- -D warnings` (2 cores: always `--release`)
+- `cargo run -p osc-app --release` opens the control panel, which starts the visualiser as a child (`--visualise`) (Windows only).
+  `--settings <file>` uses another settings file (default `%APPDATA%\oscililiser\settings.toml`, only changed keys).
+  `--visualise` runs the visualiser as the settings say; `--edge`/`--fullscreen`/`--windowed`/`--sync-out [--output …]` run it directly
+  with those overrides; `--list-devices` lists audio endpoints. The visualiser applies settings edits live (see PLAN §4, Phase 11).
 
 ## Hard rules
 1. **Audio callback never allocates, locks, logs or blocks.** It copies samples into `rtrb` and returns.

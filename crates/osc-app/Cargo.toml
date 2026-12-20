@@ -25,6 +25,9 @@ wgpu.workspace = true
 winit.workspace = true
 pollster.workspace = true
 toml.workspace = true
+notify.workspace = true
+osc-settings = { path = "../osc-settings" }
+osc-panel = { path = "../osc-panel" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
