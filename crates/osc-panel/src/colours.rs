@@ -1209,8 +1209,7 @@ fn sound_rules(panel: &mut Panel, ui: &mut Ui) -> bool {
     }
     let mut action: Option<(usize, i32)> = None; // -1 up, +1 down, 0 delete
     let mut pick = None;
-    for i in 0..n {
-        let rule = &mut panel.colors.draft.sounds[i];
+    for (i, rule) in panel.colors.draft.sounds.iter_mut().enumerate().take(n) {
         let (row, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
         let at = |ui: &mut Ui, k: usize, wd: f32| {
             ui.new_child(
