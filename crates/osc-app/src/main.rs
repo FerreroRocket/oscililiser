@@ -477,6 +477,11 @@ pub(crate) fn low_latency_present(
     paced.then(|| Duration::from_secs_f64(1.0 / fps.clamp(10.0, 1000.0)))
 }
 
+/// Width / height of an output.
+pub(crate) fn aspect(width: u32, height: u32) -> f32 {
+    width.max(1) as f32 / height.max(1) as f32
+}
+
 struct Gpu {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -484,6 +489,8 @@ struct Gpu {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     renderer: Renderer,
+    /// The adapter (for the stage light's `auto` quality).
+    adapter: wgpu::AdapterInfo,
     /// Frame period when the present mode doesn't pace the loop (mailbox), else `None` (vsync).
     pace: Option<Duration>,
     last_draw: Instant,
@@ -508,6 +515,38 @@ pub(crate) struct Live {
     reconfigure: mpsc::Sender<Config>,
     /// Restart-only keys whose saved value differs from the running one (printed once per change).
     pending_restart: Vec<String>,
+    /// Phase 14D: `show.quality` / `render.stage` changed; the renderer picks it up (`take_stage_update`).
+    stage_update: bool,
+}
+
+/// Phase 14D: the renderer's stage-light luminance report, for the Director's rule-6 cap.
+pub(crate) fn stage_report(r: osc_render::stage::StageLuminance) -> osc_director::StageReport {
+    osc_director::StageReport {
+        mean: r.mean,
+        bright_area: r.bright_area,
+        master: r.master,
+        age: r.age,
+    }
+}
+
+/// Phase 14D: the per-frame renderer ↔ Director handshake for the light show, before `Live::next`.
+/// Feeds the present-to-present time to the `auto` stage quality, hands the stage-light luminance report
+/// to the Director (rule 6), and applies a changed `show.quality` / `render.stage`.
+pub(crate) fn stage_frame(
+    renderer: &mut Renderer,
+    adapter: &wgpu::AdapterInfo,
+    live: &mut Live,
+    frame_s: f32,
+) {
+    if let Some(cfg) = live.take_stage_update() {
+        renderer.set_stage_quality(cfg.show.quality, adapter);
+        renderer.set_stage_look(&cfg.render.stage);
+    }
+    if let Some(tier) = renderer.report_frame_time(frame_s) {
+        outln!("stage light: {tier:?} quality");
+    }
+    live.director
+        .set_stage_luminance(stage_report(renderer.stage_luminance()));
 }
 
 impl Live {
@@ -556,7 +595,15 @@ impl Live {
         let has = |p: &str| changed.iter().any(|s| s.path == p);
         // Director: director/flash/palettes/render values (the renderer's post, palette and beam values
         // come in the SceneParams) and the edge cap. Flashes stay behind the FlashLimiter.
+        // Phase 14D: `show.*` (style, layout, movement, energy, fog, edge_intensity, desk) reach the
+        // lighting desk through here too; quality and the stage look go to the renderer.
         self.director.set_config(&new);
+        if changed
+            .iter()
+            .any(|s| s.path == "show.quality" || s.path.starts_with("render.stage."))
+        {
+            self.stage_update = true;
+        }
         let mut c = self.director.controls();
         if has("director.palette") {
             c.palette = new.director.palette;
@@ -592,6 +639,11 @@ impl Live {
         self.config = new;
     }
 
+    /// The config in effect, if `show.quality` or `render.stage` changed since the last call.
+    pub fn take_stage_update(&mut self) -> Option<&Config> {
+        std::mem::take(&mut self.stage_update).then_some(&self.config)
+    }
+
     /// The latest analyser state (debug readout).
     pub fn state(&mut self) -> MusicState {
         self.snaps.read().state
@@ -613,7 +665,12 @@ impl ApplicationHandler for App {
             return;
         }
         match self.create_gpu(event_loop) {
-            Ok(g) => self.gpu = Some(g),
+            Ok(g) => {
+                self.live
+                    .director
+                    .set_view(aspect(g.config.width, g.config.height), false);
+                self.gpu = Some(g);
+            }
             Err(e) => {
                 errln!("can't start the renderer: {e:#}");
                 event_loop.exit();
@@ -643,6 +700,10 @@ impl ApplicationHandler for App {
                     gpu.config.height = size.height;
                     gpu.surface.configure(&gpu.device, &gpu.config);
                     gpu.renderer.resize(&gpu.device, size.width, size.height);
+                    // Phase 14D: the rig follows the window's shape (also on a fullscreen toggle).
+                    self.live
+                        .director
+                        .set_view(aspect(size.width, size.height), false);
                 }
             }
             WindowEvent::RedrawRequested => self.draw(),
@@ -726,6 +787,7 @@ impl App {
         let mut renderer = Renderer::new(&device, config.format, &self.config.render)
             .map_err(|e| anyhow::anyhow!(e))?;
         renderer.resize(&device, config.width, config.height);
+        renderer.set_stage_quality(self.config.show.quality, &info);
         Ok(Gpu {
             window,
             surface,
@@ -733,6 +795,7 @@ impl App {
             queue,
             config,
             renderer,
+            adapter: info,
             pace,
             last_draw: Instant::now(),
         })
@@ -806,7 +869,9 @@ impl App {
 
     fn draw(&mut self) {
         let Some(gpu) = &mut self.gpu else { return };
-        gpu.last_draw = Instant::now();
+        let now = Instant::now();
+        let frame_s = now.duration_since(gpu.last_draw).as_secs_f32();
+        gpu.last_draw = now;
         // Acquire the swapchain image *before* sampling the stream clock: with vsync the acquire is
         // where the loop waits, and a scene computed before that wait would be stale when shown.
         let frame = match gpu.surface.get_current_texture() {
@@ -818,6 +883,7 @@ impl App {
             }
             _ => return,
         };
+        stage_frame(&mut gpu.renderer, &gpu.adapter, &mut self.live, frame_s);
         let (scene, wave) = self.live.next();
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -1053,6 +1119,7 @@ fn main() -> Result<()> {
         settings: settings_rx,
         reconfigure: reconfigure_tx,
         pending_restart: Vec::new(),
+        stage_update: false,
     };
     if !config.flash.strobe_enabled {
         let mut c = live.director.controls();

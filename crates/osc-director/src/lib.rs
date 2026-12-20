@@ -16,6 +16,12 @@
 //!   stiffness comes from `[director.springs]`.
 //! - **Strobe**: all flashes are requested from the one [`FlashLimiter`] (CLAUDE.md rule 6); its output is
 //!   the only thing ever written to `SceneParams::strobe.level`.
+//! - **Light show** (Phase 14D): the Director owns the lighting desk ([`osc_show::Desk`]). Each frame it
+//!   gets the state, the events the queue releases this frame (at their `time`), the resolved colours and
+//!   the edge mode, and its rig goes in `SceneParams::rig`. In the Stage, Hybrid and Scope styles the rig
+//!   replaces the spawned accents (lasers, split lasers, spotlights, spot beams, sweeps, flares); Classic
+//!   keeps them and has an empty rig. `rig.master` is capped from the renderer's stage-luminance report
+//!   ([`Director::set_stage_luminance`], see `stage_guard.rs`) so a beam in the eye obeys rule 6 too.
 
 mod accents;
 pub mod beat;
@@ -23,9 +29,11 @@ mod colors;
 pub mod flash;
 mod gate;
 pub mod spring;
+mod stage_guard;
 mod sweeps;
 
 use osc_core::config::{DirectorConfig, FlashConfig, Palettes, RenderConfig};
+use osc_core::rig::{RigState, ShowStyle};
 use osc_core::scene::{
     BassBody, Beam, Echo, Harsh, Lasers, Lissajous, MoodWeights, Phosphor, Post, Scope, Spawn,
     SpawnKind, Spotlights, Strobe, Zigzag,
@@ -37,7 +45,10 @@ use osc_core::{
 use accents::{Accents, SeedTag, gap_s, pattern_seed};
 pub use flash::{FlashLimiter, FlashRequest, FlashSource};
 use gate::Gate;
+use osc_show::Desk;
 use spring::SpringBank;
+use stage_guard::StageGuard;
+pub use stage_guard::StageReport;
 use sweeps::SweepState;
 
 /// Runtime switches the app changes without touching the config (hotkeys, tray, display mode).
@@ -110,7 +121,19 @@ pub struct Director {
     impact_window: bool,
     /// Phase 13: custom colour preset state (cycle, sound tints).
     color_state: colors::ColorState,
+    /// Phase 14D: the lighting desk, and a fresh one for `reset` (kept in step with config and aspect).
+    desk: Desk,
+    desk_fresh: Desk,
+    /// `show.style`.
+    style: ShowStyle,
+    /// Output width / height.
+    aspect: f32,
+    /// Photosensitivity cap of `rig.master` from the renderer's luminance report (rule 6).
+    stage_guard: StageGuard,
 }
+
+/// Aspect ratio the Director assumes until [`Director::set_view`] says otherwise.
+const DEFAULT_ASPECT: f32 = 16.0 / 9.0;
 
 /// The onset kind of each pattern stream.
 const STREAM_KINDS: [EventKind; 4] = [
@@ -193,6 +216,11 @@ impl Director {
             silence_at: None,
             impact_window: false,
             color_state: colors::ColorState::new(&config.color),
+            desk: Desk::new(config, DEFAULT_ASPECT),
+            desk_fresh: Desk::new(config, DEFAULT_ASPECT),
+            style: config.show.style,
+            aspect: DEFAULT_ASPECT,
+            stage_guard: StageGuard::default(),
         }
     }
 
@@ -208,6 +236,33 @@ impl Director {
         self.limiter
             .set_config(&config.flash, config.director.flash_decay_s);
         self.color_state.set_config(&config.color);
+        self.desk.set_config(config);
+        self.desk_fresh = Desk::new(config, self.aspect);
+        self.style = config.show.style;
+    }
+
+    /// Phase 14D: the output's shape and display mode. `aspect` is width / height (the rig is laid out
+    /// for the screen's width in world space); `edge_mode` sets [`Controls::edge_mode`] (the light show
+    /// runs at `show.edge_intensity` and steers out to the edges). Call it at start-up, on a resize and
+    /// when the display mode changes.
+    pub fn set_view(&mut self, aspect: f32, edge_mode: bool) {
+        if aspect.is_finite() && aspect > 0.0 {
+            self.aspect = aspect;
+            self.desk.set_aspect(aspect);
+            self.desk_fresh.set_aspect(aspect);
+        }
+        self.controls.edge_mode = edge_mode;
+    }
+
+    /// Phase 14D: the renderer's latest stage-light luminance report (`Renderer::stage_luminance()`,
+    /// 1–3 frames old). Call it before each [`Director::direct`]; it caps `rig.master` (rule 6).
+    pub fn set_stage_luminance(&mut self, report: StageReport) {
+        self.stage_guard.set_report(report);
+    }
+
+    /// Phase 14D: what the lighting desk is doing (diagnostics, `osc-lab show`).
+    pub fn desk_status(&self) -> osc_show::DeskStatus {
+        self.desk.status()
     }
 
     /// Start the drop-flash window: `drop_flash_bars` downbeats, or as many seconds' worth of kicks.
@@ -308,6 +363,12 @@ impl Director {
             silence_at: None,
             impact_window: false,
             color_state: self.color_state.fresh(),
+            desk: self.desk_fresh.clone(),
+            desk_fresh: self.desk_fresh.clone(),
+            style: self.style,
+            aspect: self.aspect,
+            // Like the limiter, the guard's onset window survives a reset.
+            stage_guard: self.stage_guard.clone(),
         };
         std::mem::swap(self, &mut fresh);
     }
@@ -1162,7 +1223,7 @@ impl Director {
         if s.silent {
             self.sweeps.stop();
         }
-        let sweeps = self.sweeps.frame(&c.accents, time, calm_w);
+        let mut sweeps = self.sweeps.frame(&c.accents, time, calm_w);
         let spotlights = Spotlights {
             intensity: b
                 .go(
@@ -1222,6 +1283,35 @@ impl Director {
             edge_only: self.controls.edge_mode,
         };
 
+        // ------------------------------------------------------------------ light show (Phase 14D)
+        let rig = if self.style == ShowStyle::Classic {
+            RigState {
+                style: ShowStyle::Classic,
+                count: 0,
+                ..RigState::default()
+            }
+        } else {
+            // The rig replaces the spawned accents; the scope, zigzags, ghosts, bass body and strobe stay.
+            spawns.retain(|sp| matches!(sp.kind, SpawnKind::Zigzag | SpawnKind::ShatterGhosts));
+            let sweeps_off = osc_core::scene::Sweeps {
+                intensity: 0.0,
+                ..sweeps
+            };
+            sweeps = sweeps_off;
+            let mut rig =
+                self.desk
+                    .update(time, &s, &self.due, &scene_colors, self.controls.edge_mode);
+            rig.style = self.style;
+            rig
+        };
+        let drawn = matches!(rig.style, ShowStyle::Stage | ShowStyle::Hybrid) && rig.count > 0;
+        let rig = RigState {
+            master: self
+                .stage_guard
+                .cap(rig.master, master, &self.flash_cfg, dt, drawn),
+            ..rig
+        };
+
         self.started = true;
         SceneParams {
             time,
@@ -1231,7 +1321,7 @@ impl Director {
             palette: self.controls.palette,
             colors,
             scene_colors,
-            rig: osc_core::RigState::default(),
+            rig,
             beat,
             phosphor,
             beam,

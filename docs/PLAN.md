@@ -300,6 +300,12 @@ That reads as "PNGs flashing up". Phase 14 replaces them with a **persistent lig
 **Stages and agents.**
 1. **14A, look development (stage renderer, part 1).** Volumetric pass and quality tiers, driven by hand-written test rigs. Stills and clips go to the user. ∥ **14B, the desk** (`osc-show`): fixtures, physics, modulators, cues, memory. Validated with lab metrics.
 2. **14C, scope-style vector renderer** ∥ **14D, integration**: Director → desk → `SceneParams.rig`, mapping the old accents to fixture pushes, keeping `Classic`.
+   - **14D (done, docs/PHASE14D.md):** the Director owns the `Desk`; additive API `Director::set_view(aspect, edge_mode)`,
+     `Director::set_stage_luminance(StageReport)` (rule-6 cap of `rig.master`), `Director::desk_status()`;
+     `osc_show::Desk::set_aspect`. In Stage/Hybrid/Scope the spawned lasers, split lasers, spotlights, spot beams,
+     flares and sweeps are off (the rig replaces them); Classic is bit-identical to pre-14 with an empty rig
+     (`style = Classic, count = 0`). The app wires `set_stage_quality` / `report_frame_time` / `stage_luminance`;
+     `show.*` applies live. `osc-lab render --style/--layout/--quality`.
 3. **14E: the panel's Show tab** (style, rig layout Club/Arena/Minimal, movement, energy, fog, quality, edge intensity), with colour presets mapped onto fixtures. Then tuning on the 7 tracks.
 
 **Aliveness metrics (`osc-lab show`):**

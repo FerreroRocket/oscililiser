@@ -67,6 +67,38 @@ pub struct RenderArgs {
     /// preset's body (`base = …`, `scope.mode = …`, `[[sounds]]` …), named after the file.
     #[arg(long)]
     preset: Option<PathBuf>,
+    /// Phase 14: how the light show is drawn (default: `show.style` from the config, i.e. stage).
+    #[arg(long, value_parser = parse_style)]
+    style: Option<osc_core::rig::ShowStyle>,
+    /// Phase 14: rig layout, minimal | club | arena (default: `show.layout`).
+    #[arg(long, value_parser = parse_layout)]
+    layout: Option<osc_core::config::RigLayout>,
+    /// Phase 14: stage-light quality, auto | low | medium | high (default: `show.quality`; auto picks Low
+    /// on a software renderer).
+    #[arg(long, value_parser = parse_quality)]
+    quality: Option<osc_core::config::ShowQuality>,
+}
+
+fn parse_enum<T: serde::de::DeserializeOwned>(
+    s: &str,
+    what: &str,
+    names: &str,
+) -> Result<T, String> {
+    toml::Value::String(s.to_ascii_lowercase())
+        .try_into()
+        .map_err(|_| format!("unknown {what} `{s}` (expected {names})"))
+}
+
+fn parse_style(s: &str) -> Result<osc_core::rig::ShowStyle, String> {
+    parse_enum(s, "style", "stage | hybrid | scope | classic")
+}
+
+fn parse_layout(s: &str) -> Result<osc_core::config::RigLayout, String> {
+    parse_enum(s, "layout", "minimal | club | arena")
+}
+
+fn parse_quality(s: &str) -> Result<osc_core::config::ShowQuality, String> {
+    parse_enum(s, "quality", "auto | low | medium | high")
 }
 
 /// Load `--preset` into `config.color` and make it active (see [`RenderArgs::preset`]).
@@ -128,7 +160,7 @@ pub fn apply_preset_file(config: &mut Config, path: &Path) -> Result<String> {
     Ok(name)
 }
 
-/// MusicState + events → Director → SceneParams, one frame at a time.
+/// MusicState + events → Director (with its lighting desk) → SceneParams, one frame at a time.
 struct Driver {
     director: Director,
     script: Option<crate::scripted::Script>,
@@ -231,6 +263,16 @@ impl Source {
     }
 }
 
+/// The renderer's stage-light report, for the Director's photosensitivity cap (rule 6).
+pub fn stage_report(r: osc_render::stage::StageLuminance) -> osc_director::StageReport {
+    osc_director::StageReport {
+        mean: r.mean,
+        bright_area: r.bright_area,
+        master: r.master,
+        age: r.age,
+    }
+}
+
 fn parse_range(s: &str) -> Result<(f64, f64)> {
     let (a, b) = s
         .split_once("..")
@@ -327,12 +369,18 @@ pub fn render(args: RenderArgs, mut config: Config) -> Result<()> {
         }
         None => None,
     };
-    let mut director = Director::new(&config);
-    if args.edge {
-        let mut c = director.controls();
-        c.edge_mode = true;
-        director.set_controls(c);
+    if let Some(style) = args.style {
+        config.show.style = style;
     }
+    if let Some(layout) = args.layout {
+        config.show.layout = layout;
+    }
+    if let Some(q) = args.quality {
+        config.show.quality = q;
+    }
+    let mut director = Director::new(&config);
+    // The rig is laid out for the output's shape; edge mode tones the show down (show.edge_intensity).
+    director.set_view(args.width as f32 / args.height.max(1) as f32, args.edge);
     let mut driver = Driver {
         director,
         script,
@@ -341,16 +389,20 @@ pub fn render(args: RenderArgs, mut config: Config) -> Result<()> {
     let mut off = Offscreen::new(args.width, args.height, &config.render)
         .map_err(|e| anyhow!("can't start the renderer: {e}"))?;
     off.set_edge_overlay(args.edge);
+    off.set_stage_quality(config.show.quality);
     let dt = 1.0 / args.fps;
     let frame_at = |n: i64| start + n as f64 * dt;
     let warmup = (args.history / dt).round() as i64;
     let last = ((end - start) / dt).round() as i64;
     println!(
-        "rendering {}x{} @ {} fps on {}{}",
+        "rendering {}x{} @ {} fps on {}, {:?} style ({:?} rig, stage {:?}){}",
         args.width,
         args.height,
         args.fps,
         off.adapter(),
+        config.show.style,
+        config.show.layout,
+        off.renderer.stage_tier(),
         if off.renderer.hot_reload() {
             " (shaders hot-reloaded from disk)"
         } else {
@@ -366,6 +418,9 @@ pub fn render(args: RenderArgs, mut config: Config) -> Result<()> {
         if t < 0.0 {
             continue;
         }
+        driver
+            .director
+            .set_stage_luminance(stage_report(off.stage_luminance()));
         let (scene, wave) = driver.scene(&mut source, t, dt as f32);
         off.step(&scene, &wave);
         warm_frames += 1;
@@ -379,6 +434,9 @@ pub fn render(args: RenderArgs, mut config: Config) -> Result<()> {
     }
 
     if !clip {
+        driver
+            .director
+            .set_stage_luminance(stage_report(off.stage_luminance()));
         let (scene, wave) = driver.scene(&mut source, start, dt as f32);
         let rgba = off.frame(&scene, &wave);
         write_png(&args.out, args.width, args.height, &rgba)?;
@@ -418,6 +476,9 @@ pub fn render(args: RenderArgs, mut config: Config) -> Result<()> {
     let mut stdin = child.stdin.take().expect("piped stdin");
     let t0 = Instant::now();
     for n in 0..=last {
+        driver
+            .director
+            .set_stage_luminance(stage_report(off.stage_luminance()));
         let (scene, wave) = driver.scene(&mut source, frame_at(n), dt as f32);
         let rgba = off.frame(&scene, &wave);
         stdin.write_all(&rgba).context("writing frames to ffmpeg")?;

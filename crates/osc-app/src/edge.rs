@@ -169,13 +169,18 @@ pub fn run(config: &Config, live: &mut Live) -> Result<()> {
         Renderer::new(&device, cfg.format, &config.render).map_err(|e| anyhow::anyhow!(e))?;
     renderer.resize(&device, cfg.width, cfg.height);
     renderer.set_edge_overlay(true);
+    renderer.set_stage_quality(config.show.quality, &info);
     let mut c = live.director.controls();
     c.edge_mode = true;
     c.edge_area = 0.25; // matches the band and edge-strobe mask in crt.wgsl
     live.director.set_controls(c);
+    // Phase 14D: the light show in edge mode (show.edge_intensity, beams steered out to the edges).
+    live.director
+        .set_view(crate::aspect(cfg.width, cfg.height), true);
     outln!("edge mode running: work normally underneath; Ctrl+C here to quit.");
 
     let mut last_draw = std::time::Instant::now();
+    let mut last_present = std::time::Instant::now();
     while pump() {
         if let Some(period) = pace {
             // Mailbox doesn't block in present: pace the loop ourselves.
@@ -201,6 +206,10 @@ pub fn run(config: &Config, live: &mut Live) -> Result<()> {
             }
         };
         // Sample the stream clock after the (possibly blocking) acquire, so the scene is fresh.
+        let now = std::time::Instant::now();
+        let frame_s = now.duration_since(last_present).as_secs_f32();
+        last_present = now;
+        crate::stage_frame(&mut renderer, &info, live, frame_s);
         let (scene, wave) = live.next();
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = device.create_command_encoder(&Default::default());

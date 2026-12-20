@@ -31,6 +31,7 @@ osc-audio = { path = "crates/osc-audio" }
 osc-analysis = { path = "crates/osc-analysis" }
 osc-director = { path = "crates/osc-director" }
 osc-render = { path = "crates/osc-render" }
+osc-show = { path = "crates/osc-show" }
 
 # audio
 cpal = "0.18.2"

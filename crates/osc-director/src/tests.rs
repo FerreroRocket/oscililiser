@@ -4,7 +4,15 @@ use super::*;
 use osc_core::Envelope;
 use osc_core::scene::Sweeps;
 
+/// The default config in the Classic style: most tests here look at the spawned accents, which only
+/// Classic emits (Phase 14D). [`stage_config`] is the shipped default (Stage).
 fn config() -> Config {
+    let mut c = stage_config();
+    c.show.style = ShowStyle::Classic;
+    c
+}
+
+fn stage_config() -> Config {
     toml::from_str(osc_core::config::DEFAULT_TOML).expect("default config parses")
 }
 
@@ -1877,6 +1885,385 @@ fn song_change_resets_density_but_a_short_gap_does_not() {
             assert!(dense > 0.0 && after == 0.0, "dense {dense} → {after}");
         } else {
             assert!(after > 0.0, "dense {dense} → {after}");
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------ Phase 14D: light show
+
+/// A clean (all finite) groove with a steady stream of drum hits, so `sanitize` is the identity.
+fn show_seq(frames: usize) -> Vec<(MusicState, Vec<Event>, f64, f32)> {
+    let mut rng = Rng(0x14D);
+    let dt = 1.0 / 60.0;
+    (0..frames)
+        .map(|i| {
+            let t = i as f64 * f64::from(dt);
+            let section = if i > frames / 2 {
+                Section::Drop
+            } else {
+                Section::Groove
+            };
+            let mut s = locked(t, section);
+            s.onsets.kick = if i % 20 == 0 { 0.9 } else { 0.0 };
+            let mut ev = Vec::new();
+            for (k, kind) in [
+                EventKind::Kick,
+                EventKind::Snare,
+                EventKind::Hat,
+                EventKind::Onset,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if rng.f() < 0.08 + 0.04 * k as f32 {
+                    ev.push(Event {
+                        kind,
+                        strength: 0.3 + 0.7 * rng.f(),
+                        time: t,
+                    });
+                }
+            }
+            if i % 37 == 0 {
+                ev.push(Event {
+                    kind: EventKind::Motif { id: 3 },
+                    strength: 0.8,
+                    time: t,
+                });
+            }
+            if i == frames / 3 {
+                ev.push(Event {
+                    kind: EventKind::SweepStart { rising: true },
+                    strength: 0.9,
+                    time: t,
+                });
+            }
+            if i == frames / 2 + 1 {
+                ev.push(Event {
+                    kind: EventKind::DropStart,
+                    strength: 1.0,
+                    time: t,
+                });
+            }
+            (s, ev, t, dt)
+        })
+        .collect()
+}
+
+fn run_show(cfg: &Config, seq: &[(MusicState, Vec<Event>, f64, f32)]) -> Vec<SceneParams> {
+    let mut d = Director::new(cfg);
+    seq.iter()
+        .map(|(s, e, t, dt)| d.direct(s, e, *t, *dt))
+        .collect()
+}
+
+fn styled(style: ShowStyle) -> Config {
+    let mut c = stage_config();
+    c.show.style = style;
+    c
+}
+
+#[test]
+fn the_rig_is_present_only_in_the_rig_styles() {
+    let seq = show_seq(240);
+    for style in [
+        ShowStyle::Stage,
+        ShowStyle::Hybrid,
+        ShowStyle::Scope,
+        ShowStyle::Classic,
+    ] {
+        let out = run_show(&styled(style), &seq);
+        for p in &out {
+            assert_eq!(p.rig.style, style);
+            if style == ShowStyle::Classic {
+                assert_eq!(p.rig.count, 0, "Classic has an empty rig");
+            } else {
+                assert!(p.rig.count > 0, "{style:?} has a rig");
+            }
+        }
+        if style != ShowStyle::Classic {
+            assert!(
+                out.iter().any(|p| p.rig.active().count() > 0),
+                "{style:?}: some light is lit"
+            );
+        }
+    }
+    // The shipped default is Stage.
+    assert_eq!(stage_config().show.style, ShowStyle::Stage);
+}
+
+fn replaced_by_rig(k: SpawnKind) -> bool {
+    !matches!(k, SpawnKind::Zigzag | SpawnKind::ShatterGhosts)
+}
+
+/// Classic is exactly the pre-14 output (verified bit for bit against the pre-14D Director when this
+/// landed); here: the rig styles differ from it only in the rig, the replaced accents and the sweeps,
+/// so the desk feeds nothing back into the rest of the scene.
+#[test]
+fn classic_is_unchanged_and_the_rig_styles_only_drop_the_replaced_accents() {
+    let seq = show_seq(900);
+    let classic = run_show(&styled(ShowStyle::Classic), &seq);
+    assert!(
+        classic
+            .iter()
+            .flat_map(|p| &p.spawns)
+            .any(|s| replaced_by_rig(s.kind)),
+        "the sequence exercises the accents"
+    );
+    assert!(classic.iter().any(|p| p.sweeps.intensity > 0.0));
+    for style in [ShowStyle::Stage, ShowStyle::Hybrid, ShowStyle::Scope] {
+        let out = run_show(&styled(style), &seq);
+        for (c, p) in classic.iter().zip(&out) {
+            assert!(p.spawns.iter().all(|s| !replaced_by_rig(s.kind)));
+            assert_eq!(p.sweeps.intensity, 0.0);
+            let kept: Vec<Spawn> = c
+                .spawns
+                .iter()
+                .filter(|s| !replaced_by_rig(s.kind))
+                .copied()
+                .collect();
+            let mut a = c.clone();
+            a.spawns = kept;
+            a.sweeps.intensity = 0.0;
+            a.rig = p.rig;
+            assert_eq!(&a, p, "{style:?} at t {}", c.time);
+        }
+    }
+}
+
+#[test]
+fn events_reach_the_desk_at_their_scheduled_time() {
+    let cfg = stage_config();
+    let seq = show_seq(300);
+    let mut d = Director::new(&cfg);
+    let mut desk = osc_show::Desk::new(&cfg, DEFAULT_ASPECT);
+    // Everything arrives 0.4 s early (a predicted hit), and a drop is announced 1 s ahead.
+    let mut arrivals: Vec<Vec<Event>> = vec![Vec::new(); seq.len()];
+    for (i, (_, ev, _, _)) in seq.iter().enumerate() {
+        arrivals[i.saturating_sub(24)].extend(ev.iter().copied());
+    }
+    arrivals[10].push(Event {
+        kind: EventKind::DropStart,
+        strength: 1.0,
+        time: 70.0 / 60.0,
+    });
+    let mut queue: Vec<Event> = Vec::new();
+    let mut puff_at = None;
+    for (i, (s, _, t, dt)) in seq.iter().enumerate() {
+        let p = d.direct(s, &arrivals[i], *t, *dt);
+        queue.extend(arrivals[i].iter().copied());
+        let mut due: Vec<Event> = queue.iter().filter(|e| e.time <= *t).copied().collect();
+        due.sort_by(|a, b| a.time.total_cmp(&b.time));
+        queue.retain(|e| e.time > *t);
+        let want = desk.update(*t, s, &due, &p.scene_colors, false);
+        assert_eq!(p.rig, want, "frame {i}");
+        if puff_at.is_none() && p.rig.haze.puff > 0.5 {
+            puff_at = Some(i);
+        }
+    }
+    assert_eq!(
+        puff_at,
+        Some(70),
+        "the drop's haze puff lands on its frame, not on arrival"
+    );
+}
+
+#[test]
+fn set_view_edge_mode_scales_the_master_and_aspect_rebuilds_the_rig() {
+    let cfg = stage_config();
+    let seq = show_seq(120);
+    let mut full = Director::new(&cfg);
+    let mut edge = Director::new(&cfg);
+    edge.set_view(DEFAULT_ASPECT, true);
+    assert!(edge.controls().edge_mode);
+    let (mut a, mut b) = (None, None);
+    for (s, e, t, dt) in &seq {
+        a = Some(full.direct(s, e, *t, *dt));
+        b = Some(edge.direct(s, e, *t, *dt));
+    }
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert!((a.rig.master - 1.0).abs() < 1e-6);
+    assert!((b.rig.master - cfg.show.edge_intensity).abs() < 1e-6);
+    edge.set_view(DEFAULT_ASPECT, false);
+    assert!(!edge.controls().edge_mode);
+
+    // A wider screen spreads the rig wider (positions follow the screen's world width).
+    let mut wide = Director::new(&cfg);
+    wide.set_view(32.0 / 9.0, false);
+    let (s, e, t, dt) = &seq[0];
+    let w = wide.direct(s, e, *t, *dt);
+    let n = Director::new(&cfg).direct(s, e, *t, *dt);
+    let span = |p: &SceneParams| {
+        p.rig.fixtures[..p.rig.count as usize]
+            .iter()
+            .map(|f| f.position[0].abs())
+            .fold(0.0f32, f32::max)
+    };
+    assert!(span(&w) > 1.3 * span(&n), "{} vs {}", span(&w), span(&n));
+}
+
+fn bright_report(master: f32) -> StageReport {
+    StageReport {
+        mean: 0.8,
+        bright_area: 0.6,
+        master,
+        age: 1,
+    }
+}
+
+#[test]
+fn luminance_cap_lowers_master_for_large_bright_light_and_never_raises_it() {
+    let cfg = stage_config();
+    let seq = show_seq(200);
+    let mut plain = Director::new(&cfg);
+    let mut capped = Director::new(&cfg);
+    let mut small = Director::new(&cfg);
+    let mut lowered = 0;
+    for (i, (s, e, t, dt)) in seq.iter().enumerate() {
+        let p = plain.direct(s, e, *t, *dt);
+        if i > 0 {
+            capped.set_stage_luminance(bright_report(1.0));
+            // A dim, small-area report: nothing to cap.
+            small.set_stage_luminance(StageReport {
+                mean: 0.05,
+                bright_area: 0.01,
+                master: 1.0,
+                age: 2,
+            });
+        }
+        let c = capped.direct(s, e, *t, *dt);
+        let q = small.direct(s, e, *t, *dt);
+        assert!(c.rig.master <= p.rig.master + 1e-6, "never raised");
+        assert!(q.rig.master <= p.rig.master + 1e-6, "never raised");
+        assert_eq!(q.rig.master, p.rig.master, "a dim report changes nothing");
+        if i > 0 {
+            // Large-area: the mean may not exceed max_luminance_change (0.5 of the measured 0.8 at master 1),
+            // scaled by how the scene master moved since.
+            assert!(
+                c.rig.master < 0.95 * p.rig.master,
+                "frame {i}: {}",
+                c.rig.master
+            );
+            lowered += 1;
+        }
+        // Everything else is untouched; the limiter alone writes the strobe.
+        assert_eq!(c.strobe, p.strobe);
+        assert_eq!(c.master, p.master);
+    }
+    assert!(lowered > 0);
+}
+
+/// Count frames whose rig master is held at the "can't be large-area" level.
+fn dim_frames(cfg: &Config, fps: f32, frames: usize) -> usize {
+    let mut d = Director::new(cfg);
+    let mut dim = 0;
+    for i in 0..frames {
+        let t = f64::from(i as f32 / fps);
+        // A head sweeping through the eye: large-area bright every other report.
+        let large = i % 2 == 0;
+        d.set_stage_luminance(StageReport {
+            mean: if large { 0.3 } else { 0.05 },
+            bright_area: if large { 0.3 } else { 0.0 },
+            master: 1.0,
+            age: 1 + (i % 2) as u32,
+        });
+        let p = d.direct(&locked(t, Section::Groove), &[], t, 1.0 / fps);
+        if p.rig.master < 0.6 {
+            dim += 1;
+        }
+    }
+    dim
+}
+
+#[test]
+fn large_area_onsets_are_rate_limited_even_with_the_limits_off() {
+    let mut on = stage_config();
+    on.flash.limit_brightness = false; // isolate the rate rule
+    assert!(on.flash.limit_rate);
+    // 30 onsets/s against a budget of 3: held dim most of the time.
+    assert!(dim_frames(&on, 60.0, 240) > 150);
+
+    let mut off = on.clone();
+    off.flash.limit_rate = false;
+    // Limits off: only the technical ceiling (32 onsets/s). 30/s passes ...
+    assert_eq!(dim_frames(&off, 60.0, 240), 0);
+    // ... 72/s does not.
+    assert!(dim_frames(&off, 144.0, 576) > 0);
+}
+
+#[test]
+fn the_show_is_deterministic() {
+    let cfg = stage_config();
+    let seq = show_seq(400);
+    let go = || {
+        let mut d = Director::new(&cfg);
+        d.set_view(1.6, false);
+        seq.iter()
+            .enumerate()
+            .map(|(i, (s, e, t, dt))| {
+                if i % 3 == 0 {
+                    d.set_stage_luminance(StageReport {
+                        mean: 0.1 + 0.001 * (i % 50) as f32,
+                        bright_area: if i % 40 < 5 { 0.4 } else { 0.02 },
+                        master: 1.0,
+                        age: 1 + (i % 3) as u32,
+                    });
+                }
+                d.direct(s, e, *t, *dt)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(go(), go());
+}
+
+#[test]
+fn fuzzed_show_inputs_stay_in_range() {
+    for style in [ShowStyle::Stage, ShowStyle::Hybrid, ShowStyle::Scope] {
+        let mut cfg = styled(style);
+        let mut d = Director::new(&cfg);
+        let mut rng = Rng(0x14D_F022 ^ style as u64);
+        let mut t = 0.0;
+        for i in 0..6_000 {
+            let dt = 1.0 / (30.0 + rng.f() * 330.0);
+            t += dt as f64;
+            if rng.f() < 0.01 {
+                let aspect = [0.0, f32::NAN, 0.5, 1.0, 2.4, 1.78][(rng.next() % 6) as usize];
+                d.set_view(aspect, rng.f() < 0.5);
+            }
+            if rng.f() < 0.3 {
+                let pick = |r: &mut Rng| {
+                    [f32::NAN, f32::INFINITY, -1.0, 0.0, 0.3, 2.0][(r.next() % 6) as usize]
+                };
+                d.set_stage_luminance(StageReport {
+                    mean: pick(&mut rng),
+                    bright_area: pick(&mut rng),
+                    master: pick(&mut rng),
+                    age: (rng.next() % 20) as u32,
+                });
+            }
+            if i % 1000 == 999 {
+                cfg.flash.limit_rate = !cfg.flash.limit_rate;
+                cfg.show.layout = [
+                    osc_core::config::RigLayout::Minimal,
+                    osc_core::config::RigLayout::Club,
+                    osc_core::config::RigLayout::Arena,
+                ][(rng.next() % 3) as usize];
+                d.set_config(&cfg);
+            }
+            let s = random_state(&mut rng, t - 0.01);
+            let ev = random_events(&mut rng, t);
+            let p = d.direct(&s, &ev, t, dt);
+            check_ranges(&p, &cfg);
+            let r = &p.rig;
+            assert!(r.master.is_finite() && (0.0..=1.5).contains(&r.master));
+            assert!(r.count as usize <= osc_core::rig::MAX_FIXTURES);
+            for f in &r.fixtures[..r.count as usize] {
+                for x in f.position.iter().chain(&f.direction).chain(&f.color) {
+                    assert!(x.is_finite());
+                }
+                assert!(f.intensity.is_finite() && f.intensity >= 0.0);
+            }
+            assert!(r.haze.density.is_finite() && r.haze.puff.is_finite());
+            assert!(p.spawns.iter().all(|s| !replaced_by_rig(s.kind)));
         }
     }
 }

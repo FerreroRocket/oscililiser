@@ -44,7 +44,8 @@ tools/
   downbeat accuracy per reference track (`testdata/tracks/` + `testdata/annotations/`) and fixture
 - `cargo run -p osc-lab -- render <file.wav|flac> --at 62.5 --out frame.png` (offline frame render through the real Director;
   `--clip a..b --out clip.mp4` for video with audio; uses `<stem>.toml` for sections/character until Phase 4. Without a GPU,
-  set `WGPU_BACKEND=gl` for the software renderer)
+  set `WGPU_BACKEND=gl` for the software renderer; Phase 14: `--style stage|hybrid|scope|classic --layout minimal|club|arena
+  --quality low|medium|high` for the light show)
 - `cargo run --release -p osc-lab -- direct [--audio testdata/tracks]` drives the Director from the annotations
   (hybrid with real analysis when audio is given): scene.csv, director.png, summary.md in target/lab/direct/
 - `cargo run --release -p osc-lab -- latency [--audio testdata/tracks]` reports analysis report lag per event kind

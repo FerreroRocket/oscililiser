@@ -2405,6 +2405,7 @@ name = "osc-director"
 version = "0.2.0"
 dependencies = [
  "osc-core",
+ "osc-show",
  "toml",
 ]
 
