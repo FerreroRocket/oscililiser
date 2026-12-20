@@ -20,6 +20,7 @@ pub struct Offscreen {
     height: u32,
     padded_row: u32,
     adapter_info: String,
+    info: wgpu::AdapterInfo,
 }
 
 impl Offscreen {
@@ -40,6 +41,7 @@ impl Offscreen {
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
             .map_err(|e| format!("request_device: {e}"))?;
         let mut renderer = Renderer::new(&device, OUT_FORMAT, config)?;
+        renderer.set_stage_quality(osc_core::config::ShowQuality::Auto, &info);
         renderer.resize(&device, width, height);
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("offscreen target"),
@@ -75,12 +77,28 @@ impl Offscreen {
             height,
             padded_row,
             adapter_info,
+            info,
         })
     }
 
     /// Edge-overlay mode (see [`Renderer::set_edge_overlay`]).
     pub fn set_edge_overlay(&mut self, on: bool) {
         self.renderer.set_edge_overlay(on);
+    }
+
+    /// Phase 14 stage-light quality (`Auto` picks from this adapter).
+    pub fn set_stage_quality(&mut self, quality: osc_core::config::ShowQuality) {
+        self.renderer.set_stage_quality(quality, &self.info);
+    }
+
+    /// The latest stage-light luminance report. Waits for the GPU first, so after a few frames it is
+    /// at most a frame or two old.
+    pub fn stage_luminance(&mut self) -> crate::stage::StageLuminance {
+        // Map whatever was copied, wait, read.
+        self.renderer.collect_stage_luminance();
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        self.renderer.collect_stage_luminance();
+        self.renderer.stage_luminance()
     }
 
     /// Adapter name and backend.

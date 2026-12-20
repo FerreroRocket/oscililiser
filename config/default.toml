@@ -459,6 +459,19 @@ grain = 0.04
 chroma_aberration = 0.6        # px at 1080p
 haze = 0.2
 
+[render.stage]                 # Phase 14 stage light: fixtures shining through haze (docs/PHASE14A.md)
+beam_gain = 1.0                # moving-head and wash beams in the haze (1 = calibrated default)
+laser_gain = 1.0               # laser beams in the haze
+lens_gain = 1.0                # the fixtures' lenses
+glare = 1.0                    # glare around a lens or laser aperture pointing at the viewer
+spill = 1.0                    # light spilled onto the screen where beams hit it
+sparkle = 1.0                  # laser sparkle where the haze is densest
+haze_contrast = 0.8            # 0 = uniform glow, 1 = strongly billowing haze
+forward_scatter = 0.55         # Henyey-Greenstein g, 0..0.9: beams aimed at you look brighter
+laser_width_mm = 3.0           # laser beam core diameter
+bloom = 0.4                    # share of the stage light that feeds the bloom and halation, 0..2
+auto_target_fps = 60.0         # the frame rate quality = "auto" tries to hold
+
 # --------------------------------------------------------------------------------------- display
 [display]
 mode = "windowed"              # fullscreen | edge | windowed

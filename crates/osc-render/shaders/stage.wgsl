@@ -1,0 +1,347 @@
+// Phase 14A stage light: the rig's fixtures shining through animated haze in front of the scope.
+// One fullscreen pass at reduced resolution. Per pixel, a camera ray crosses the haze volume
+// (z from -3 to the screen at 0) and gathers single scattering from:
+// - cones (moving heads, washes): equiangular samples along the ray-cone interval, so the 1/r² hot spot
+//   near the lens is sampled densely; each sample reads the haze noise, so beams reveal the billows;
+// - laser rays: closed-form closest approach between the camera ray and the beam, a Gaussian core and a
+//   soft halo, a haze sample (and sparkle) at the closest point;
+// - lenses and laser apertures seen by the camera (a hot disc, and glare when aimed at the viewer);
+// - spill: beams lighting the screen glass where they hit z = 0.
+// Output is HDR linear light, added over the scope before bloom (see crt.wgsl / bloom.wgsl).
+
+struct Stage {
+    cam_pos: vec4<f32>,    // xyz eye, w tan(fov/2)
+    cam_right: vec4<f32>,  // xyz, w aspect
+    cam_up: vec4<f32>,     // xyz, w time (s)
+    cam_fwd: vec4<f32>,    // xyz, w master
+    haze: vec4<f32>,       // density, puff, steps per cone, frame
+    off1: vec4<f32>,       // billow noise offset (m), w cone count
+    off2: vec4<f32>,       // detail noise offset (m), w ray count
+    gains: vec4<f32>,      // beam, laser, lens, spill
+    look: vec4<f32>,       // glare, sparkle, HG g, laser core radius (m)
+    misc: vec4<f32>,       // haze contrast, edge, target height px, -
+};
+
+struct Cone {
+    pos: vec4<f32>,    // xyz lens, w kind (1 head, 2 wash)
+    dir: vec4<f32>,    // xyz aim, w cos(outer half-angle)
+    color: vec4<f32>,  // rgb × intensity, w cos(inner half-angle)
+    extra: vec4<f32>,  // beam normalisation, softness, hash, lens radius (m)
+};
+
+struct Ray {
+    origin: vec4<f32>, // xyz aperture, w length (m)
+    dir: vec4<f32>,    // xyz, w hash
+    color: vec4<f32>,  // rgb × intensity, w 1 = ends on the screen
+};
+
+@group(1) @binding(0) var<uniform> S: Stage;
+@group(1) @binding(1) var<storage, read> cones: array<Cone>;
+@group(1) @binding(2) var<storage, read> rays: array<Ray>;
+@group(1) @binding(3) var noise_t: texture_3d<f32>;
+@group(1) @binding(4) var noise_s: sampler;
+
+const PI: f32 = 3.14159265;
+const NOISE_TILE: f32 = 6.0;     // metres per noise tile (NOISE_TILE_M in stage.rs)
+const NEAR_Z: f32 = -3.0;
+// Calibration: radiance scales so gain 1 gives a beam of ~1-3 HDR units through medium haze.
+const BEAM_K: f32 = 20.0;
+const LASER_K: f32 = 0.0035;
+const LENS_K: f32 = 3.0;
+const SPILL_K: f32 = 0.35;
+
+// Interleaved gradient noise (Jimenez): a well-spread per-pixel jitter.
+fn ign(p: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+// Haze density at a world point: billows (domain-warped fBm drifting with the air), denser near the
+// floor, a turbulent puff on top, faded out at the near end of the volume.
+fn haze_at(p: vec3<f32>) -> f32 {
+    // Large patches (~1.5 m) drifting with the air, domain-warping the billows (~0.4 m) and the fine
+    // wisps (~0.15 m), which drift faster: the structure churns rather than sliding past as one block.
+    let n1 = textureSampleLevel(noise_t, noise_s, (p + S.off1.xyz) * (1.0 / NOISE_TILE), 0.0);
+    let warp = (n1.gba - vec3(0.5)) * 1.2;
+    let n2 = textureSampleLevel(noise_t, noise_s, (p * 3.0 + S.off1.zxy * 2.0 + warp) * (1.0 / NOISE_TILE), 0.0);
+    let n3 = textureSampleLevel(noise_t, noise_s, (p * 7.0 + S.off2.xyz + warp * 2.0) * (1.0 / NOISE_TILE), 0.0).r;
+    let billow = n2.r * 0.55 + n3 * 0.3 + n1.r * 0.3 - 0.075;
+    let structured = smoothstep(0.3, 0.8, billow);
+    var d = mix(0.5, structured * structured * 3.0, S.misc.x);
+    d *= 1.0 + 0.35 * clamp(-p.y * 0.6, 0.0, 1.0);
+    // The puff: a dense, turbulent cloud rolling out at floor level.
+    let puff = S.haze.y * (0.3 + 3.0 * smoothstep(0.4, 0.85, n2.g * 0.6 + n3 * 0.5)) * (1.0 - 0.5 * clamp(p.y, 0.0, 1.0));
+    let fade = smoothstep(NEAR_Z, NEAR_Z + 0.8, p.z);
+    return (S.haze.x * d + puff) * fade;
+}
+
+// Henyey-Greenstein phase, normalised so isotropic = 1.
+fn phase(cos_t: f32) -> f32 {
+    let g = S.look.z;
+    let den = 1.0 + g * g - 2.0 * g * cos_t;
+    return (1.0 - g * g) / (den * sqrt(den));
+}
+
+// Angular beam profile: 1 inside the inner cone, a soft shoulder to 0 at the outer cone, and a hotter core.
+fn profile(c: Cone, cos_a: f32) -> f32 {
+    let edge = smoothstep(c.dir.w, c.color.w, cos_a);
+    // Hot centre: real beams peak on axis. Narrower for a hard beam.
+    let a = acos(clamp(cos_a, -1.0, 1.0));
+    let half_in = acos(clamp(c.color.w, -1.0, 1.0)) + 1e-4;
+    let core = exp(-2.5 * (a / half_in) * (a / half_in));
+    return edge * (0.55 + 0.45 * core * (1.5 - c.extra.y));
+}
+
+fn inside_cone(c: Cone, x: vec3<f32>) -> bool {
+    let v = x - c.pos.xyz;
+    return dot(v, c.dir.xyz) > c.dir.w * length(v);
+}
+
+// The interval of the camera ray (t in [t0, t1]) inside the cone's forward nappe. A cone narrower than
+// 90° is convex, so the interval is a single piece. Returns (ta, tb) with tb <= ta when missed.
+fn cone_interval(c: Cone, ro: vec3<f32>, rd: vec3<f32>, t0: f32, t1: f32) -> vec2<f32> {
+    let d = c.dir.xyz;
+    let co = ro - c.pos.xyz;
+    let c2 = c.dir.w * c.dir.w;
+    let dv = dot(rd, d);
+    let cv = dot(co, d);
+    var a = dv * dv - c2;
+    if (abs(a) < 1e-6) {
+        a = select(-1e-6, 1e-6, a >= 0.0);
+    }
+    let b = 2.0 * (dv * cv - c2 * dot(rd, co));
+    let cc = cv * cv - c2 * dot(co, co);
+    let disc = b * b - 4.0 * a * cc;
+    if (disc < 0.0) {
+        if (inside_cone(c, ro + rd * (0.5 * (t0 + t1)))) {
+            return vec2(t0, t1);
+        }
+        return vec2(1.0, 0.0);
+    }
+    let sq = sqrt(disc);
+    let ra = (-b - sq) / (2.0 * a);
+    let rb = (-b + sq) / (2.0 * a);
+    let r1 = min(ra, rb);
+    let r2 = max(ra, rb);
+    // Candidate pieces: [t0, r1], [r1, r2], [r2, t1] (clipped); keep the one inside.
+    let p0 = vec2(t0, min(r1, t1));
+    let p1 = vec2(max(r1, t0), min(r2, t1));
+    let p2 = vec2(max(r2, t0), t1);
+    if (p1.y > p1.x && inside_cone(c, ro + rd * (0.5 * (p1.x + p1.y)))) {
+        return p1;
+    }
+    if (p0.y > p0.x && inside_cone(c, ro + rd * (0.5 * (p0.x + p0.y)))) {
+        return p0;
+    }
+    if (p2.y > p2.x && inside_cone(c, ro + rd * (0.5 * (p2.x + p2.y)))) {
+        return p2;
+    }
+    return vec2(1.0, 0.0);
+}
+
+fn cone_light(c: Cone, ro: vec3<f32>, rd: vec3<f32>, t0: f32, t1: f32, jit: f32, pix: f32,
+              screen_pt: vec3<f32>, has_screen: bool) -> vec3<f32> {
+    let p = c.pos.xyz;
+    let d = c.dir.xyz;
+    let col = c.color.rgb;
+    var L = vec3(0.0);
+
+    // --- lens: a hot disc where the camera sees it, glare when the camera stands in the beam.
+    let to_lens = p - ro;
+    let dl = length(to_lens);
+    let vl = to_lens / dl;
+    let facing = dot(d, -vl);
+    if (facing > 0.0 && dot(vl, S.cam_fwd.xyz) > 0.0) {
+        let ang = length(rd - vl * dot(rd, vl)) ;      // ≈ angle from the lens centre (small angles)
+        let behind = dot(rd, vl) <= 0.0;
+        let r_ang = c.extra.w / dl * sqrt(facing);    // foreshortened disc
+        let aa = max(pix, 1e-5);
+        let disc = 1.0 - smoothstep(r_ang - aa, r_ang + aa, ang);
+        let on_axis = profile(c, facing);
+        let lens = col * S.gains.z * LENS_K * (0.25 * facing + 5.0 * on_axis);
+        if (!behind) {
+            L += lens * disc;
+            // Glare: a 1/θ² halo plus a soft wide veil, both only when aimed at the viewer.
+            let x = ang / max(r_ang, aa);
+            let glare = on_axis * on_axis * S.look.x * (0.6 / (1.0 + x * x) + 0.08 * exp(-ang * 4.0));
+            // Faint starburst along the camera axes.
+            let lx = abs(dot(rd - vl, S.cam_right.xyz));
+            let ly = abs(dot(rd - vl, S.cam_up.xyz));
+            let star = on_axis * S.look.x * 0.25 * exp(-min(lx, ly) / (aa * 1.2)) * exp(-max(lx, ly) / (r_ang * 12.0 + aa));
+            L += col * S.gains.z * LENS_K * (glare + star);
+            // Even off-axis a lit lens leaks a little glow.
+            L += col * S.gains.z * 0.25 * facing / (1.0 + x * x * 0.5);
+        }
+    }
+
+    // --- spill on the screen where the cone lands.
+    if (has_screen) {
+        let v = screen_pt - p;
+        let r2 = dot(v, v);
+        let cos_a = dot(v, d) * inverseSqrt(max(r2, 1e-6));
+        if (cos_a > c.dir.w) {
+            L += col * c.extra.x * profile(c, cos_a) * S.gains.w * SPILL_K / (r2 + 0.05);
+        }
+    }
+
+    // --- in-scattering along the ray inside the cone.
+    let iv = cone_interval(c, ro, rd, t0, t1);
+    if (iv.y <= iv.x) {
+        return L;
+    }
+    // Equiangular sampling about the lens (Kulla & Fajardo 2012): t = tp + h·tan(θ).
+    let tp = dot(p - ro, rd);
+    let h = max(length(ro + rd * tp - p), 0.02);
+    let th_a = atan((iv.x - tp) / h);
+    let th_b = atan((iv.y - tp) / h);
+    let n = max(S.haze.z, 1.0);
+    var acc = vec3(0.0);
+    var sum = 0.0;
+    for (var i = 0.0; i < n; i += 1.0) {
+        let th = mix(th_a, th_b, (i + jit) / n);
+        let t = tp + h * tan(th);
+        let x = ro + rd * t;
+        let v = x - p;
+        let r = length(v);
+        let w = v / max(r, 1e-4);
+        let cos_a = dot(w, d);
+        let prof = profile(c, cos_a);
+        if (prof > 0.0) {
+            // Near the lens the beam hasn't spread yet: soften 1/r² inside ~10 cm.
+            let near = r * r / (r * r + 0.01);
+            sum += prof * haze_at(x) * phase(dot(w, -rd)) * near;
+        }
+    }
+    // ∫ f(t)/r² dt ≈ (θb − θa)/h · mean(f) with equiangular samples.
+    acc = col * (sum / n) * (th_b - th_a) / h;
+    L += acc * c.extra.x * S.gains.x * BEAM_K;
+    return L;
+}
+
+fn laser_light(r: Ray, ro: vec3<f32>, rd: vec3<f32>, t_end: f32, pix: f32,
+               screen_pt: vec3<f32>, has_screen: bool) -> vec3<f32> {
+    let o = r.origin.xyz;
+    let d = r.dir.xyz;
+    let len = r.origin.w;
+    // Closest approach between the camera ray and the beam segment.
+    let w0 = ro - o;
+    let b = dot(rd, d);
+    let dd = dot(rd, w0);
+    let e = dot(d, w0);
+    let den = max(1.0 - b * b, 1e-6);
+    var s = clamp((e - b * dd) / den, 0.0, len);
+    let t = clamp(dot(o + d * s - ro, rd), 0.0, t_end);
+    s = clamp(dot(ro + rd * t - o, d), 0.0, len);
+    let x = ro + rd * t;
+    let hv = x - (o + d * s);
+    let h2 = dot(hv, hv);
+    // The core's on-screen width never drops below a pixel: thin lines stay anti-aliased, and their
+    // energy (∝ 1/width) is conserved so far beams don't vanish.
+    let fp = max(t, 0.05) * pix;
+    let wc = max(S.look.w, fp * 0.55);
+    let wh = wc * 7.0 + 0.01;
+    var L = vec3(0.0);
+    // Dot where the beam burns onto the screen.
+    if (has_screen && r.color.w > 0.5) {
+        let hit = o + d * len;
+        let ds = screen_pt - hit;
+        let fs = max(length(screen_pt - ro), 0.05) * pix;
+        let ws = max(0.006, fs * 0.6);
+        let q = dot(ds, ds);
+        L += r.color.rgb * S.gains.y * (2.5 * exp(-q / (2.0 * ws * ws)) + 0.25 * exp(-q / (2.0 * 0.04 * 0.04)));
+    }
+    if (h2 > wh * wh * 9.0) {
+        return L;
+    }
+    let sin_a = sqrt(den);
+    let path = 1.0 / max(sin_a, 0.25);
+    let dens = haze_at(x);
+    // Sparkle: fine noise peaks along the beam twinkle as the haze moves.
+    let sp = textureSampleLevel(noise_t, noise_s, (x * 3.1 + S.off2.zxy * 1.7) * (1.0 / NOISE_TILE), 0.0).a;
+    let spark = 1.0 + S.look.y * 6.0 * pow(sp, 6.0) * smoothstep(0.2, 0.6, dens);
+    let core = exp(-h2 / (2.0 * wc * wc)) / wc;
+    let halo = 0.012 * exp(-h2 / (2.0 * wh * wh)) / wh;
+    let ph = phase(dot(d, -rd));
+    L += r.color.rgb * S.gains.y * LASER_K * dens * ph * path * (core * spark + halo);
+    // Aperture: a bright point where the projector is, flaring when a beam points at the viewer.
+    let to_o = o - ro;
+    let dl = length(to_o);
+    let vo = to_o / dl;
+    let aim = dot(d, -vo);
+    if (aim > 0.0 && dot(rd, vo) > 0.0) {
+        let ang = length(rd - vo * dot(rd, vo));
+        let a_px = max(pix, 1e-5);
+        let in_eye = exp(-(1.0 - aim) * 4000.0);   // within ~1.3° of the eye
+        let src = exp(-ang * ang / (2.0 * a_px * a_px)) * (0.15 + 6.0 * in_eye);
+        let x2 = ang / (a_px * 2.0);
+        L += r.color.rgb * S.gains.y * (src + in_eye * S.look.x * 0.5 / (1.0 + x2 * x2));
+    }
+    return L;
+}
+
+@fragment
+fn fs_stage(in: FsIn) -> @location(0) vec4<f32> {
+    let ndc = vec2(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
+    // Edge mode: only the frame band is shown (crt.wgsl masks it); don't spend time inside.
+    if (S.misc.y > 0.5 && max(abs(ndc.x), abs(ndc.y)) < 0.8) {
+        return vec4(0.0);
+    }
+    let th = S.cam_pos.w;
+    let ro = S.cam_pos.xyz;
+    let rd = normalize(S.cam_fwd.xyz + S.cam_right.xyz * (ndc.x * th * S.cam_right.w) + S.cam_up.xyz * (ndc.y * th));
+    // The haze slab: z from NEAR_Z to the screen.
+    var t0 = 0.0;
+    var t1 = 40.0;
+    var has_screen = false;
+    if (abs(rd.z) > 1e-5) {
+        let ta = (NEAR_Z - ro.z) / rd.z;
+        let tb = (0.0 - ro.z) / rd.z;
+        t0 = max(0.0, min(ta, tb));
+        t1 = min(max(ta, tb), 40.0);
+        has_screen = tb > 0.0;
+    } else if (ro.z < NEAR_Z || ro.z > 0.0) {
+        return vec4(0.0);
+    }
+    let t_screen = select(40.0, (0.0 - ro.z) / rd.z, has_screen);
+    let screen_pt = ro + rd * t_screen;
+    let pix = 2.0 * th / S.misc.z;
+    let jit = ign(in.pos.xy + vec2(5.588238 * S.haze.w, 3.2 * S.haze.w));
+
+    var L = vec3(0.0);
+    let nc = u32(S.off1.w);
+    for (var i = 0u; i < nc; i++) {
+        L += cone_light(cones[i], ro, rd, t0, t1, jit, pix, screen_pt, has_screen);
+    }
+    let nr = u32(S.off2.w);
+    for (var j = 0u; j < nr; j++) {
+        L += laser_light(rays[j], ro, rd, t_screen, pix, screen_pt, has_screen);
+    }
+    L *= S.cam_fwd.w;
+    // Guard the HDR target against inf/NaN from degenerate geometry.
+    L = clamp(L, vec3(0.0), vec3(6.0e4));
+    return vec4(L, 1.0);
+}
+
+// Luminance report: each texel of the small grid is the mean (r) tone-mapped luminance and the share of
+// bright samples (g) over its block of the stage target. Uses the same exposure and tone curve as crt.wgsl.
+@group(1) @binding(5) var stage_in: texture_2d<f32>;
+@group(1) @binding(6) var lin_s: sampler;
+
+@fragment
+fn fs_lum(in: FsIn) -> @location(0) vec4<f32> {
+    let cell = vec2<f32>(1.0 / 32.0, 1.0 / 18.0);
+    let base = floor(in.uv / cell) * cell;
+    var m = 0.0;
+    var bright = 0.0;
+    for (var y = 0.0; y < 4.0; y += 1.0) {
+        for (var x = 0.0; x < 4.0; x += 1.0) {
+            let uv = base + cell * (vec2(x, y) + 0.5) / 4.0;
+            let c = max(textureSampleLevel(stage_in, lin_s, uv, 0.0).rgb, vec3(0.0)) * F.exposure;
+            let peak = max3(c);
+            let t = c * ((1.0 - exp(-peak)) / max(peak, 1e-6));
+            let l = dot(t, vec3(0.2126, 0.7152, 0.0722));
+            m += l;
+            bright += select(0.0, 1.0, l > 0.5);
+        }
+    }
+    return vec4(m / 16.0, bright / 16.0, 0.0, 1.0);
+}

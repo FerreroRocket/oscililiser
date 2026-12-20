@@ -6,10 +6,29 @@
 @group(1) @binding(2) var t2: texture_2d<f32>;
 @group(1) @binding(3) var t3: texture_2d<f32>;
 @group(1) @binding(4) var smp: sampler;
+@group(1) @binding(5) var t5: texture_2d<f32>;
 
-// Source = t0 + t1 (the first pass sums the fast and slow phosphors; later passes bind black to t1).
+// Source = t0 + t1 + t5 (the first pass sums the fast and slow phosphors and the Phase 14 stage light,
+// so bloom takes the beams; later passes bind black to t1 and t5).
 fn src(uv: vec2<f32>) -> vec3<f32> {
-    return textureSampleLevel(t0, smp, uv, 0.0).rgb + textureSampleLevel(t1, smp, uv, 0.0).rgb;
+    return textureSampleLevel(t0, smp, uv, 0.0).rgb + textureSampleLevel(t1, smp, uv, 0.0).rgb
+        + textureSampleLevel(t5, smp, unwarp(uv), 0.0).rgb * F.stage_bloom;
+}
+
+// crt.wgsl samples the bloom through the glass curvature, but draws the stage light flat (it is in front
+// of the glass). So the stage light enters the bloom at the inverse of that warp, and its glow lines up.
+fn unwarp(uv: vec2<f32>) -> vec2<f32> {
+    if (F.curvature <= 0.0) {
+        return uv;
+    }
+    let w = uv * 2.0 - 1.0;
+    let aspect = F.size.x * F.inv_size.y;
+    var p = w;
+    for (var i = 0; i < 4; i++) {
+        let q = p * vec2(1.0, 1.0 / aspect);
+        p = w / (1.0 + F.curvature * dot(q, q) * vec2(1.0, aspect * 0.5 + 0.5));
+    }
+    return p * 0.5 + 0.5;
 }
 
 @fragment

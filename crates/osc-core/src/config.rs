@@ -1018,6 +1018,57 @@ pub struct RenderConfig {
     pub post: crate::scene::Post,
     /// Hot-reload `.wgsl` files (debug builds only).
     pub hot_reload_shaders: bool,
+    /// Phase 14 stage light look (`[render.stage]`).
+    #[serde(default)]
+    pub stage: StageRenderConfig,
+}
+
+/// `[render.stage]`: the look of the Phase 14 stage light (lights through haze). See docs/PHASE14A.md.
+/// Gains are relative to the renderer's calibrated defaults (1 = default).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StageRenderConfig {
+    /// Brightness of moving-head and wash beams in the haze. ≥ 0.
+    pub beam_gain: f32,
+    /// Brightness of laser beams in the haze. ≥ 0.
+    pub laser_gain: f32,
+    /// Brightness of the fixtures' lenses. ≥ 0.
+    pub lens_gain: f32,
+    /// Glare around a lens or laser aperture that points at the viewer. ≥ 0.
+    pub glare: f32,
+    /// Light the beams spill onto the screen where they hit it (z = 0). ≥ 0.
+    pub spill: f32,
+    /// Laser sparkle where the haze is densest. ≥ 0.
+    pub sparkle: f32,
+    /// How much the haze billows: 0 = a uniform glow, 1 = strong structure. 0..1.
+    pub haze_contrast: f32,
+    /// Forward scattering of the haze (Henyey-Greenstein g): how much brighter a beam is when it points
+    /// towards the viewer. 0..0.9.
+    pub forward_scatter: f32,
+    /// Laser beam core diameter. Millimetres.
+    pub laser_width_mm: f32,
+    /// Share of the stage light that feeds the bloom (glow, halation). 0..2.
+    pub bloom: f32,
+    /// Frame rate the `auto` quality tier aims to hold. Frames per second.
+    pub auto_target_fps: f32,
+}
+
+impl Default for StageRenderConfig {
+    fn default() -> Self {
+        StageRenderConfig {
+            beam_gain: 1.0,
+            laser_gain: 1.0,
+            lens_gain: 1.0,
+            glare: 1.0,
+            spill: 1.0,
+            sparkle: 1.0,
+            haze_contrast: 0.8,
+            forward_scatter: 0.55,
+            laser_width_mm: 3.0,
+            bloom: 0.4,
+            auto_target_fps: 60.0,
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------ display

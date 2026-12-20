@@ -9,6 +9,7 @@
 //! - [`player`]: **provisional** stand-in for the Phase 6 Director (features → `SceneParams`).
 //!
 //! The renderer only reads `SceneParams` + `Waveform`; it never looks at `MusicState`.
+//! - [`stage`]: Phase 14A stage light: the rig's fixtures shining through haze in front of the scope.
 //! - [`elements`]: Phase 6b zigzag bursts, laser fans, flares, harsh split and repetition ghosts (spawn lifetimes).
 
 pub mod elements;
@@ -16,6 +17,7 @@ pub mod gpu;
 pub mod offscreen;
 pub mod player;
 pub mod shaders;
+pub mod stage;
 pub mod trace;
 
 pub use gpu::Renderer;
@@ -150,5 +152,78 @@ mod tests {
             centre > 150 && centre > far * 2,
             "pool {centre} vs far {far}"
         );
+    }
+
+    /// Phase 14A: a moving head shining sideways through the haze lights its beam and leaves the rest
+    /// dark; the luminance report sees it; without a rig the stage pass doesn't run. Skips without a GPU.
+    #[test]
+    fn stage_light_draws_a_beam() {
+        use osc_core::rig::{Fixture, FixtureKind, RigState};
+        let cfg: Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
+        let (w, h) = (320u32, 180u32);
+        let mut off = match Offscreen::new(w, h, &cfg.render) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("skipping GPU test: {e}");
+                return;
+            }
+        };
+        off.set_stage_quality(osc_core::config::ShowQuality::Medium);
+        let player = player::FakePlayer::new(cfg, player::FakePlayerConfig::embedded());
+        let mut scene = player.scene(&osc_core::MusicState::default(), 1.0 / 60.0);
+        scene.scope.intensity = 0.0;
+        scene.lissajous.intensity = 0.0;
+        scene.spawns.clear();
+        let wave = osc_core::Waveform::default();
+        let lum_at = |px: &[u8], x: u32, y: u32| {
+            let i = ((y * w + x) * 4) as usize;
+            u32::from(px[i]) + u32::from(px[i + 1]) + u32::from(px[i + 2])
+        };
+
+        // No rig: no stage pass, and the report says nothing is lit.
+        let dark = off.frame(&scene, &wave);
+        assert_eq!(off.renderer.stage_passes(), 0);
+
+        let mut rig = RigState::default();
+        rig.fixtures[0] = Fixture {
+            kind: FixtureKind::MovingHead,
+            id: 0,
+            position: [-2.6, 0.0, -1.0],
+            direction: [1.0, 0.0, 0.0],
+            color: [1.0, 1.0, 1.0],
+            intensity: 1.0,
+            beam_angle: 0.08,
+            softness: 0.2,
+            ..Fixture::default()
+        };
+        rig.count = 1;
+        rig.haze.density = 0.5;
+        scene.rig = rig;
+        let mut px = Vec::new();
+        for _ in 0..3 {
+            px = off.frame(&scene, &wave);
+        }
+        assert_eq!(off.renderer.stage_passes(), 3);
+        // The beam runs along the middle row; the top and bottom stay as dark as without it.
+        let beam = lum_at(&px, w / 2, h / 2);
+        let top = lum_at(&px, w / 2, h / 6);
+        assert!(beam > 150, "beam {beam} ({})", off.adapter());
+        assert!(beam > top * 4 + 30, "beam {beam} vs top {top}");
+        assert!(
+            top <= lum_at(&dark, w / 2, h / 6) + 40,
+            "top {top} vs no rig {}",
+            lum_at(&dark, w / 2, h / 6)
+        );
+        let lum = off.stage_luminance();
+        assert!(lum.age >= 1 && lum.mean > 0.005, "{lum:?}");
+        assert!(lum.bright_area < 0.5, "{lum:?}");
+
+        // Classic style: no stage pass.
+        scene.rig.style = osc_core::rig::ShowStyle::Classic;
+        off.frame(&scene, &wave);
+        assert_eq!(off.renderer.stage_passes(), 3);
+        off.frame(&scene, &wave);
+        let lum = off.stage_luminance();
+        assert_eq!(lum.mean, 0.0, "{lum:?}");
     }
 }

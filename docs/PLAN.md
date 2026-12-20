@@ -289,6 +289,9 @@ That reads as "PNGs flashing up". Phase 14 replaces them with a **persistent lig
 - **Stage:** at half resolution or lower, a scattering pass through animated 3D haze, with analytic beam integrals. Cones for heads and washes, hard lines and sparkle for lasers, glare towards the camera. Composited in front of the scope, then bloom.
   - Quality tiers low/medium/high/auto (auto picks by adapter and frame time). The target is 60 fps at 1080p on an MX450 at medium.
   - Edge mode: the lights scaled by `show.edge_intensity`, with haze only near the band.
+  - **14A (done, docs/PHASE14A.md):** `osc-render::stage` + `shaders/stage.wgsl`. Additive contract change: `RenderConfig.stage`
+    (`[render.stage]` look knobs). Renderer hooks for the app: `set_stage_quality(show.quality, &adapter_info)`,
+    `report_frame_time(s)`, and `stage_luminance()` → `stage::cap_master` for the Director (rule 6).
 - **Scope:** lasers and beams drawn as phosphor vectors through the existing beam pipeline.
 - **Hybrid:** stage haze and spill, with phosphor-vector lasers.
 

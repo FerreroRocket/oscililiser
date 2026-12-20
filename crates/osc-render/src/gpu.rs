@@ -8,10 +8,13 @@
 
 use crate::elements::Elements;
 use crate::shaders::ShaderSource;
+use crate::stage::{self, StageLuminance, StagePack, StageQuality, StageTier};
 use crate::trace::{self, Segment, View};
 use bytemuck::{Pod, Zeroable};
-use osc_core::config::RenderConfig;
+use osc_core::config::{RenderConfig, ShowQuality, StageRenderConfig};
 use osc_core::{ElementSlot, SceneParams, Waveform};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Format of the phosphor accumulators and bloom chain.
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -47,7 +50,8 @@ struct FrameUniform {
     encode_srgb: f32,
     strobe_level: f32,
     edge_overlay: f32,
-    _pad: [f32; 3],
+    stage_bloom: f32,
+    _pad: [f32; 2],
 }
 
 /// Exponential decay factor for one frame. τ ≤ 0 means "no persistence".
@@ -69,6 +73,7 @@ impl FrameUniform {
         size: [u32; 2],
         encode_srgb: bool,
         edge_overlay: bool,
+        stage_bloom: f32,
     ) -> FrameUniform {
         let (w, h) = (size[0] as f32, size[1] as f32);
         let res = h / 1080.0;
@@ -112,7 +117,12 @@ impl FrameUniform {
             encode_srgb: if encode_srgb { 1.0 } else { 0.0 },
             strobe_level: scene.strobe.level.clamp(0.0, 1.0),
             edge_overlay: if edge_overlay { 1.0 } else { 0.0 },
-            _pad: [0.0; 3],
+            stage_bloom: if stage_bloom.is_finite() {
+                stage_bloom.clamp(0.0, 2.0)
+            } else {
+                0.5
+            },
+            _pad: [0.0; 2],
         }
     }
 }
@@ -132,7 +142,61 @@ struct Targets {
     up: Vec<wgpu::BindGroup>,
     crt: wgpu::BindGroup,
     needs_clear: bool,
+    /// The stage-light target and the groups that read it, for the current tier (created on first use).
+    stage: Option<StageTarget>,
 }
+
+/// The reduced-resolution stage-light target and the bind groups that composite it.
+struct StageTarget {
+    tier: StageTier,
+    size: [u32; 2],
+    view: wgpu::TextureView,
+    /// Bloom's first downsample, reading (fast, slow, stage).
+    down_first: wgpu::BindGroup,
+    /// CRT, reading the stage light too.
+    crt: wgpu::BindGroup,
+    /// The luminance reduction, reading the stage target.
+    lum: wgpu::BindGroup,
+}
+
+/// Luminance read-back slot states.
+const SLOT_FREE: u8 = 0;
+const SLOT_COPIED: u8 = 1;
+const SLOT_MAPPING: u8 = 2;
+const SLOT_READY: u8 = 3;
+
+struct LumSlot {
+    buf: wgpu::Buffer,
+    state: Arc<AtomicU8>,
+    frame: u64,
+    master: f32,
+}
+
+/// GPU resources of the stage pass that don't depend on the output size.
+struct StageGpu {
+    bgl: wgpu::BindGroupLayout,
+    lum_bgl: wgpu::BindGroupLayout,
+    uniform: wgpu::Buffer,
+    cones: wgpu::Buffer,
+    rays: wgpu::Buffer,
+    bg: wgpu::BindGroup,
+    lum_target: wgpu::Texture,
+    lum_view: wgpu::TextureView,
+    slots: Vec<LumSlot>,
+    pack: StagePack,
+    quality: StageQuality,
+    look: StageRenderConfig,
+    /// Stage passes rendered (diagnostics, tests).
+    passes: u64,
+    frame: u64,
+    report: StageLuminance,
+    report_frame: u64,
+    noise: wgpu::Texture,
+    noise_uploaded: bool,
+}
+
+/// Format of the luminance-report grid (32 texels × 8 bytes = one 256-byte copy row).
+const LUM_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 struct Pipelines {
     decay: wgpu::RenderPipeline,
@@ -140,6 +204,8 @@ struct Pipelines {
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
     crt: wgpu::RenderPipeline,
+    stage: wgpu::RenderPipeline,
+    lum: wgpu::RenderPipeline,
 }
 
 /// The renderer. Create once per device; call [`Renderer::resize`] before rendering.
@@ -162,6 +228,7 @@ pub struct Renderer {
     elements: Elements,
     scope_points: Vec<[f32; 2]>,
     edge_overlay: bool,
+    stage: StageGpu,
 }
 
 const ADDITIVE: wgpu::BlendState = wgpu::BlendState {
@@ -262,6 +329,7 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                tex_entry(5),
             ],
         });
         let frame = device.create_buffer(&wgpu::BufferDescriptor {
@@ -287,7 +355,16 @@ impl Renderer {
             ..Default::default()
         });
         let shaders = ShaderSource::new(config.hot_reload_shaders);
-        let pipelines = build_pipelines(device, &shaders, &frame_bgl, &tex_bgl, target_format)?;
+        let stage = StageGpu::new(device, config.stage.clone());
+        let pipelines = build_pipelines(
+            device,
+            &shaders,
+            &frame_bgl,
+            &tex_bgl,
+            &stage.bgl,
+            &stage.lum_bgl,
+            target_format,
+        )?;
         let segment_capacity = 8192;
         Ok(Renderer {
             target_format,
@@ -308,7 +385,52 @@ impl Renderer {
             elements: Elements::default(),
             scope_points: Vec::new(),
             edge_overlay: false,
+            stage,
         })
+    }
+
+    /// Phase 14: the stage-light quality setting. `Auto` starts from the adapter (see
+    /// [`StageTier::for_adapter`]) and then follows [`Renderer::report_frame_time`].
+    pub fn set_stage_quality(&mut self, mode: ShowQuality, adapter: &wgpu::AdapterInfo) {
+        let tier = StageTier::for_adapter(adapter.device_type, &adapter.name);
+        self.stage.quality = StageQuality::new(mode, tier, self.stage.look.auto_target_fps);
+    }
+
+    /// Feed a measured frame time (seconds) to the `auto` quality controller. Returns the new tier when
+    /// it changed (the stage target is recreated on the next frame).
+    pub fn report_frame_time(&mut self, frame_s: f32) -> Option<StageTier> {
+        self.stage.quality.report_frame_time(frame_s)
+    }
+
+    /// The stage-light tier in use.
+    pub fn stage_tier(&self) -> StageTier {
+        self.stage.quality.tier()
+    }
+
+    /// The stage look (`[render.stage]`), e.g. after a settings hot reload.
+    pub fn set_stage_look(&mut self, look: &StageRenderConfig) {
+        self.stage.look = look.clone();
+    }
+
+    /// The latest measured stage-light luminance (a few frames late; `age` says how many). Feed it to
+    /// [`crate::stage::cap_master`] to keep the light show within the flash rules (docs/PHASE14A.md).
+    pub fn stage_luminance(&self) -> StageLuminance {
+        let mut r = self.stage.report;
+        if r.age > 0 {
+            r.age = (self.stage.frame - self.stage.report_frame).max(1) as u32;
+        }
+        r
+    }
+
+    /// Pick up finished luminance read-backs now (normally done at the start of each render). For
+    /// offscreen use after a device poll.
+    pub fn collect_stage_luminance(&mut self) {
+        self.stage.collect_luminance();
+    }
+
+    /// How many stage passes have been rendered (0 while there is no rig).
+    pub fn stage_passes(&self) -> u64 {
+        self.stage.passes
     }
 
     /// True if shaders are being read from disk and hot-reloaded.
@@ -331,6 +453,8 @@ impl Renderer {
                 &self.shaders,
                 &self.frame_bgl,
                 &self.tex_bgl,
+                &self.stage.bgl,
+                &self.stage.lum_bgl,
                 self.target_format,
             )
             .map(|p| self.pipelines = p),
@@ -366,7 +490,7 @@ impl Renderer {
         let bloom: Vec<wgpu::TextureView> = (1..=levels)
             .map(|i| hdr_texture(device, "bloom", size[0] >> i, size[1] >> i))
             .collect();
-        let group = |views: [&wgpu::TextureView; 4]| {
+        let group = |views: [&wgpu::TextureView; 5]| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("textures"),
                 layout: &self.tex_bgl,
@@ -391,20 +515,24 @@ impl Renderer {
                         binding: 4,
                         resource: wgpu::BindingResource::Sampler(&self.sampler),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(views[4]),
+                    },
                 ],
             })
         };
         let black = &self.black;
-        let down_first = group([&fast, &slow, black, black]);
+        let down_first = group([&fast, &slow, black, black, black]);
         let down = (0..bloom.len() - 1)
-            .map(|i| group([&bloom[i], black, black, black]))
+            .map(|i| group([&bloom[i], black, black, black, black]))
             .collect();
         let up = (0..bloom.len() - 1)
-            .map(|i| group([&bloom[i + 1], black, black, black]))
+            .map(|i| group([&bloom[i + 1], black, black, black, black]))
             .collect();
         // Halation/haze read a deep level (≈1/16 size): very wide, soft.
         let halo = &bloom[(bloom.len() - 1).min(3)];
-        let crt = group([&fast, &slow, &bloom[0], halo]);
+        let crt = group([&fast, &slow, &bloom[0], halo, black]);
         self.targets = Some(Targets {
             size,
             fast,
@@ -415,6 +543,69 @@ impl Renderer {
             up,
             crt,
             needs_clear: true,
+            stage: None,
+        });
+    }
+
+    /// Create (or re-create, after a tier change) the stage target and its bind groups.
+    fn ensure_stage_target(&mut self, device: &wgpu::Device) {
+        let tier = self.stage.quality.tier();
+        let Some(t) = self.targets.as_mut() else {
+            return;
+        };
+        if t.stage.as_ref().is_some_and(|s| s.tier == tier) {
+            return;
+        }
+        let div = tier.divisor();
+        let size = [
+            t.size[0].div_ceil(div).max(1),
+            t.size[1].div_ceil(div).max(1),
+        ];
+        let view = hdr_texture(device, "stage light", size[0], size[1]);
+        let group = |views: [&wgpu::TextureView; 5]| {
+            let mut entries: Vec<wgpu::BindGroupEntry> = views
+                .iter()
+                .enumerate()
+                .map(|(i, v)| wgpu::BindGroupEntry {
+                    binding: if i < 4 { i as u32 } else { 5 },
+                    resource: wgpu::BindingResource::TextureView(v),
+                })
+                .collect();
+            entries.push(wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(&self.sampler),
+            });
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("textures + stage"),
+                layout: &self.tex_bgl,
+                entries: &entries,
+            })
+        };
+        let black = &self.black;
+        let halo = &t.bloom[(t.bloom.len() - 1).min(3)];
+        let down_first = group([&t.fast, &t.slow, black, black, &view]);
+        let crt = group([&t.fast, &t.slow, &t.bloom[0], halo, &view]);
+        let lum = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("stage luminance"),
+            layout: &self.stage.lum_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        t.stage = Some(StageTarget {
+            tier,
+            size,
+            view,
+            down_first,
+            crt,
+            lum,
         });
     }
 
@@ -428,11 +619,26 @@ impl Renderer {
         scene: &SceneParams,
         wave: &Waveform,
     ) {
+        self.stage.frame += 1;
+        self.stage.collect_luminance();
+        if !self.stage.noise_uploaded {
+            self.stage.upload_noise(queue);
+        }
+        let stage_on = stage::stage_wanted(&scene.rig);
+        if stage_on {
+            self.ensure_stage_target(device);
+        }
         let t = self
             .targets
             .as_mut()
             .expect("call resize() before render()");
-        let uniform = FrameUniform::new(scene, t.size, self.encode_srgb, self.edge_overlay);
+        let uniform = FrameUniform::new(
+            scene,
+            t.size,
+            self.encode_srgb,
+            self.edge_overlay,
+            self.stage.look.bloom,
+        );
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniform));
 
         let view = View {
@@ -499,6 +705,105 @@ impl Renderer {
             }
         }
 
+        // 1b. stage light: the rig through haze, at the tier's resolution.
+        let stage_target = if stage_on { t.stage.as_ref() } else { None };
+        if let Some(st) = stage_target {
+            let sg = &mut self.stage;
+            sg.pack.build(
+                &scene.rig,
+                &sg.look,
+                st.tier,
+                t.size[0] as f32 / t.size[1] as f32,
+                scene.time,
+                (sg.frame % 1024) as u32,
+                st.size[1],
+                self.edge_overlay,
+            );
+            queue.write_buffer(&sg.uniform, 0, bytemuck::bytes_of(&sg.pack.uniform));
+            if !sg.pack.cones.is_empty() {
+                queue.write_buffer(&sg.cones, 0, bytemuck::cast_slice(&sg.pack.cones));
+            }
+            if !sg.pack.rays.is_empty() {
+                queue.write_buffer(&sg.rays, 0, bytemuck::cast_slice(&sg.pack.rays));
+            }
+            sg.passes += 1;
+            let pass_to = |encoder: &mut wgpu::CommandEncoder,
+                           label: &str,
+                           view: &wgpu::TextureView,
+                           pipeline: &wgpu::RenderPipeline,
+                           group: &wgpu::BindGroup| {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some(label),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_bind_group(0, &self.frame_bg, &[]);
+                pass.set_bind_group(1, group, &[]);
+                pass.set_pipeline(pipeline);
+                pass.draw(0..3, 0..1);
+            };
+            pass_to(encoder, "stage light", &st.view, &p.stage, &sg.bg);
+            // Luminance report: reduce to a small grid and copy it out (read back a few frames later).
+            if let Some(slot) = sg
+                .slots
+                .iter_mut()
+                .find(|s| s.state.load(Ordering::Acquire) == SLOT_FREE)
+            {
+                pass_to(encoder, "stage luminance", &sg.lum_view, &p.lum, &st.lum);
+                encoder.copy_texture_to_buffer(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &sg.lum_target,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &slot.buf,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(stage::LUM_GRID[0] * 8),
+                            rows_per_image: Some(stage::LUM_GRID[1]),
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width: stage::LUM_GRID[0],
+                        height: stage::LUM_GRID[1],
+                        depth_or_array_layers: 1,
+                    },
+                );
+                slot.frame = sg.frame;
+                slot.master = scene.rig.master;
+                slot.state.store(SLOT_COPIED, Ordering::Release);
+            }
+        } else if self
+            .stage
+            .slots
+            .iter()
+            .all(|s| s.state.load(Ordering::Acquire) == SLOT_FREE)
+        {
+            // No stage light: it adds nothing.
+            self.stage.report = StageLuminance {
+                age: 1,
+                ..StageLuminance::default()
+            };
+            self.stage.report_frame = self.stage.frame;
+        }
+        let (down_first, crt_group) = match stage_target {
+            Some(st) => (&st.down_first, &st.crt),
+            None => (&t.down_first, &t.crt),
+        };
+
         // 2. bloom: down the chain, then back up additively.
         let fullscreen = |encoder: &mut wgpu::CommandEncoder,
                           label: &str,
@@ -533,7 +838,7 @@ impl Renderer {
             "bloom down",
             &p.down,
             &t.bloom[0],
-            &t.down_first,
+            down_first,
             clear,
         );
         for i in 0..t.down.len() {
@@ -558,7 +863,293 @@ impl Renderer {
         }
 
         // 3. CRT post + tonemap into the target.
-        fullscreen(encoder, "crt", &p.crt, target, &t.crt, clear);
+        fullscreen(encoder, "crt", &p.crt, target, crt_group, clear);
+    }
+}
+
+impl StageGpu {
+    fn new(device: &wgpu::Device, look: StageRenderConfig) -> StageGpu {
+        let storage = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("stage"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                storage(1),
+                storage(2),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let lum_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("stage luminance"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let buffer = |label, size: usize, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size as u64,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let uniform = buffer(
+            "stage uniform",
+            std::mem::size_of::<stage::StageUniform>(),
+            wgpu::BufferUsages::UNIFORM,
+        );
+        let cones = buffer(
+            "stage cones",
+            osc_core::rig::MAX_FIXTURES * std::mem::size_of::<stage::ConeGpu>(),
+            wgpu::BufferUsages::STORAGE,
+        );
+        let rays = buffer(
+            "stage rays",
+            stage::MAX_STAGE_RAYS * std::mem::size_of::<stage::RayGpu>(),
+            wgpu::BufferUsages::STORAGE,
+        );
+        let n = stage::NOISE_SIZE;
+        let noise = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("haze noise"),
+            size: wgpu::Extent3d {
+                width: n,
+                height: n,
+                depth_or_array_layers: n,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let repeat = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("haze noise"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let noise_view = noise.create_view(&Default::default());
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("stage"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: cones.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: rays.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&noise_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&repeat),
+                },
+            ],
+        });
+        let lum_target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("stage luminance"),
+            size: wgpu::Extent3d {
+                width: stage::LUM_GRID[0],
+                height: stage::LUM_GRID[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: LUM_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let lum_view = lum_target.create_view(&Default::default());
+        let slots = (0..3)
+            .map(|_| LumSlot {
+                buf: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("stage luminance readback"),
+                    size: u64::from(stage::LUM_GRID[0] * 8 * stage::LUM_GRID[1]),
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                }),
+                state: Arc::new(AtomicU8::new(SLOT_FREE)),
+                frame: 0,
+                master: 0.0,
+            })
+            .collect();
+        StageGpu {
+            bgl,
+            lum_bgl,
+            uniform,
+            cones,
+            rays,
+            bg,
+            lum_target,
+            lum_view,
+            slots,
+            pack: StagePack::default(),
+            quality: StageQuality::new(
+                ShowQuality::Medium,
+                StageTier::Medium,
+                look.auto_target_fps,
+            ),
+            look,
+            passes: 0,
+            frame: 0,
+            report: StageLuminance::default(),
+            report_frame: 0,
+            noise,
+            noise_uploaded: false,
+        }
+    }
+
+    fn upload_noise(&mut self, queue: &wgpu::Queue) {
+        let n = stage::NOISE_SIZE;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.noise,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &stage::noise_volume(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(n * 4),
+                rows_per_image: Some(n),
+            },
+            wgpu::Extent3d {
+                width: n,
+                height: n,
+                depth_or_array_layers: n,
+            },
+        );
+        self.noise_uploaded = true;
+    }
+
+    /// Never blocks: reads slots whose mapping finished, and asks to map the ones copied last frame
+    /// (their command buffer has been submitted since). The app's regular device polling completes maps.
+    fn collect_luminance(&mut self) {
+        let mut newest: Option<(u64, StageLuminance)> = None;
+        for slot in &mut self.slots {
+            match slot.state.load(Ordering::Acquire) {
+                SLOT_READY => {
+                    let report = {
+                        let data = slot
+                            .buf
+                            .slice(..)
+                            .get_mapped_range()
+                            .expect("mapped luminance");
+                        let texels: Vec<[f32; 4]> = data
+                            .chunks_exact(8)
+                            .map(|t| {
+                                let h = |i: usize| f16_to_f32(u16::from_le_bytes([t[i], t[i + 1]]));
+                                [h(0), h(2), h(4), h(6)]
+                            })
+                            .collect();
+                        StageLuminance::from_grid(&texels, slot.master)
+                    };
+                    slot.buf.unmap();
+                    slot.state.store(SLOT_FREE, Ordering::Release);
+                    if newest.is_none_or(|(f, _)| slot.frame > f) {
+                        newest = Some((slot.frame, report));
+                    }
+                }
+                SLOT_COPIED => {
+                    slot.state.store(SLOT_MAPPING, Ordering::Release);
+                    let state = slot.state.clone();
+                    slot.buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                        state.store(
+                            if r.is_ok() { SLOT_READY } else { SLOT_FREE },
+                            Ordering::Release,
+                        );
+                    });
+                }
+                _ => {}
+            }
+        }
+        if let Some((f, r)) = newest
+            && f >= self.report_frame
+        {
+            self.report = r;
+            self.report_frame = f;
+        }
+    }
+}
+
+/// IEEE half → f32 (the luminance grid is Rgba16Float).
+fn f16_to_f32(h: u16) -> f32 {
+    let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exp = (h >> 10) & 0x1f;
+    let man = f32::from(h & 0x3ff);
+    sign * match exp {
+        0 => man * 2f32.powi(-24),
+        31 => {
+            if man == 0.0 {
+                f32::INFINITY
+            } else {
+                f32::NAN
+            }
+        }
+        e => (1.0 + man / 1024.0) * 2f32.powi(i32::from(e) - 15),
     }
 }
 
@@ -567,6 +1158,8 @@ fn build_pipelines(
     shaders: &ShaderSource,
     frame_bgl: &wgpu::BindGroupLayout,
     tex_bgl: &wgpu::BindGroupLayout,
+    stage_bgl: &wgpu::BindGroupLayout,
+    lum_bgl: &wgpu::BindGroupLayout,
     target_format: wgpu::TextureFormat,
 ) -> Result<Pipelines, String> {
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -580,6 +1173,7 @@ fn build_pipelines(
     let phosphor_m = module("phosphor.wgsl");
     let bloom_m = module("bloom.wgsl");
     let crt_m = module("crt.wgsl");
+    let stage_m = module("stage.wgsl");
 
     let layout_frame = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("frame"),
@@ -589,6 +1183,16 @@ fn build_pipelines(
     let layout_tex = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("frame + textures"),
         bind_group_layouts: &[Some(frame_bgl), Some(tex_bgl)],
+        immediate_size: 0,
+    });
+    let layout_stage = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("frame + stage"),
+        bind_group_layouts: &[Some(frame_bgl), Some(stage_bgl)],
+        immediate_size: 0,
+    });
+    let layout_lum = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("frame + stage luminance"),
+        bind_group_layouts: &[Some(frame_bgl), Some(lum_bgl)],
         immediate_size: 0,
     });
     let hdr_target = |blend| {
@@ -682,6 +1286,28 @@ fn build_pipelines(
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         ),
+        stage: pipeline(
+            "stage light",
+            &layout_stage,
+            &stage_m,
+            "vs_full",
+            "fs_stage",
+            &[],
+            &[hdr_target(None)],
+        ),
+        lum: pipeline(
+            "stage luminance",
+            &layout_lum,
+            &stage_m,
+            "vs_full",
+            "fs_lum",
+            &[],
+            &[Some(wgpu::ColorTargetState {
+                format: LUM_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        ),
     };
     match pollster::block_on(scope.pop()) {
         Some(err) => Err(err.to_string()),
@@ -701,6 +1327,14 @@ mod tests {
         let n = 30;
         assert!((d.powi(n) - (-1.0f32).exp()).abs() < 1e-5);
         assert_eq!(decay_factor(0.016, 0.0), 0.0);
+    }
+
+    #[test]
+    fn half_floats_decode() {
+        assert_eq!(f16_to_f32(0x3c00), 1.0);
+        assert_eq!(f16_to_f32(0x3800), 0.5);
+        assert_eq!(f16_to_f32(0xc000), -2.0);
+        assert_eq!(f16_to_f32(0), 0.0);
     }
 
     #[test]

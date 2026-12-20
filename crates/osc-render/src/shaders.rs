@@ -7,7 +7,13 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 /// The shader files, by name.
-pub const FILES: [&str; 4] = ["beam.wgsl", "phosphor.wgsl", "bloom.wgsl", "crt.wgsl"];
+pub const FILES: [&str; 5] = [
+    "beam.wgsl",
+    "phosphor.wgsl",
+    "bloom.wgsl",
+    "crt.wgsl",
+    "stage.wgsl",
+];
 const COMMON: &str = "common.wgsl";
 
 fn embedded(name: &str) -> &'static str {
@@ -17,6 +23,7 @@ fn embedded(name: &str) -> &'static str {
         "phosphor.wgsl" => include_str!("../shaders/phosphor.wgsl"),
         "bloom.wgsl" => include_str!("../shaders/bloom.wgsl"),
         "crt.wgsl" => include_str!("../shaders/crt.wgsl"),
+        "stage.wgsl" => include_str!("../shaders/stage.wgsl"),
         _ => panic!("unknown shader {name}"),
     }
 }

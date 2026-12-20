@@ -29,7 +29,7 @@ struct Frame {
     encode_srgb: f32,        // 1 = target is not an sRGB format: encode in shader
         strobe_level: f32,       // 0..1, already through the FlashLimiter
     edge_overlay: f32,       // 1 = edge mode on a transparent overlay: only a frame band, premultiplied alpha
-    _pad0: f32,
+    stage_bloom: f32,        // share of the Phase 14 stage light that feeds the bloom chain
     _pad1: f32,
     _pad2: f32,
 };

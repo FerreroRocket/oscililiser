@@ -6,6 +6,7 @@
 @group(1) @binding(2) var bloom_t: texture_2d<f32>;  // bloom level 1 (sum of all levels)
 @group(1) @binding(3) var halo_t: texture_2d<f32>;   // a deep bloom level: halation / haze
 @group(1) @binding(4) var smp: sampler;
+@group(1) @binding(5) var stage_t: texture_2d<f32>;  // Phase 14 stage light (lights through haze), reduced res
 
 // Virtual scanlines over the screen height, independent of the output resolution.
 const SCANLINE_COUNT: f32 = 300.0;
@@ -54,7 +55,9 @@ fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
         1.0,
         F.edge_overlay > 0.5,
     );
-        if (screen <= 0.0) {
+    // Stage light is in front of the glass: flat (no curvature), over the bezel too, not scanlined.
+    let stage = max(textureSampleLevel(stage_t, smp, in.uv, 0.0).rgb, vec3(0.0));
+    if (screen <= 0.0 && max3(stage) <= 0.0) {
         return vec4(0.0, 0.0, 0.0, select(1.0, 0.0, F.edge_overlay > 0.5));
     }
 
@@ -91,6 +94,7 @@ fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
     c *= pow(v, F.vignette * 0.55);
     let n = hash12(in.pos.xy + fract(F.time * 7.31) * 517.0) - 0.5;
     c += (c + F.background.rgb) * n * F.grain * 2.0;
+    c = c * screen + stage;
 
     // --- tonemap: hue-preserving 1 - e^-x on the brightest channel (per-channel curves would
     // clip green first and turn the phosphor mint), then overdriven spots bleed toward white.
@@ -109,11 +113,11 @@ fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
             let e = max(abs(p.x), abs(p.y));
             area = smoothstep(0.82, 0.92, e);
         }
+        area *= screen;
                 // Colour clamped to 0..1, matching the luminance the FlashLimiter assumed.
         t = mix(t, clamp(F.strobe.rgb, vec3(0.0), vec3(1.0)), clamp(F.strobe_level, 0.0, 1.0) * area);
     }
 
-        t *= screen;
     if (F.encode_srgb > 0.5) {
         t = srgb_encode(t);
     }
