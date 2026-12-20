@@ -230,6 +230,21 @@ Each phase is one branch and one PR. Prompts are in `PROMPTS.md`. Start every ph
 | 6 | Director + elements | Moods, scope, lissajous, zigzags, lasers, strobe + FlashLimiter, bass body, repetition echoes. | needs A+B |
 | 7 | Display modes + app shell | Fullscreen, edge strips, multi-monitor, tray, hotkeys, settings UI, device-change handling. | can start after 0 |
 | 8 | Tuning + release | Tuning sessions with the user, presets, perf pass, latency calibration, idle mode, release workflow producing a signed-or-zipped exe. | — |
+| 11 | Settings + control panel | `osc-settings`: layered user settings (defaults + only the changed keys, `%APPDATA%\oscililiser\settings.toml`), schema with help text parsed from `default.toml`, restart classification, `Store`. `osc-panel`: egui control panel. Process model below. | 11A (settings + app) ∥ 11B (panel) |
+
+### Phase 11 process model
+- `osc-app` with no mode flags opens the **control panel** (`osc_panel::run(store, ChildHost)`); one panel at a time (`panel.lock`).
+- The panel runs the **visualiser as a child process**, `osc-app --visualise --settings <file>`; its mode comes from `display.mode` +
+  `audio.sync_out.enabled`. Stop = kill. One visualiser at a time (`visualiser.lock` beside the settings file); Start reuses a
+  running one, also one started by an earlier panel. Its output goes to `visualiser.log`; the panel shows the latest line.
+  Closing the panel leaves the visualiser running. F1 in the visualiser window opens the panel.
+- The visualiser watches the settings file (notify, 150 ms debounce) and applies changes live: Director config (director, flash via
+  the FlashLimiter, palettes, render post/beam), latency offset, sync-out delay; other `analysis.*` / `audio.silence_*` keys rebuild the
+  Analyzer on its thread (state reset: tempo and sections relearn). Keys with `Setting::restart` (FFT/hop sizes, devices,
+  capture buffer, sync-out except `delay_ms`, display mode/monitor/present mode/frame latency/max fps, bloom levels, hotkeys) are
+  held at their start-up values and reported; the panel restarts the child. A broken file keeps the previous settings.
+- The old flags (`--edge`, `--fullscreen`, `--windowed`, `--sync-out`, `--output`, `--capture`, `--delay`) run the visualiser directly
+  and override the settings for that run.
 
 ### How Claude should run this
 - **Claude Code runs natively on Windows** (not WSL): WASAPI loopback and Win32 overlay windows can't be tested from WSL.
