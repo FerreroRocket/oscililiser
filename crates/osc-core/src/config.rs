@@ -1395,6 +1395,23 @@ impl Config {
                 "flash.max_per_second must be > 0 (use strobe_enabled = false to disable)".into(),
             );
         }
+        // Photosensitivity hard cap (CLAUDE.md rule 6, WCAG 2.3.1): settings may only make flashing safer.
+        if f.max_per_second > 3.0 {
+            errs.push(
+                "flash.max_per_second may not exceed 3 (photosensitivity safety limit)".into(),
+            );
+        }
+        for (name, x, cap) in [
+            ("max_luminance_change", f.max_luminance_change, 0.5),
+            ("large_area_fraction", f.large_area_fraction, 0.25),
+            ("max_level", f.max_level, 0.85),
+        ] {
+            if x > cap {
+                errs.push(format!(
+                    "flash.{name} may not exceed {cap} (photosensitivity safety limit)"
+                ));
+            }
+        }
         for (name, x) in [
             ("flash.max_luminance_change", f.max_luminance_change),
             ("flash.large_area_fraction", f.large_area_fraction),
@@ -1430,6 +1447,19 @@ mod tests {
             c.flash.max_per_second, 3.0,
             "photosensitivity default is 3 flashes/s"
         );
+    }
+
+    #[test]
+    fn flash_safety_caps_cannot_be_raised() {
+        let mut c = default_config();
+        c.flash.max_per_second = 4.0;
+        assert!(c.validate().is_err());
+        let mut c = default_config();
+        c.flash.max_level = 1.0;
+        assert!(c.validate().is_err());
+        let mut c = default_config();
+        c.flash.max_per_second = 1.0; // safer is fine
+        assert!(c.validate().is_ok());
     }
 
     #[test]
