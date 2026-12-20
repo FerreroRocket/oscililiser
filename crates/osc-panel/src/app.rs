@@ -124,7 +124,13 @@ impl Panel {
         self.settings.reset(path);
         self.drafts.remove(path);
         self.errors.remove(path);
-        if was {
+        if self.settings.is_overridden(path) {
+            // The store keeps itself valid: e.g. hop_size can't go back above an overridden fft_size.
+            self.errors.insert(
+                path.to_string(),
+                "can't reset alone: another changed key depends on it".into(),
+            );
+        } else if was {
             self.changed(&[path]);
         }
     }
@@ -219,15 +225,19 @@ impl Panel {
         bevel_raised(&p, full);
         let inner = full.shrink(3.0);
         let title = Rect::from_min_size(inner.min, vec2(inner.width(), 20.0));
-        let act = title_bar(ui, title, "oscililiser.exe — Control Panel", true);
+        let act = title_bar(ui, title, "oscililiser.exe — Control Panel", false);
         self.window.close |= act.close;
         self.window.minimize |= act.minimize;
         self.window.maximize |= act.maximize;
         self.window.drag |= act.drag;
 
         let status_h = 22.0;
-        let status_rect = Rect::from_min_max(pos2(inner.left(), inner.bottom() - status_h), inner.max);
-        let tabs_rect = Rect::from_min_max(pos2(inner.left() + 6.0, title.bottom() + 6.0), pos2(inner.right() - 6.0, title.bottom() + 28.0));
+        let status_rect =
+            Rect::from_min_max(pos2(inner.left(), inner.bottom() - status_h), inner.max);
+        let tabs_rect = Rect::from_min_max(
+            pos2(inner.left() + 6.0, title.bottom() + 6.0),
+            pos2(inner.right() - 6.0, title.bottom() + 28.0),
+        );
         let labels = ["Simple", "Advanced", "About"];
         let sel = match self.tab {
             Tab::Simple => 0,
@@ -235,7 +245,10 @@ impl Panel {
             Tab::About => 2,
         };
         // Page: a raised panel under the tabs.
-        let mut page = Rect::from_min_max(pos2(tabs_rect.left(), tabs_rect.bottom()), pos2(tabs_rect.right(), status_rect.top() - 4.0));
+        let mut page = Rect::from_min_max(
+            pos2(tabs_rect.left(), tabs_rect.bottom()),
+            pos2(tabs_rect.right(), status_rect.top() - 4.0),
+        );
         let restart_visible = !self.restart_keys.is_empty() && self.status.running;
         if restart_visible {
             page.max.y -= 30.0;
@@ -246,7 +259,11 @@ impl Panel {
         }
         // Fix the selected tab's join with the page (no white line under it).
         let content = page.shrink2(vec2(10.0, 10.0));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(content).layout(egui::Layout::top_down(egui::Align::Min)));
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(content)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
         child.set_clip_rect(content.expand(2.0));
         match self.tab {
             Tab::Simple => crate::simple::ui(self, &mut child),
@@ -254,18 +271,34 @@ impl Panel {
             Tab::About => crate::about::ui(self, &mut child),
         }
         if restart_visible {
-            let bar = Rect::from_min_max(pos2(page.left(), page.bottom() + 4.0), pos2(page.right(), page.bottom() + 28.0));
+            let bar = Rect::from_min_max(
+                pos2(page.left(), page.bottom() + 4.0),
+                pos2(page.right(), page.bottom() + 28.0),
+            );
             self.restart_bar(ui, bar);
         }
-        let run = if self.status.running { "     Running" } else { "     Stopped" };
-        let mode = if self.status.mode.is_empty() { "—".to_string() } else { self.status.mode.clone() };
+        let run = if self.status.running {
+            "     Running"
+        } else {
+            "     Stopped"
+        };
+        let mode = if self.status.mode.is_empty() {
+            "—".to_string()
+        } else {
+            self.status.mode.clone()
+        };
         let saved = match (&self.save_error, self.dirty_since, self.last_saved) {
             (Some(e), _, _) => format!("Save failed: {e}"),
             (None, Some(_), _) => "Saving…".into(),
             (None, None, Some(_)) => "Saved".into(),
             _ => "Ready".into(),
         };
-        let overrides = self.settings.schema().iter().filter(|s| self.settings.is_overridden(&s.path)).count();
+        let overrides = self
+            .settings
+            .schema()
+            .iter()
+            .filter(|s| self.settings.is_overridden(&s.path))
+            .count();
         status_bar(
             ui,
             status_rect,
@@ -277,9 +310,17 @@ impl Panel {
             ],
         );
         let led = pos2(status_rect.left() + 13.0, status_rect.center().y + 0.5);
-        let (fill, ring) = if self.status.running { (GREEN, DIM) } else { (egui::Color32::from_rgb(0x30, 0x30, 0x30), SHADOW) };
+        let (fill, ring) = if self.status.running {
+            (GREEN, DIM)
+        } else {
+            (egui::Color32::from_rgb(0x30, 0x30, 0x30), SHADOW)
+        };
         if self.status.running {
-            p.circle_filled(led, 6.0, egui::Color32::from_rgba_unmultiplied(0x33, 0xff, 0x66, 60));
+            p.circle_filled(
+                led,
+                6.0,
+                egui::Color32::from_rgba_unmultiplied(0x33, 0xff, 0x66, 60),
+            );
         }
         p.circle(led, 4.0, fill, egui::Stroke::new(1.0, ring));
         if self.confirm_reset {
@@ -298,16 +339,26 @@ impl Panel {
             egui::Color32::from_rgb(0xff, 0xd4, 0x00),
             egui::Stroke::new(1.0, egui::Color32::BLACK),
         ));
-        p.text(c + vec2(0.0, 2.0), egui::Align2::CENTER_CENTER, "!", chrome(11.0), egui::Color32::BLACK);
-        let keys = self.restart_keys.join(", ");
-        p.with_clip_rect(bar.shrink(2.0).with_max_x(bar.right() - 140.0)).text(
-            pos2(bar.left() + 30.0, bar.center().y),
-            egui::Align2::LEFT_CENTER,
-            format!("Restart visualiser to apply: {keys}"),
-            chrome(13.0),
+        p.text(
+            c + vec2(0.0, 2.0),
+            egui::Align2::CENTER_CENTER,
+            "!",
+            chrome(11.0),
             egui::Color32::BLACK,
         );
-        let br = Rect::from_min_size(pos2(bar.right() - 126.0, bar.top() + 2.0), vec2(122.0, bar.height() - 4.0));
+        let keys = self.restart_keys.join(", ");
+        p.with_clip_rect(bar.shrink(2.0).with_max_x(bar.right() - 140.0))
+            .text(
+                pos2(bar.left() + 30.0, bar.center().y),
+                egui::Align2::LEFT_CENTER,
+                format!("Restart visualiser to apply: {keys}"),
+                chrome(13.0),
+                egui::Color32::BLACK,
+            );
+        let br = Rect::from_min_size(
+            pos2(bar.right() - 126.0, bar.top() + 2.0),
+            vec2(122.0, bar.height() - 4.0),
+        );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(br));
         if win_button(&mut child, "Restart now", br.size(), true).clicked() {
             self.host_restart();

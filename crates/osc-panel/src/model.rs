@@ -108,10 +108,7 @@ fn coerce_array(def: &[Value], got: &[Value]) -> Result<Vec<Value>, String> {
 /// Indices of the settings matching `query` (case-insensitive, all words must match the path or help).
 /// An empty query matches everything.
 pub fn filter(schema: &[Setting], query: &str) -> Vec<usize> {
-    let words: Vec<String> = query
-        .split_whitespace()
-        .map(|w| w.to_lowercase())
-        .collect();
+    let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
     schema
         .iter()
         .enumerate()
@@ -149,7 +146,9 @@ pub fn section_tree(schema: &[Setting]) -> Vec<TreeNode> {
                     out.len()
                 } else {
                     out.iter()
-                        .rposition(|n| n.section == parent || n.section.starts_with(&format!("{parent}.")))
+                        .rposition(|n| {
+                            n.section == parent || n.section.starts_with(&format!("{parent}."))
+                        })
                         .map_or(out.len(), |p| p + 1)
                 };
                 out.insert(
@@ -190,7 +189,11 @@ pub const DENSE_MAX: (i64, i64) = (1, 4);
 pub const EXPOSURE: (f64, f64) = (0.3, 1.7);
 
 impl Feel {
-    pub const ALL: [Feel; 3] = [Feel::ImpactSensitivity, Feel::EffectDensity, Feel::Intensity];
+    pub const ALL: [Feel; 3] = [
+        Feel::ImpactSensitivity,
+        Feel::EffectDensity,
+        Feel::Intensity,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -260,9 +263,7 @@ impl Feel {
                 ),
                 (
                     keys[1],
-                    Value::Integer(
-                        (x * DENSE_MAX.1 as f64).round().max(DENSE_MAX.0 as f64) as i64,
-                    ),
+                    Value::Integer((x * DENSE_MAX.1 as f64).round().max(DENSE_MAX.0 as f64) as i64),
                 ),
             ],
             Feel::Intensity => vec![(
@@ -377,7 +378,10 @@ mod tests {
             parse_value(&s, "\"CABLE\""),
             Ok(Value::String("CABLE".into()))
         );
-        assert_eq!(parse_value(&s, "Speakers"), Ok(Value::String("Speakers".into())));
+        assert_eq!(
+            parse_value(&s, "Speakers"),
+            Ok(Value::String("Speakers".into()))
+        );
         let a = def("analysis.onset.priority_weights");
         assert_eq!(
             parse_value(&a, "[2, 1.5, 1, 0.5]"),
@@ -427,14 +431,22 @@ mod tests {
         let sc = m.schema();
         assert_eq!(filter(sc, "").len(), sc.len());
         let hits = filter(sc, "MIN_CONTRAST");
-        assert!(hits.iter().any(|&i| sc[i].path == "analysis.impact.min_contrast_db"));
+        assert!(
+            hits.iter()
+                .any(|&i| sc[i].path == "analysis.impact.min_contrast_db")
+        );
         assert!(hits.iter().all(|&i| sc[i].path.contains("min_contrast")));
         // Help text matches too; all words must match.
         let hits = filter(sc, "bluetooth");
-        assert!(hits.iter().any(|&i| sc[i].path == "audio.latency_offset_ms"));
+        assert!(
+            hits.iter()
+                .any(|&i| sc[i].path == "audio.latency_offset_ms")
+        );
         let hits = filter(sc, "impact loudest");
         assert_eq!(
-            hits.iter().map(|&i| sc[i].path.as_str()).collect::<Vec<_>>(),
+            hits.iter()
+                .map(|&i| sc[i].path.as_str())
+                .collect::<Vec<_>>(),
             ["analysis.impact.min_contrast_db"]
         );
         assert!(filter(sc, "zzzz-no-such-key").is_empty());

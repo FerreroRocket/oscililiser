@@ -45,7 +45,7 @@ pub fn parse_schema(src: &str) -> Vec<Setting> {
             let close = if array { "]]" } else { "]" };
             let end = trimmed.find(close).unwrap_or(trimmed.len());
             let name = trimmed[if array { 2 } else { 1 }..end].trim().to_string();
-            let trailing = comment_of(&trimmed[end..]);
+            let trailing = comment_of(trimmed.get(end + close.len()..).unwrap_or(""));
             let help = join_help(&pending, &trailing);
             pending.clear();
             if array {
@@ -232,10 +232,12 @@ impl Settings for MockStore {
         &self.schema
     }
     fn get(&self, path: &str) -> Option<toml::Value> {
-        self.user
-            .get(path)
-            .cloned()
-            .or_else(|| self.schema.iter().find(|s| s.path == path).map(|s| s.default.clone()))
+        self.user.get(path).cloned().or_else(|| {
+            self.schema
+                .iter()
+                .find(|s| s.path == path)
+                .map(|s| s.default.clone())
+        })
     }
     fn is_overridden(&self, path: &str) -> bool {
         self.user.contains_key(path)
@@ -348,7 +350,10 @@ mod tests {
         assert_eq!(k.section, "analysis.impact");
         assert!(k.help.contains("loudest"), "{}", k.help);
         assert!(k.section_help.contains("impacts"), "{}", k.section_help);
-        let p = s.iter().find(|s| s.path == "analysis.tempo.priors").unwrap();
+        let p = s
+            .iter()
+            .find(|s| s.path == "analysis.tempo.priors")
+            .unwrap();
         assert!(matches!(&p.default, toml::Value::Array(a) if a.len() == 2));
         assert!(!s.iter().any(|s| s.path.contains("priors.")));
         let w = s
@@ -361,12 +366,20 @@ mod tests {
     #[test]
     fn mock_store_validates_and_drops_defaults() {
         let mut m = MockStore::new();
-        assert!(m.set("flash.max_per_second", toml::Value::Float(0.0)).is_err());
+        assert!(
+            m.set("flash.max_per_second", toml::Value::Float(0.0))
+                .is_err()
+        );
         assert!(!m.is_overridden("flash.max_per_second"));
-        assert!(m.set("flash.max_per_second", toml::Value::Integer(2)).is_err());
-        m.set("flash.max_per_second", toml::Value::Float(2.0)).unwrap();
+        assert!(
+            m.set("flash.max_per_second", toml::Value::Integer(2))
+                .is_err()
+        );
+        m.set("flash.max_per_second", toml::Value::Float(2.0))
+            .unwrap();
         assert!(m.is_overridden("flash.max_per_second"));
-        m.set("flash.max_per_second", toml::Value::Float(3.0)).unwrap();
+        m.set("flash.max_per_second", toml::Value::Float(3.0))
+            .unwrap();
         assert!(!m.is_overridden("flash.max_per_second"));
     }
 }

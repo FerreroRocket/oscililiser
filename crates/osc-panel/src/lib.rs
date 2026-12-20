@@ -32,6 +32,9 @@ mod simple;
 pub mod theme;
 mod window;
 
+#[cfg(test)]
+mod tests;
+
 use osc_settings::{Host, Store};
 
 pub use app::{Panel, Tab};

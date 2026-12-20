@@ -29,6 +29,8 @@ impl Offscreen {
         let renderer = egui_wgpu::Renderer::new(&device, FORMAT, Default::default());
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
+        // Stills: no fade-ins.
+        ctx.global_style_mut(|s| s.animation_time = 0.0);
         Ok(Offscreen {
             device,
             queue,
@@ -51,13 +53,15 @@ impl Offscreen {
         let [w, h] = size;
         let mut last = None;
         let mut events = Some(events);
-        for _ in 0..frames.max(1) {
+        let frames = frames.max(1);
+        let end = time.unwrap_or_else(|| self.start.elapsed().as_secs_f64());
+        for f in 0..frames {
             let raw = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
                     egui::vec2(w as f32, h as f32),
                 )),
-                time: Some(time.unwrap_or_else(|| self.start.elapsed().as_secs_f64())),
+                time: Some(end - (frames - 1 - f) as f64 / 60.0),
                 events: events.take().unwrap_or_default(),
                 ..Default::default()
             };

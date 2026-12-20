@@ -64,8 +64,20 @@ pub fn ui(panel: &mut Panel, ui: &mut Ui) {
             19.0,
         );
         ui.add_space(6.0);
-        crt_label(ui, &format!("  settings file: {}", panel.settings.location()), DIM);
+        crt_label(
+            ui,
+            &format!("  settings file: {}", panel.settings.location()),
+            DIM,
+        );
         let blink = (ui.input(|i| i.time) * 2.0) as i64 % 2 == 0;
-        crt_label(ui, if blink { "C:\\OSCILILISER> █" } else { "C:\\OSCILILISER> " }, GREEN);
+        crt_label(
+            ui,
+            if blink {
+                "C:\\OSCILILISER> █"
+            } else {
+                "C:\\OSCILILISER> "
+            },
+            GREEN,
+        );
     });
 }
