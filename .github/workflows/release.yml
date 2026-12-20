@@ -1,15 +1,12 @@
 name: Release
 
-# Push a tag like v0.1.0 (or run manually with a tag name) to build the Windows
-# portable zip and installer and publish them on the GitHub Releases page.
+# Push to the `release` branch (or a tag like v0.1.0) to build the Windows portable zip and
+# installer and publish them on the GitHub Releases page. From the `release` branch the tag is
+# `v` + the workspace version in Cargo.toml, created on the pushed commit.
 on:
   push:
+    branches: [release]
     tags: ["v*"]
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "Tag to release (must exist), e.g. v0.1.0"
-        required: true
 
 permissions:
   contents: write
@@ -22,15 +19,17 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Version
         id: v
         shell: pwsh
         run: |
-          $tag = "${{ github.event.inputs.tag || github.ref_name }}"
+          if ("${{ github.ref_type }}" -eq "tag") { $tag = "${{ github.ref_name }}" }
+          else {
+            $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+            $tag = "v$ver"
+          }
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "version=$($tag.TrimStart('v'))" >> $env:GITHUB_OUTPUT
       - name: Build
@@ -66,5 +65,5 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $files --clobber
           } else {
-            gh release create $tag $files --title "oscililiser $tag" --notes-file packaging/RELEASE_NOTES.md --prerelease
+            gh release create $tag $files --target "${{ github.sha }}" --title "oscililiser $tag" --notes-file packaging/RELEASE_NOTES.md --prerelease
           }
