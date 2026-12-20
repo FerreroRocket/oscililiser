@@ -1,5 +1,5 @@
 //! Panel state and the top-level frame: title bar, tabs, the restart bar, the status bar and the
-//! reset-confirm dialog. The tab pages live in `simple.rs`, `advanced.rs` and `about.rs`.
+//! confirm dialogs (reset all; switching a flash limit off). The tab pages live in `simple.rs`, `advanced.rs` and `about.rs`.
 
 use crate::backend::{Settings, SettingsExt};
 use crate::theme::{self, *};
@@ -48,6 +48,8 @@ pub struct Panel {
     /// Restart keys changed since the visualiser last (re)started.
     pub restart_keys: Vec<String>,
     pub confirm_reset: bool,
+    /// A flash-limit key (`model::FLASH_LIMIT_KEYS`) waiting for the user to confirm switching it off.
+    pub confirm_opt_out: Option<String>,
     pub(crate) devices: (Vec<String>, Vec<String>),
     pub(crate) status: HostStatus,
     pub window: WindowRequests,
@@ -71,6 +73,7 @@ impl Panel {
             last_saved: None,
             restart_keys: Vec::new(),
             confirm_reset: false,
+            confirm_opt_out: None,
             devices,
             status,
             window: WindowRequests::default(),
@@ -82,7 +85,32 @@ impl Panel {
     }
 
     /// Set one key from any editor. Records the error inline on failure; schedules a save on success.
+    ///
+    /// Switching a flash limit off (from any tab) isn't applied here: it opens the photosensitivity
+    /// confirm dialog instead, and only [`Panel::confirm_opt_out`] applies it.
     pub fn apply(&mut self, path: &str, value: toml::Value) -> Result<(), String> {
+        if crate::model::needs_opt_out_confirm(self.settings.as_ref(), path, &value) {
+            self.drafts.remove(path);
+            self.confirm_opt_out = Some(path.to_string());
+            return Ok(());
+        }
+        self.apply_now(path, value)
+    }
+
+    /// The user confirmed switching the pending flash limit off.
+    pub fn confirm_opt_out(&mut self) {
+        if let Some(path) = self.confirm_opt_out.take() {
+            let r = self.apply_now(&path, toml::Value::Boolean(false));
+            self.simple_error = r.err();
+        }
+    }
+
+    /// The user cancelled: the limit stays on.
+    pub fn cancel_opt_out(&mut self) {
+        self.confirm_opt_out = None;
+    }
+
+    fn apply_now(&mut self, path: &str, value: toml::Value) -> Result<(), String> {
         let before = self.settings.get(path);
         match self.settings.set(path, value) {
             Ok(()) => {
@@ -299,16 +327,21 @@ impl Panel {
             .iter()
             .filter(|s| self.settings.is_overridden(&s.path))
             .count();
-        status_bar(
-            ui,
-            status_rect,
-            &[
-                (run.into(), 90.0),
-                (mode, 110.0),
-                (self.status.message.clone(), 0.0),
-                (format!("{overrides} changed · {saved}"), 150.0),
-            ],
-        );
+        let limits_off = crate::model::flash_limits_off(self.settings.as_ref());
+        let mut panes = vec![
+            (run.to_string(), 90.0, None),
+            (mode, 110.0, None),
+            (self.status.message.clone(), 0.0, None),
+        ];
+        if limits_off {
+            panes.push((
+                crate::model::LIMIT_OFF_WARNING.to_string(),
+                250.0,
+                Some(WARN_RED),
+            ));
+        }
+        panes.push((format!("{overrides} changed · {saved}"), 150.0, None));
+        status_bar(ui, status_rect, &panes);
         let led = pos2(status_rect.left() + 13.0, status_rect.center().y + 0.5);
         let (fill, ring) = if self.status.running {
             (GREEN, DIM)
@@ -325,6 +358,8 @@ impl Panel {
         p.circle(led, 4.0, fill, egui::Stroke::new(1.0, ring));
         if self.confirm_reset {
             self.confirm_dialog(ui.ctx());
+        } else if self.confirm_opt_out.is_some() {
+            self.opt_out_dialog(ui.ctx());
         }
     }
 
@@ -366,61 +401,184 @@ impl Panel {
     }
 
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
-        let screen = ctx.content_rect();
-        // Swallow clicks behind the dialog (it's modal), without dimming — Win98 didn't.
-        egui::Area::new(egui::Id::unique("modal-block"))
-            .order(egui::Order::Middle)
-            .fixed_pos(screen.min)
-            .show(ctx, |ui| {
-                ui.allocate_rect(screen, egui::Sense::click());
-            });
-        let size = vec2(380.0, 138.0);
-        let rect = Rect::from_center_size(screen.center(), size);
-        egui::Area::new(egui::Id::unique("confirm-reset"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(rect.min)
-            .show(ctx, |ui| {
-                let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                let p = ui.painter().clone();
-                // drop shadow, frame
-                p.rect_filled(r.translate(vec2(4.0, 4.0)), 0.0, egui::Color32::from_black_alpha(90));
-                theme::face(&p, r);
-                bevel_raised(&p, r);
-                let tb = Rect::from_min_size(r.min + vec2(3.0, 3.0), vec2(r.width() - 6.0, 18.0));
-                let act = title_bar(ui, tb, "Confirm Reset", true);
-                if act.close {
-                    self.confirm_reset = false;
-                }
-                // Question icon.
-                let ic = pos2(r.left() + 34.0, tb.bottom() + 34.0);
-                p.circle(ic, 15.0, egui::Color32::from_rgb(0x00, 0x00, 0xc0), egui::Stroke::new(1.0, DARK));
-                p.text(ic, egui::Align2::CENTER_CENTER, "?", chrome(20.0), egui::Color32::WHITE);
-                let n = self.settings.schema().iter().filter(|s| self.settings.is_overridden(&s.path)).count();
-                p.text(
-                    pos2(r.left() + 64.0, tb.bottom() + 22.0),
-                    egui::Align2::LEFT_TOP,
-                    format!("Are you sure you want to reset all {n} changed\nsettings to their defaults?"),
-                    chrome(13.0),
-                    egui::Color32::BLACK,
-                );
-                let bw = vec2(76.0, 23.0);
-                let y = r.bottom() - 36.0;
-                let yes = Rect::from_min_size(pos2(r.center().x - bw.x - 4.0, y), bw);
-                let no = Rect::from_min_size(pos2(r.center().x + 4.0, y), bw);
-                let mut cy = ui.new_child(egui::UiBuilder::new().max_rect(yes));
-                if win_button(&mut cy, "Yes", bw, true).clicked() {
-                    self.reset_all();
-                    self.confirm_reset = false;
-                }
-                // Default button: extra black frame + focus dots.
-                p.rect_stroke(yes.expand(1.0), 0.0, egui::Stroke::new(1.0, DARK), egui::StrokeKind::Inside);
-                let mut cn = ui.new_child(egui::UiBuilder::new().max_rect(no));
-                if win_button(&mut cn, "No", bw, true).clicked() {
-                    self.confirm_reset = false;
-                }
-                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    self.confirm_reset = false;
-                }
-            });
+        let n = self
+            .settings
+            .schema()
+            .iter()
+            .filter(|s| self.settings.is_overridden(&s.path))
+            .count();
+        let text =
+            format!("Are you sure you want to reset all {n} changed\nsettings to their defaults?");
+        let spec = Dialog {
+            id: "confirm-reset",
+            title: "Confirm Reset",
+            icon: DialogIcon::Question,
+            heading: None,
+            text: &text,
+            ok: "Yes",
+            cancel: "No",
+            default_ok: true,
+            size: vec2(380.0, 138.0),
+        };
+        match dialog(ctx, &spec) {
+            Some(true) => {
+                self.reset_all();
+                self.confirm_reset = false;
+            }
+            Some(false) => self.confirm_reset = false,
+            None => {}
+        }
     }
+
+    fn opt_out_dialog(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.confirm_opt_out.clone() else {
+            return;
+        };
+        let spec = Dialog {
+            id: "confirm-opt-out",
+            title: "Photosensitivity Warning",
+            icon: DialogIcon::Warning,
+            heading: Some(crate::model::limit_question(&path)),
+            text: crate::model::LIMIT_OFF_TEXT,
+            ok: "Turn off",
+            cancel: "Cancel",
+            // The safe choice is the default (Enter / focus frame).
+            default_ok: false,
+            size: vec2(440.0, 168.0),
+        };
+        match dialog(ctx, &spec) {
+            Some(true) => self.confirm_opt_out(),
+            Some(false) => self.cancel_opt_out(),
+            None => {}
+        }
+    }
+}
+
+/// Red for warnings on the grey Win98 chrome (readable, unlike the CRT amber).
+pub const WARN_RED: egui::Color32 = egui::Color32::from_rgb(0xb0, 0x00, 0x00);
+
+#[derive(Clone, Copy)]
+enum DialogIcon {
+    Question,
+    Warning,
+}
+
+struct Dialog<'a> {
+    id: &'static str,
+    title: &'a str,
+    icon: DialogIcon,
+    heading: Option<&'a str>,
+    text: &'a str,
+    ok: &'a str,
+    cancel: &'a str,
+    default_ok: bool,
+    size: egui::Vec2,
+}
+
+/// A modal Win98 message box. `Some(true)` = OK, `Some(false)` = cancel / close / Esc, `None` = still open.
+fn dialog(ctx: &egui::Context, d: &Dialog) -> Option<bool> {
+    let screen = ctx.content_rect();
+    // Swallow clicks behind the dialog (it's modal), without dimming — Win98 didn't.
+    egui::Area::new(egui::Id::unique(("modal-block", d.id)))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            ui.allocate_rect(screen, egui::Sense::click());
+        });
+    let size = d.size;
+    let rect = Rect::from_center_size(screen.center(), size);
+    let mut result = None;
+    egui::Area::new(egui::Id::unique(d.id))
+        .order(egui::Order::Foreground)
+        .fixed_pos(rect.min)
+        .show(ctx, |ui| {
+            let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let p = ui.painter().clone();
+            // drop shadow, frame
+            p.rect_filled(
+                r.translate(vec2(4.0, 4.0)),
+                0.0,
+                egui::Color32::from_black_alpha(90),
+            );
+            theme::face(&p, r);
+            bevel_raised(&p, r);
+            let tb = Rect::from_min_size(r.min + vec2(3.0, 3.0), vec2(r.width() - 6.0, 18.0));
+            let act = title_bar(ui, tb, d.title, true);
+            if act.close {
+                result = Some(false);
+            }
+            let ic = pos2(r.left() + 34.0, tb.bottom() + 34.0);
+            match d.icon {
+                DialogIcon::Question => {
+                    p.circle(
+                        ic,
+                        15.0,
+                        egui::Color32::from_rgb(0x00, 0x00, 0xc0),
+                        egui::Stroke::new(1.0, DARK),
+                    );
+                    p.text(
+                        ic,
+                        egui::Align2::CENTER_CENTER,
+                        "?",
+                        chrome(20.0),
+                        egui::Color32::WHITE,
+                    );
+                }
+                DialogIcon::Warning => {
+                    p.add(egui::Shape::convex_polygon(
+                        vec![
+                            ic + vec2(0.0, -15.0),
+                            ic + vec2(16.0, 13.0),
+                            ic + vec2(-16.0, 13.0),
+                        ],
+                        egui::Color32::from_rgb(0xff, 0xd4, 0x00),
+                        egui::Stroke::new(1.0, egui::Color32::BLACK),
+                    ));
+                    p.text(
+                        ic + vec2(0.0, 3.0),
+                        egui::Align2::CENTER_CENTER,
+                        "!",
+                        chrome(18.0),
+                        egui::Color32::BLACK,
+                    );
+                }
+            }
+            let tx = r.left() + 64.0;
+            let wrap = r.right() - 16.0 - tx;
+            let mut y = tb.bottom() + 18.0;
+            if let Some(h) = d.heading {
+                let g = p.layout(h.to_string(), chrome(14.0), egui::Color32::BLACK, wrap);
+                let gh = g.size().y;
+                p.galley(pos2(tx, y), g.clone(), egui::Color32::BLACK);
+                // Faux bold.
+                p.galley(pos2(tx + 0.6, y), g, egui::Color32::BLACK);
+                y += gh + 6.0;
+            }
+            let g = p.layout(d.text.to_string(), chrome(13.0), egui::Color32::BLACK, wrap);
+            p.galley(pos2(tx, y), g, egui::Color32::BLACK);
+            let bw = vec2(76.0, 23.0);
+            let by = r.bottom() - 36.0;
+            let ok = Rect::from_min_size(pos2(r.center().x - bw.x - 4.0, by), bw);
+            let cancel = Rect::from_min_size(pos2(r.center().x + 4.0, by), bw);
+            let mut co = ui.new_child(egui::UiBuilder::new().max_rect(ok));
+            if win_button(&mut co, d.ok, bw, true).clicked() {
+                result = Some(true);
+            }
+            let mut cc = ui.new_child(egui::UiBuilder::new().max_rect(cancel));
+            if win_button(&mut cc, d.cancel, bw, true).clicked() {
+                result = Some(false);
+            }
+            // Default button: extra black frame.
+            let def = if d.default_ok { ok } else { cancel };
+            p.rect_stroke(
+                def.expand(1.0),
+                0.0,
+                egui::Stroke::new(1.0, DARK),
+                egui::StrokeKind::Inside,
+            );
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                result = Some(false);
+            }
+        });
+    result
 }

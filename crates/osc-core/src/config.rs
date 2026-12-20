@@ -942,6 +942,20 @@ pub struct FlashConfig {
     pub large_area_fraction: f32,
     /// Flash level ceiling. 0..1.
     pub max_level: f32,
+    /// Apply the brightness limits: `max_luminance_change` (frame-to-frame and large-area) and the
+    /// `max_level` ceiling. `false` (not recommended: a risk for photosensitive viewers) lets flashes
+    /// reach full level at once. Default `true`.
+    #[serde(default = "yes")]
+    pub limit_brightness: bool,
+    /// Apply the `max_per_second` rolling window. `false` (not recommended: a risk for photosensitive
+    /// viewers) leaves only the limiter's technical ceiling (one flash onset per frame, 32 per second).
+    /// Default `true`.
+    #[serde(default = "yes")]
+    pub limit_rate: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 // ------------------------------------------------------------------------------------------ palettes
@@ -1395,7 +1409,8 @@ impl Config {
                 "flash.max_per_second must be > 0 (use strobe_enabled = false to disable)".into(),
             );
         }
-        // Photosensitivity hard cap (CLAUDE.md rule 6, WCAG 2.3.1): settings may only make flashing safer.
+        // Photosensitivity hard cap (CLAUDE.md rule 6, WCAG 2.3.1): the numbers may only make flashing
+        // safer. The explicit `limit_brightness` / `limit_rate` opt-outs are the only way past them.
         if f.max_per_second > 3.0 {
             errs.push(
                 "flash.max_per_second may not exceed 3 (photosensitivity safety limit)".into(),
@@ -1460,6 +1475,26 @@ mod tests {
         let mut c = default_config();
         c.flash.max_per_second = 1.0; // safer is fine
         assert!(c.validate().is_ok());
+        // The opt-outs don't loosen the numeric caps: those still validate as before.
+        let mut c = default_config();
+        c.flash.limit_brightness = false;
+        c.flash.limit_rate = false;
+        assert!(c.validate().is_ok());
+        c.flash.max_level = 1.0;
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn flash_limits_default_on() {
+        let c = default_config();
+        assert!(c.flash.limit_brightness && c.flash.limit_rate);
+        // Older settings files without the keys keep the limits on.
+        let f: FlashConfig = toml::from_str(
+            "strobe_enabled = true\nmax_per_second = 3.0\nmax_luminance_change = 0.5\n\
+             large_area_fraction = 0.25\nmax_level = 0.85",
+        )
+        .unwrap();
+        assert!(f.limit_brightness && f.limit_rate);
     }
 
     #[test]

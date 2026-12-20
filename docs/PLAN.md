@@ -268,5 +268,5 @@ Each phase is one branch and one PR. Prompts are in `PROMPTS.md`. Start every ph
 | Sample-rate mismatch (44.1 vs 48 k) | Analysis is parameterised by sample rate; band edges are in Hz, never bins. |
 | Transparent overlays flaky | Opaque strip windows are the primary design (see 3.4). |
 | Tempo octave errors on jungle | Genre priors plus explicit half/double-time hypothesis tracking; expose a manual "×2 / ÷2" hotkey. |
-| Photosensitive users | FlashLimiter, a first-run warning, and "strobe off" in the tray. |
+| Photosensitive users | FlashLimiter, a first-run warning, and "strobe off" in the tray. Safe limits on by default; `[flash] limit_brightness` / `limit_rate` are explicit, confirmed, not-recommended opt-outs (Phase 12). |
 | Over-reactive, "always busy" visuals | Director dynamics budgeting and confidence gating. |

@@ -321,6 +321,50 @@ pub fn set_flash_rate(s: &mut dyn Settings, wanted: f64) -> Result<(), String> {
     s.set(FLASH_RATE, Value::Float(v))
 }
 
+/// The photosensitivity opt-outs (`[flash]`). Turning either off needs an explicit confirmation, from
+/// the Simple tab and the Advanced tab alike (`Panel::apply` routes them through the confirm dialog).
+pub const LIMIT_BRIGHTNESS: &str = "flash.limit_brightness";
+pub const LIMIT_RATE: &str = "flash.limit_rate";
+pub const FLASH_LIMIT_KEYS: [&str; 2] = [LIMIT_BRIGHTNESS, LIMIT_RATE];
+
+/// Shown while either limit is off (Safety group and status bar), after a drawn ⚠ sign
+/// ([`crate::theme::warning_sign`]: the fonts have no ⚠ glyph).
+pub const LIMIT_OFF_WARNING: &str = "FLASH LIMIT OFF (not recommended)";
+/// The confirm dialog's body.
+pub const LIMIT_OFF_TEXT: &str = "Not recommended. Without this limit, flashes can trigger seizures in \
+people with photosensitive epilepsy. Only turn it off if nobody watching is photosensitive.";
+
+/// Whether setting `path` to `value` switches a flash limit off, given the current settings, and so
+/// needs the user's confirmation first. Re-enabling (or a no-op) never does.
+pub fn needs_opt_out_confirm(s: &dyn Settings, path: &str, value: &Value) -> bool {
+    FLASH_LIMIT_KEYS.contains(&path)
+        && *value == Value::Boolean(false)
+        && s.get(path) != Some(Value::Boolean(false))
+}
+
+/// Checkbox label for a limit key.
+pub fn limit_label(path: &str) -> &'static str {
+    match path {
+        LIMIT_BRIGHTNESS => "Limit flash brightness (recommended)",
+        _ => "Limit flashes per second (recommended)",
+    }
+}
+
+/// Confirm-dialog question for a limit key.
+pub fn limit_question(path: &str) -> &'static str {
+    match path {
+        LIMIT_BRIGHTNESS => "Turn off the flash brightness limit?",
+        _ => "Turn off the flashes-per-second limit?",
+    }
+}
+
+/// Whether any flash limit is switched off.
+pub fn flash_limits_off(s: &dyn Settings) -> bool {
+    FLASH_LIMIT_KEYS
+        .iter()
+        .any(|k| s.get(k) == Some(Value::Boolean(false)))
+}
+
 /// Edge thickness slider range (px).
 pub const EDGE_THICKNESS: (i64, i64) = (4, 96);
 
@@ -538,6 +582,42 @@ mod tests {
                 assert!(f.values(x).iter().all(|(k, _)| !k.starts_with("flash.")));
             }
         }
+    }
+
+    #[test]
+    fn flash_limits_default_on_and_only_turning_off_needs_confirm() {
+        let mut m = MockStore::new();
+        for k in FLASH_LIMIT_KEYS {
+            assert_eq!(def(k), Value::Boolean(true), "{k}");
+            assert!(m.bool_at(k));
+        }
+        assert!(!flash_limits_off(&m));
+        let off = Value::Boolean(false);
+        let on = Value::Boolean(true);
+        for k in FLASH_LIMIT_KEYS {
+            assert!(needs_opt_out_confirm(&m, k, &off), "{k}");
+            assert!(!needs_opt_out_confirm(&m, k, &on), "{k}");
+        }
+        // Other keys never do, even flash ones.
+        assert!(!needs_opt_out_confirm(&m, "flash.strobe_enabled", &off));
+        assert!(!needs_opt_out_confirm(&m, FLASH_RATE, &Value::Float(1.0)));
+        // Once off: re-ticking or setting off again needs no confirmation.
+        m.set(LIMIT_RATE, off.clone()).unwrap();
+        assert!(flash_limits_off(&m));
+        assert!(!needs_opt_out_confirm(&m, LIMIT_RATE, &on));
+        assert!(!needs_opt_out_confirm(&m, LIMIT_RATE, &off));
+        assert!(needs_opt_out_confirm(&m, LIMIT_BRIGHTNESS, &off));
+        m.set(LIMIT_RATE, on).unwrap();
+        assert!(!flash_limits_off(&m));
+        assert!(m.overrides().is_empty());
+    }
+
+    #[test]
+    fn flash_limit_texts() {
+        assert!(limit_label(LIMIT_BRIGHTNESS).contains("brightness"));
+        assert!(limit_label(LIMIT_RATE).contains("per second"));
+        assert!(LIMIT_OFF_TEXT.starts_with("Not recommended."));
+        assert!(LIMIT_OFF_WARNING.contains("not recommended"));
     }
 
     #[test]

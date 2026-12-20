@@ -88,19 +88,19 @@ pub fn watch(mut store: Store, overrides: Overrides) -> Option<mpsc::Receiver<Co
     let mut watcher = match notify::recommended_watcher(fs_tx) {
         Ok(w) => w,
         Err(e) => {
-            println!("settings: can't watch for changes ({e}); restart to apply edits");
+            outln!("settings: can't watch for changes ({e}); restart to apply edits");
             return None;
         }
     };
     use notify::Watcher;
     if let Err(e) = watcher.watch(&dir, notify::RecursiveMode::NonRecursive) {
-        println!(
+        outln!(
             "settings: can't watch {} ({e}); restart to apply edits",
             dir.display()
         );
         return None;
     }
-    println!("settings: {} (changes apply live)", path.display());
+    outln!("settings: {} (changes apply live)", path.display());
     let (tx, rx) = mpsc::channel();
     let ours = move |r: &notify::Result<notify::Event>| {
         r.as_ref().is_ok_and(|e| {
@@ -132,7 +132,7 @@ pub fn watch(mut store: Store, overrides: Overrides) -> Option<mpsc::Receiver<Co
                         }
                     }
                     Ok(false) => {}
-                    Err(e) => println!("settings: {e}\nsettings: keeping the previous settings"),
+                    Err(e) => outln!("settings: {e}\nsettings: keeping the previous settings"),
                 }
             }
         });

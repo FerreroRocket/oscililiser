@@ -13,6 +13,12 @@
 //!    `max_luminance_change` between consecutive frames, in either direction (except an immediate 0
 //!    when strobes are switched off).
 //!
+//! **Opt-outs** (`[flash] limit_brightness` / `limit_rate`, both on by default, off is not recommended):
+//! the user may switch off guarantees 3–5 (`limit_brightness = false`: the ceiling becomes 1.0) or
+//! guarantee 2 (`limit_rate = false`). Requests still go through here either way, guarantee 1 always
+//! holds, and a hard technical ceiling stays: at most one flash onset per rendered frame and at most
+//! [`MAX_TRACKED`] onsets in any rolling second.
+//!
 //! Config values are sanitised on the way in (NaN counts as the strictest setting), so a broken
 //! hot-reloaded file can't panic the limiter or switch a limit off.
 //!
@@ -21,8 +27,9 @@
 
 use osc_core::config::FlashConfig;
 
-/// Most flash onsets remembered for the rolling-window check. Caps `max_per_second` at this value.
-const MAX_TRACKED: usize = 32;
+/// Most flash onsets remembered for the rolling-window check. Caps `max_per_second` at this value, and
+/// is the technical ceiling (onsets per rolling second) when the rate limit is switched off.
+pub const MAX_TRACKED: usize = 32;
 /// Most pending (scheduled, not yet due) requests. Extra requests are dropped.
 const MAX_PENDING: usize = 8;
 /// Below this the output level is treated as dark.
@@ -130,6 +137,9 @@ impl FlashLimiter {
 
     /// Flashes allowed per rolling second.
     fn max_onsets(&self) -> usize {
+        if !self.cfg.limit_rate {
+            return MAX_TRACKED;
+        }
         let m = self.cfg.max_per_second;
         if m.is_finite() && m > 0.0 {
             (m.floor() as usize).min(MAX_TRACKED)
@@ -214,15 +224,19 @@ impl FlashLimiter {
             1.0
         };
         let lum_per_level = (area * luma).max(1e-3);
-        let max_change = self.cfg.max_luminance_change;
-        let mut cap = self.cfg.max_level;
-        if area > self.cfg.large_area_fraction {
+        let (max_change, mut cap) = if self.cfg.limit_brightness {
+            (self.cfg.max_luminance_change, self.cfg.max_level)
+        } else {
+            (f32::INFINITY, 1.0)
+        };
+        if self.cfg.limit_brightness && area > self.cfg.large_area_fraction {
             cap = cap.min(max_change / lum_per_level);
         }
         let cap_lum = cap * lum_per_level;
 
         // A new rise of the luminance contribution is a flash onset; allow it only with room in the
         // rolling window. A rise already in progress (slew-limited over a few frames) is the same flash.
+        // At most one onset is recorded per call, i.e. per rendered frame.
         let wanted_lum = self.env.max(due).min(cap) * lum_per_level;
         let mut next_lum = wanted_lum;
         if wanted_lum > self.lum_out + DARK_LUM {
@@ -290,6 +304,8 @@ fn sanitise(cfg: &FlashConfig) -> FlashConfig {
         // NaN: every flash counts as large-area.
         large_area_fraction: unit(cfg.large_area_fraction),
         max_level: unit(cfg.max_level),
+        limit_brightness: cfg.limit_brightness,
+        limit_rate: cfg.limit_rate,
     }
 }
 
@@ -312,6 +328,8 @@ mod tests {
             max_luminance_change: 0.5,
             large_area_fraction: 0.25,
             max_level: 0.85,
+            limit_brightness: true,
+            limit_rate: true,
         }
     }
 
@@ -347,7 +365,17 @@ mod tests {
         let mut prev = 0.0f32;
         let mut prev_rising = false;
         let mut rises: Vec<f64> = Vec::new();
-        let max_onsets = cfg.max_per_second.floor() as usize;
+        // The limits this config promises (the opt-outs leave only the technical ceiling).
+        let max_onsets = if cfg.limit_rate {
+            cfg.max_per_second.floor() as usize
+        } else {
+            MAX_TRACKED
+        };
+        let (max_level, max_change) = if cfg.limit_brightness {
+            (cfg.max_level, cfg.max_luminance_change)
+        } else {
+            (1.0, f32::INFINITY)
+        };
         for i in 0..n {
             let t = i as f64 * dt as f64;
             if rng.f() < p {
@@ -357,12 +385,12 @@ mod tests {
                 });
             }
             let out = lim.step(t, dt, true, area, luma);
-            assert!(out >= 0.0 && out <= cfg.max_level + 1e-6, "level {out}");
-            if area > cfg.large_area_fraction {
-                assert!(out * area * luma.max(0.05) <= cfg.max_luminance_change + 1e-5);
+            assert!(out >= 0.0 && out <= max_level + 1e-6, "level {out}");
+            if cfg.limit_brightness && area > cfg.large_area_fraction {
+                assert!(out * area * luma.max(0.05) <= max_change + 1e-5);
             }
             assert!(
-                (out - prev).abs() * area * luma.max(0.05) <= cfg.max_luminance_change + 1e-5,
+                (out - prev).abs() * area * luma.max(0.05) <= max_change + 1e-5,
                 "frame-to-frame jump {prev} -> {out}"
             );
             // count only the start of each rising run of the luminance contribution
@@ -395,6 +423,137 @@ mod tests {
             let n = check(&cfg(), fps, 20.0, p, area, luma, seed);
             assert!(n > 0, "limiter never flashed (fps {fps})");
         }
+    }
+
+    /// Every combination of the opt-outs keeps the limits it still promises, plus the technical ceiling.
+    #[test]
+    fn adversarial_streams_with_opt_outs() {
+        for (lb, lr) in [(false, true), (true, false), (false, false)] {
+            let mut c = cfg();
+            c.limit_brightness = lb;
+            c.limit_rate = lr;
+            for (fps, p, area, luma, seed) in [
+                (60.0, 1.0, 1.0, 1.0, 11),
+                (144.0, 0.5, 1.0, 0.9, 12),
+                (360.0, 0.2, 0.1, 1.0, 13),
+                (30.0, 1.0, 0.3, 1.5, 14),
+                (240.0, 1.0, 1.0, 0.2, 15),
+            ] {
+                let n = check(&c, fps, 10.0, p, area, luma, seed);
+                assert!(n > 0, "limiter never flashed ({lb} {lr} fps {fps})");
+            }
+        }
+    }
+
+    fn flash_full_white(c: &FlashConfig) -> f32 {
+        let mut lim = FlashLimiter::new(c, 0.08);
+        lim.request(FlashRequest {
+            at: 0.0,
+            level: 1.0,
+        });
+        lim.step(0.0, 1.0 / 60.0, true, 1.0, 1.0)
+    }
+
+    /// Flashes started in `seconds` with a request every frame at 60 fps.
+    fn onsets_per_frame_spam(c: &FlashConfig, seconds: f32) -> usize {
+        check(c, 60.0, seconds, 1.0, 0.1, 1.0, 21)
+    }
+
+    #[test]
+    fn defaults_keep_every_limit() {
+        let c: osc_core::Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
+        assert!(c.flash.limit_brightness && c.flash.limit_rate);
+        assert_eq!(c.flash, cfg());
+        assert!((flash_full_white(&c.flash) - 0.5).abs() < 1e-6);
+        let n = onsets_per_frame_spam(&c.flash, 10.0);
+        assert!((20..=33).contains(&n), "{n} flashes in 10 s");
+    }
+
+    #[test]
+    fn brightness_opt_out_removes_only_the_brightness_limits() {
+        let mut c = cfg();
+        c.limit_brightness = false;
+        // Full level, full screen, at once.
+        assert_eq!(flash_full_white(&c), 1.0);
+        // The rate limit still holds (check() asserts ≤ 3 in every window).
+        let n = check(&c, 240.0, 10.0, 1.0, 1.0, 1.0, 9);
+        assert!(n <= 33, "{n} flashes in 10 s");
+    }
+
+    #[test]
+    fn rate_opt_out_removes_only_the_rate_limit() {
+        let mut c = cfg();
+        c.limit_rate = false;
+        // Brightness caps unchanged.
+        assert!((flash_full_white(&c) - 0.5).abs() < 1e-6);
+        // More than 3 per second now, but never above the technical ceiling (asserted per window by
+        // check()): at 60 fps with a short decay that's well above 3/s.
+        let n = onsets_per_frame_spam(&c, 5.0);
+        assert!(n > 5 * 3, "rate still limited: {n} flashes in 5 s");
+        assert!(n <= 5 * MAX_TRACKED, "{n}");
+    }
+
+    #[test]
+    fn technical_ceiling_holds_with_both_limits_off() {
+        let mut c = cfg();
+        c.limit_brightness = false;
+        c.limit_rate = false;
+        // 1000 fps with a request every other frame (500/s asked) and a tiny decay: at most
+        // MAX_TRACKED per second, and at most one onset per frame.
+        let mut lim = FlashLimiter::new(&c, 0.0005);
+        let dt = 1.0f32 / 1000.0;
+        let mut prev = 0.0f32;
+        let mut rises: Vec<f64> = Vec::new();
+        for i in 0..5000 {
+            let t = i as f64 * dt as f64;
+            if i % 2 == 0 {
+                lim.request(FlashRequest { at: t, level: 1.0 });
+            }
+            let out = lim.step(t, dt, true, 1.0, 1.0);
+            assert!(out <= 1.0);
+            if out > prev + DARK_LUM {
+                rises.push(t);
+            }
+            prev = out;
+            let n = rises.iter().filter(|&&r| r >= t - 1.0 + 1e-9).count();
+            assert!(n <= MAX_TRACKED, "{n} flashes within 1 s");
+        }
+        assert!(rises.len() >= 4 * MAX_TRACKED, "{}", rises.len());
+    }
+
+    #[test]
+    fn strobe_off_still_means_zero_with_the_limits_off() {
+        let mut c = cfg();
+        c.limit_brightness = false;
+        c.limit_rate = false;
+        // Runtime toggle.
+        let mut lim = FlashLimiter::new(&c, 0.08);
+        for i in 0..600 {
+            let t = i as f64 / 120.0;
+            lim.request(FlashRequest { at: t, level: 1.0 });
+            assert_eq!(lim.step(t, 1.0 / 120.0, false, 1.0, 1.0), 0.0);
+        }
+        // Config switch.
+        c.strobe_enabled = false;
+        let mut lim = FlashLimiter::new(&c, 0.08);
+        for i in 0..600 {
+            let t = i as f64 / 120.0;
+            lim.request(FlashRequest { at: t, level: 1.0 });
+            assert_eq!(lim.step(t, 1.0 / 120.0, true, 1.0, 1.0), 0.0);
+        }
+        // And switching off mid-flash is immediate.
+        let mut c = cfg();
+        c.limit_brightness = false;
+        c.limit_rate = false;
+        let mut lim = FlashLimiter::new(&c, 0.2);
+        lim.request(FlashRequest {
+            at: 0.0,
+            level: 1.0,
+        });
+        assert_eq!(lim.step(0.0, 0.016, true, 1.0, 1.0), 1.0);
+        c.strobe_enabled = false;
+        lim.set_config(&c, 0.2);
+        assert_eq!(lim.step(0.016, 0.016, true, 1.0, 1.0), 0.0);
     }
 
     #[test]
@@ -552,6 +711,8 @@ mod tests {
             max_luminance_change: f32::NAN,
             large_area_fraction: f32::NAN,
             max_level: f32::NAN,
+            limit_brightness: true,
+            limit_rate: true,
         };
         let mut lim = FlashLimiter::new(&bad, f32::NAN);
         for i in 0..120 {

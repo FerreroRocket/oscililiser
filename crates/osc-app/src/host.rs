@@ -22,7 +22,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// `CREATE_NO_WINDOW`: no console window for the child (its output goes to the log).
+/// `CREATE_NO_WINDOW`: no console window for a child we spawn (the visualiser's output goes to the log).
+/// Release builds are GUI-subsystem anyway; this covers debug builds and `taskkill`.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -78,7 +79,7 @@ fn kill_pid(pid: u32) {
         .stderr(Stdio::null())
         .status();
     if let Err(e) = r {
-        eprintln!("can't stop process {pid}: {e}");
+        errln!("can't stop process {pid}: {e}");
     }
 }
 
@@ -478,26 +479,30 @@ pub fn list_device_names() -> (Vec<String>, Vec<String>) {
 /// F1 in the visualiser: open the control panel unless one is already open.
 pub fn open_panel(settings: &Path) {
     if let Some(pid) = InstanceLock::holder(&beside(settings, "panel.lock")) {
-        println!("control panel already open (pid {pid})");
+        outln!("control panel already open (pid {pid})");
         return;
     }
     let exe = match std::env::current_exe() {
         Ok(e) => e,
         Err(e) => {
-            println!("can't find our own executable to open the panel: {e}");
+            outln!("can't find our own executable to open the panel: {e}");
             return;
         }
     };
-    match Command::new(exe)
-        .arg("--settings")
+    let mut cmd = Command::new(exe);
+    cmd.arg("--settings")
         .arg(settings)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+        .stderr(Stdio::null());
+    #[cfg(windows)]
     {
-        Ok(_) => println!("control panel opened"),
-        Err(e) => println!("can't open the control panel: {e}"),
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    match cmd.spawn() {
+        Ok(_) => outln!("control panel opened"),
+        Err(e) => outln!("can't open the control panel: {e}"),
     }
 }
 
