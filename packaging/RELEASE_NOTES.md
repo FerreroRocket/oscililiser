@@ -1,3 +1,15 @@
+## New in 0.3.0: the light show
+The flashing effects are now a full **light show**, run by a virtual lighting operator that follows the music.
+- **A persistent rig:** moving heads, laser projectors and wash lights sit in 3D in front of the screen. They move with real inertia, follow the music every frame, and get pushed by hits rather than popping up.
+- **Choreography:** each section gets its own look. Builds speed up, there's a blackout just before each drop, and everything explodes on the drop. Breakdowns stay calm. Looks change every 8–16 bars and never repeat back-to-back.
+- **Four styles:**
+  - **Stage** (new default): real beams through drifting haze, with perspective and lens glare.
+  - **Hybrid:** haze plus phosphor-line lasers.
+  - **Scope:** the whole rig drawn as oscilloscope vectors.
+  - **Classic:** the old effects.
+- **A Show tab** to pick the style, choose the rig (Minimal/Club/Arena), and set movement, energy, fog, edge-mode intensity and quality. The Medium quality target is an MX450 at 1080p60.
+- **Flash safety:** beams swinging into the camera count as flashes for the photosensitivity limiter.
+
 ## New in 0.2.0: custom colour presets
 The control panel has a new **Colours** tab where you can build your own presets:
 - Set a colour for every element: scope, lasers, spotlights, spot beams, sweeps, flares, strobe and more.

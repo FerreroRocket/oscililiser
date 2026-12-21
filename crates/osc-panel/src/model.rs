@@ -123,13 +123,14 @@ pub fn filter(schema: &[Setting], query: &str) -> Vec<usize> {
 
 /// Sub-groups of long sections, in display order: `[show.desk]` (Phase 14E).
 pub const DESK_SECTION: &str = "show.desk";
-pub const DESK_GROUPS: [&str; 7] = [
+pub const DESK_GROUPS: [&str; 8] = [
     "Motion physics",
     "Dimmers",
     "Modulators",
     "Event pushes",
     "Choreography",
     "Edge & colour",
+    "Density & dynamics",
     "Other",
 ];
 
@@ -141,7 +142,9 @@ pub fn key_group(section: &str, key: &str) -> Option<(usize, &'static str)> {
     }
     let has = |pats: &[&str]| pats.iter().any(|p| key.contains(p));
     // Match order matters (e.g. `tint_hold_ms` is colour, not choreography's `*_hold_bars`).
-    let i = if has(&["head_", "galvo", "pan", "tilt", "inertia", "overshoot"]) {
+    let i = if has(&["_drive", "calm_", "budget", "surge", "dip_"]) {
+        6
+    } else if has(&["head_", "galvo", "pan", "tilt", "inertia", "overshoot"]) {
         0
     } else if has(&[
         "edge",
@@ -172,7 +175,7 @@ pub fn key_group(section: &str, key: &str) -> Option<(usize, &'static str)> {
     } else if has(&["look_", "memory", "hold", "bpm", "bars", "chase", "beats"]) {
         4
     } else {
-        6
+        7
     };
     Some((i, DESK_GROUPS[i]))
 }
@@ -704,7 +707,7 @@ mod tests {
         for s in &desk {
             assert_ne!(g(&s.key), "Other", "{}", s.path);
         }
-        for name in &DESK_GROUPS[..6] {
+        for name in &DESK_GROUPS[..7] {
             assert!(desk.iter().any(|s| g(&s.key) == *name), "{name}");
         }
         // The group names are searchable.
