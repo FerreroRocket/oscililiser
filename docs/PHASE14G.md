@@ -332,3 +332,195 @@ GL), in `docs/img/phase14/14g/`:
 Checks: `cargo fmt`, `cargo clippy --release -j 1 --workspace --all-targets -- -D warnings` clean,
 `cargo test --release -j 1 --workspace` green, `cargo test -j 1 -p osc-panel` (debug, the egui texture
 assert) green: 49 passed.
+
+## 14G-1 results
+
+### What changed (osc-show, osc-director, osc-lab)
+
+**Rig from placement.** `layout::build(&RigPlacement, aspect)` replaces the fixed layouts.
+- Positions:
+  - top: y 0.92, z −0.5;
+  - front: y 0.8, z −1.3;
+  - floor: y −0.85 (so the whole lens shows above the frame's bottom edge; the metrics below were measured
+    at −0.9, before this change), z −1.0 / −1.08 (the depth alternates in mirrored pairs), aimed up;
+  - sides: a column at y −0.7..0.7, z −0.8, aimed inward. x = min(w + 0.15, 0.92 × the visible half
+    width), because w + 0.15 alone falls outside the default camera's frame at z −0.8.
+- Each row's width is a share of the *visible* half width at its depth, so every lens stays inside the
+  frame at any aspect ratio (tested at 1, 4:3, 16:9 and 21:9).
+- Kinds are interleaved symmetrically, so `osc-panel`'s `rig::interleave` can match it. The rule
+  (`osc_show::layout::interleave(counts)`, counts in the order spotlights, lasers, blinders, washes):
+  1. Each kind puts `count / 2` in the left half.
+  2. The left half is filled position by position (i = 0..h−1, where h is the half's length). Each position
+     takes the kind with the largest deficit `half_k × (i + 1) / h − placed_k`. Ties go to the earlier
+     kind (S, then L, then B, then W), and a kind stops once it has placed its half.
+  3. Then come the odd ones: one of each kind with an odd count, in S, L, B, W order, in the centre.
+  4. Then the left half, reversed.
+
+  Examples:
+  - 4 S + 2 L → S L S S L S;
+  - 6 S + 2 L + 2 W → S L S W S S W S L S.
+
+  Fixtures are spread evenly across the row's width in that order. Side towers use the same order from
+  top to bottom.
+- New groups:
+  - `FloorHeads` (shoot up, counter-moving, kick-driven);
+  - `SideHeads`;
+  - `Blinders` (aimed at the camera with a few degrees of spread per lamp).
+- Front heads are `NearHeads`. Front and side lasers are `TrussLasers`, and floor washes are `Uplights`.
+- Reserves are picked by group, not by index:
+  - Shape: the centre pair of the first head group present;
+  - Motif: the centre pair of the truss lasers, else the floor lasers, else the blinders.
+- `Desk::set_config` rebuilds the rig when `show.rig` changes.
+- A placement over 24 fixtures (it can only come from an unvalidated file) is capped by dropping mirrored
+  pairs from the biggest counts.
+- The 14G contract's `RigPlacement::preset(Arena)` totalled 34. The panel stage fixed it to 24; 14G-1
+  doesn't touch `preset`. The desk's cap is only a safety net.
+
+**Deliberate, locked moves.**
+- Every head move is an eased move from rest (`Glide::ease`: no velocity carry-over). It starts on an
+  8th-note grid point and lasts a whole number of 8ths (`move_beats` rounded up, more if
+  `head_max_speed` needs it). It is **scheduled to land on the beat**, and then the head holds dead still.
+- Moves are back-dated to the exact grid time between frames.
+- Moves land every `head_every` beats: ≥ 1 in drops, ≥ 2 in builds and ≥ 4 otherwise (one per bar); a
+  `Sweep` look is one bar out and one bar held.
+- No retargeting while any head is busy. The exception is an impact: the converge snaps at the hit, and
+  the fan-out waits for the next grid point or hit.
+- The whole head rig moves as one: truss, front, side and floor heads (the floor heads mirror the pan
+  offsets).
+- `Ripple` is now *alternate halves*: every other head starts one 8th later.
+- Without a beat lock, moves start on kick / snare hits.
+- **Moves happen in the dark.** Pattern hits (drum bumps, chases, pattern hits, sweeps) skip a head that is
+  in a move, so the light lands with the head. Full-rig drop hits still light everything.
+
+**Hit-locked dimmers.** Every dimmer rise happens on a hit frame (the Director's due events):
+- chases (heads, and the laser beam chase) step *on hits*, at most one step per 8th / 16th slot;
+- laser move bumps, the Single look's bar lift, and the drop surge's downbeat hit are armed on the grid and
+  fire on the next hit (within half a beat);
+- a sustained hold may only *start* on a hit, or after a beat with no hits (breaks, pads).
+
+**Floor heads:**
+- In `Backbeat` looks the snare lights the truss and the kick answers from a floor pair.
+- `Support::Heads` kicks go to the floor heads when there are any.
+
+**Blinders.**
+- Cues, from this frame's hits:
+  - an accented snare (≥ `blinder_accent`) → a mirrored pair;
+  - a ghost snare, or an accented hat / onset / pattern hit in a busy passage → a single lamp;
+  - a motif → its own pair;
+  - a fill (4 snares in 1.5 beats) → a chase across the row, one lamp per hit;
+  - a fresh SubReturn, or the drop's first hit → all lamps.
+- The desk asks at most once per `blinder_gap_ms`, and only while the drive is ≥ `blinder_min_drive`
+  (impacts excepted).
+- Each flash snaps on at the hit frame and decays over `blinder_decay_ms`. While lit it has a 40 Hz ±15 %
+  shimmer (`blinder_twinkle`, validated ≤ 0.15), capped at the ceiling.
+- Colour: `blinder_color` (warm tungsten white); a custom preset's Spotlight colour overrides it.
+
+**Blinder permit API** (osc-show ↔ osc-director):
+- `Desk::update` always leaves blinders at intensity 0. Then:
+  ```rust
+  let granted = desk.blinder_request().is_some() && limiter.permit_blinder(strobe_toggle);
+  desk.resolve_blinders(&mut rig, BlinderGate { enabled: limiter.enabled(strobe_toggle), granted,
+                                                ceiling: limiter.blinder_ceiling() });
+  ```
+- `FlashLimiter::permit_blinder` grants only when:
+  - flashes are enabled (the runtime toggle **and** `strobe_enabled`);
+  - no onset (strobe or blinder) happened this frame;
+  - the strobe's **shared rolling window** has room, always leaving one onset per second for the strobe
+    (so with `max_per_second = 1` blinders never flash).
+- A granted permit is recorded in the same window, so the strobe sees it.
+- `blinder_ceiling()` is `max_level` (1 with the brightness limit off).
+- Strobe off darkens every blinder on that frame.
+- A denied request leaves the lamps dark.
+- If `resolve_blinders` is never called, blinders stay dark. That is the safe default.
+
+### Metrics (`osc-lab show`, default rig, 60 fps)
+
+The before (14F desk, old Club layout, measured with the same new lab code) → after:
+
+| track | on_grid locked / all | hold_still | hit_sync | head moves / head / bar | blinders /min, max flash onsets per s |
+|---|---|---|---|---|---|
+| Disconnect | 0.81 / 0.73 → **0.96 / 0.93** | 0.53 → **0.74** | 0.50 → **0.99** | 2.20 → 1.24 | – → 49.5, 3 |
+| Breathe | 0.78 / 0.78 → **0.99 / 0.99** | 0.57 → **0.81** | 0.60 → **0.98** | 2.21 → 1.35 | – → 43.0, 2 |
+| Halcyon | 0.59 / 0.58 → **1.00 / 0.98** | 0.54 → **0.96** | 0.72 → **1.00** | 1.49 → 0.68 | – → 52.8, 2 |
+| Thunder | 0.82 / 0.80 → **0.96 / 0.92** | 0.51 → **0.78** | 0.59 → **1.00** | 2.24 → 1.58 | – → 50.5, 3 |
+
+Targets:
+- on_grid ≥ 0.9 when locked: **met**;
+- hold_still ≥ 0.6: **met**;
+- hit_sync ≥ 0.9: **met**;
+- flash onsets (blinders + strobe) ≤ `max_per_second` (3) in every rolling second: **met**.
+
+The 14F gains are kept:
+
+| track | lit groove (mean / p90) | lit drop | duty mean / max | wobble median | coord | frozen | rep |
+|---|---|---|---|---|---|---|---|
+| Disconnect | 2.44 / 3 → 2.23 / 3 | 2.13 → 1.74 | 0.15 / 0.28 → 0.08 / 0.25 | 0 → 0 | 0.87 → 0.93 | 0 → 0 | 0.31 → 0.29 |
+| Breathe | 2.37 / 4 → 2.42 / 4 | 1.61 → 1.39 | 0.13 / 0.30 → 0.07 / 0.26 | 0 → 0 | 0.84 → 0.79 | 0 → 0 | 0.39 → 0.39 |
+| Halcyon | 2.07 / 4 → 2.16 / 4 | – | 0.14 / 0.29 → 0.09 / 0.29 | 0 → 0 | 0.84 → 0.85 | 0.02 → 0.03 | 0.23 → 0.23 |
+| Thunder | 3.24 / 7 → 3.33 / 11 | 2.08 → 1.92 | 0.15 / 0.26 → 0.09 / 0.24 | 0 → 0 | 0.84 → 0.88 | 0.01 → 0.01 | 0.24 → 0.24 |
+
+Notes:
+- **Thunder's groove p90 of 11** comes from the full-rig surge hits on a 22-fixture rig (14 before).
+- **Breathe's coordination** is at the 0.79 floor.
+- **The lab's `angle`** now uses the chord in f64. The f32 `acos` of a dot product cannot resolve angles
+  under ~4e-4 rad, which hid the eased start of small moves. All "before" numbers above were measured with
+  the new lab code.
+- **Halcyon's blinder rate** (≈ 53 per minute) is a feel question for the human. Raise `blinder_min_drive`
+  or `blinder_gap_ms` if calm tracks should twinkle less.
+
+### Tests
+New:
+- osc-show:
+  - `layout::interleave_is_symmetric`;
+  - `layouts_from_placement_fit_and_have_their_fixtures` (counts, in frame at four aspects, floor heads
+    up, blinders at the camera);
+  - `layouts_are_mirror_symmetric`;
+  - `the_total_cap_holds`;
+  - `blinders_flash_only_with_a_permit_and_twinkle_gently`;
+  - `synthetic_music_moves_on_the_grid_holds_still_and_hits_in_sync` (the three lab metrics on a
+    synthetic groove and drop).
+- osc-director:
+  - `flash::blinder_permits_share_the_strobe_budget`;
+  - `blinders_flash_on_hits_within_the_shared_flash_budget` (combined onsets ≤ `max_per_second` at 60 and
+    120 fps, plus hostile input);
+  - `strobe_off_means_no_blinder_flashes` (toggle, config switch, and toggled off mid-flash).
+
+Changed deliberately:
+- `heads_move_as_a_group_on_the_beat` → `heads_move_as_a_group_on_the_grid`: moves now start on an 8th
+  and land on the beat, once a bar in a groove, and include the floor heads. Ripple is alternate halves.
+- `moves_have_no_overshoot`: the move now waits for the grid with music playing (drums), instead of
+  happening the frame the preset changes.
+- `the_beam_chase_steps_on_16ths` → `the_beam_chase_steps_on_the_hits`: every step is on a hit frame;
+  ≥ 12 steps in 2 bars of 8th-note hats (was ≥ 24 on the 16th grid).
+- The rig-wide hit tests count fixtures *the desk* lights (blinders need the Director's permit).
+- Layout tests fill `show.rig` from the preset.
+- The director's `events_reach_the_desk_at_their_scheduled_time` compares everything but blinder
+  intensity.
+
+Other changes outside the 14G-1 file list:
+- `osc-panel/src/show.rs`: `build_layout` now takes a placement; the 14G-3 editor replaces this code anyway.
+- `osc-panel/src/model.rs`: `blinder_*` keys go in "Event pushes".
+- `osc-lab render --layout` also fills `show.rig`.
+
+### Tunables (`[show.desk]`)
+- **New:**
+  - `blinder_accent` 0.75;
+  - `blinder_level` 0.9;
+  - `blinder_decay_ms` 120;
+  - `blinder_twinkle` 0.15 (validated 0..0.15);
+  - `blinder_gap_ms` 450;
+  - `blinder_min_drive` 0.2;
+  - `blinder_color` [1.0, 0.8, 0.55].
+- **Changed:** `move_beats` 0.25 → 0.5. It is now rounded up to whole 8ths.
+
+**What to look and listen for:**
+- Heads swing on the "and" in the dark and land lit on the beat, then stay still for the bar (in drops,
+  for the beat).
+- Floor beams answer the kick from below and move against the truss.
+- Blinders pop on accented snares and ghost notes, chase on fills, and all fire on the drop. No more than
+  3 flashes a second, including the strobe.
+
+**Tweaks:**
+- slower, bigger moves: raise `move_beats`;
+- fewer blinders: raise `blinder_gap_ms`, `blinder_accent` or `blinder_min_drive`;
+- longer blinder tails: raise `blinder_decay_ms`.

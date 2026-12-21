@@ -1424,7 +1424,9 @@ pub struct DeskConfig {
     pub head_max_speed: f32,
     /// Unused since Phase 14F; kept so older settings files still load.
     pub head_max_accel: f32,
-    /// Phase 14F: a head's move between presets takes this many beats (then it holds still).
+    /// Phase 14F: a head's move between presets takes this many beats (then it holds still). Phase 14G:
+    /// rounded up to whole 8th notes (a move starts on an 8th and lands on the beat), longer if the
+    /// speed limit needs it.
     pub move_beats: f32,
     /// Phase 14F: a laser beam's move (converge, split, cross, scan) takes this many beats.
     pub galvo_move_beats: f32,
@@ -1515,6 +1517,23 @@ pub struct DeskConfig {
     pub color_phrase_bars: u32,
     /// Wash and uplight level (washes light large areas: keep them deep and low), 0..1.
     pub wash_level: f32,
+    /// Phase 14G: blinders: a snare (or hat / onset / pattern hit in a busy passage) at least this strong
+    /// flashes a lamp, 0..1.
+    pub blinder_accent: f32,
+    /// Phase 14G: blinder flash level, 0..1 (impacts flash at 1; the FlashLimiter's `max_level` caps both).
+    pub blinder_level: f32,
+    /// Phase 14G: a blinder flash fades to black over about this long. Milliseconds.
+    pub blinder_decay_ms: f32,
+    /// Phase 14G: blinder twinkle: a lit lamp shimmers by up to ± this share of its level, 0..0.15.
+    pub blinder_twinkle: f32,
+    /// Phase 14G: at least this long between blinder flashes the desk asks for (impacts excepted; the
+    /// FlashLimiter's rate limit applies on top). Milliseconds.
+    pub blinder_gap_ms: f32,
+    /// Phase 14G: blinders flash only while the show's drive is at least this, 0..1 (impacts excepted).
+    pub blinder_min_drive: f32,
+    /// Phase 14G: blinder colour (linear RGB; warm tungsten white). A custom preset's Spotlight colour
+    /// overrides it.
+    pub blinder_color: [f32; 3],
 }
 
 impl Default for DeskConfig {
@@ -1524,7 +1543,7 @@ impl Default for DeskConfig {
             head_damping: 1.0,
             head_max_speed: 9.0,
             head_max_accel: 40.0,
-            move_beats: 0.25,
+            move_beats: 0.5,
             galvo_move_beats: 0.125,
             ripple_beats: 0.0625,
             hold_beats: 0.25,
@@ -1568,6 +1587,13 @@ impl Default for DeskConfig {
             dip_depth: 0.97,
             color_phrase_bars: 8,
             wash_level: 0.55,
+            blinder_accent: 0.75,
+            blinder_level: 0.9,
+            blinder_decay_ms: 120.0,
+            blinder_twinkle: 0.15,
+            blinder_gap_ms: 450.0,
+            blinder_min_drive: 0.2,
+            blinder_color: [1.0, 0.8, 0.55],
         }
     }
 }
@@ -1952,6 +1978,13 @@ impl Config {
             ("dip_beats", d.dip_beats, 0.0, 4.0),
             ("dip_depth", d.dip_depth, 0.0, 1.0),
             ("wash_level", d.wash_level, 0.0, 1.0),
+            ("blinder_accent", d.blinder_accent, 0.0, 1.0),
+            ("blinder_level", d.blinder_level, 0.0, 1.0),
+            ("blinder_decay_ms", d.blinder_decay_ms, 20.0, 1000.0),
+            // Twinkle is a small sparkle on a lit lamp, never a large on/off flicker (rule 6).
+            ("blinder_twinkle", d.blinder_twinkle, 0.0, 0.15),
+            ("blinder_gap_ms", d.blinder_gap_ms, 0.0, 10000.0),
+            ("blinder_min_drive", d.blinder_min_drive, 0.0, 1.0),
         ] {
             if !(lo..=hi).contains(&x) {
                 errs.push(format!("show.desk.{name} must be in {lo}..={hi}"));
@@ -1970,6 +2003,9 @@ impl Config {
                 "show.desk.budget_curve must be (drive, share) points in 0..=1, drive ascending"
                     .into(),
             );
+        }
+        if d.blinder_color.iter().any(|x| !(0.0..=4.0).contains(x)) {
+            errs.push("show.desk.blinder_color components must be in 0..=4".into());
         }
         if d.color_phrase_bars == 0 {
             errs.push("show.desk.color_phrase_bars must be ≥ 1".into());

@@ -373,7 +373,9 @@ pub fn render(args: RenderArgs, mut config: Config) -> Result<()> {
         config.show.style = style;
     }
     if let Some(layout) = args.layout {
+        // Phase 14G: the rig comes from `show.rig`; a layout name fills it from the preset.
         config.show.layout = layout;
+        config.show.rig = osc_core::config::RigPlacement::preset(layout);
     }
     if let Some(q) = args.quality {
         config.show.quality = q;

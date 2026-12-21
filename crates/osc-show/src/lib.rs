@@ -16,6 +16,12 @@
 //!   with the per-beam mask on 16ths. The tunnel opens and closes with the bass.
 //! - Section looks evolve every 8–16 bars, chosen by the anti-repetition [`look::Memory`].
 //!
+//!
+//! Phase 14G: the rig comes from the user's `[show.rig]` placement (with floor heads shooting up and side
+//! towers); head moves start on the 8th-note grid, land on the beat and then hold dead still (moves happen
+//! in the dark); every dimmer change lands on a hit frame; blinders flash only with a permit from the
+//! Director's FlashLimiter ([`Desk::blinder_request`], [`Desk::resolve_blinders`]).
+//!
 //! The Director owns one `Desk` and puts its output in `SceneParams::rig`.
 
 #![forbid(unsafe_code)]
@@ -29,7 +35,7 @@ mod util;
 #[cfg(test)]
 mod tests;
 
-pub use layout::{Group, Reserve, Spec, build as build_layout};
+pub use layout::{Group, Position, Reserve, Spec, build as build_layout, interleave};
 pub use look::{BeamMove, DimPattern, HeadMove, HeadPreset, Lead, Look, Memory, Support, Sym};
 pub use tint::{SoundTints, event_color};
 
@@ -92,6 +98,8 @@ pub struct DeskStatus {
     pub surges: u32,
     /// Phase 14F: laser beam moves so far, by kind: converge, separate, split, chase, cross, scan, tunnel.
     pub beam_moves: [u32; 7],
+    /// Phase 14G: the desk's bar position (bars, with the fraction; its grid follows this).
+    pub bar_pos: f64,
 }
 
 /// How a group's show colours are spread over its fixtures (Phase 14E).
@@ -114,6 +122,31 @@ struct Pending {
     tilt: f32,
     at: f64,
     dur: f32,
+    /// Phase 14G: a fresh eased move from rest (heads), not a glide that keeps its velocity.
+    ease: bool,
+}
+
+/// Phase 14G: a blinder flash onset the desk wants this frame. The Director asks its FlashLimiter rules
+/// for a permit ([`Desk::blinder_request`], then [`Desk::resolve_blinders`]); a denied request leaves the
+/// lamps dark.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlinderRequest {
+    /// Which fixtures (bit `i` = `RigState::fixtures[i]`, all of them blinders) flash.
+    pub lamps: u32,
+    /// Peak level, 0..1.
+    pub level: f32,
+}
+
+/// Phase 14G: what the Director's FlashLimiter rules allow the blinders this frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlinderGate {
+    /// Strobes / flashes are enabled (the config switch and the runtime toggle). `false` darkens every
+    /// blinder at once, whatever else is asked.
+    pub enabled: bool,
+    /// Whether this frame's [`BlinderRequest`] (if any) was granted a flash onset.
+    pub granted: bool,
+    /// The level ceiling (the FlashLimiter's `max_level`, or 1 with the brightness limit off). 0..1.
+    pub ceiling: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -133,6 +166,10 @@ struct Unit {
     hold_t: f32,
     /// Lasers: a move holds the laser on until then.
     lit_until: f64,
+    /// Phase 14G: heads: the span (start, end) of the current or next scheduled move, seconds.
+    span: (f64, f64),
+    /// Phase 14G: blinders: the flash envelope (only [`Desk::resolve_blinders`] starts one).
+    blink: f32,
     /// Lasers: each beam's offset from the axis (radians along the axis basis' right / up).
     bx: [Glide; MAX_BEAMS],
     by: [Glide; MAX_BEAMS],
@@ -168,6 +205,8 @@ impl Unit {
             hold: 0.0,
             hold_t: 0.0,
             lit_until: f64::NEG_INFINITY,
+            span: (f64::NEG_INFINITY, f64::NEG_INFINITY),
+            blink: 0.0,
             bx: [Glide::at(0.0); MAX_BEAMS],
             by: [Glide::at(0.0); MAX_BEAMS],
             bwant: [(0.0, 0.0); MAX_BEAMS],
@@ -196,6 +235,45 @@ impl Unit {
 
     fn is_wash(&self) -> bool {
         self.spec.kind == FixtureKind::Wash
+    }
+
+    fn is_blinder(&self) -> bool {
+        self.spec.kind == FixtureKind::Blinder
+    }
+
+    /// Phase 14G: a head inside a move now (moves happen in the dark: pattern hits skip it).
+    fn in_move(&self, time: f64) -> bool {
+        self.is_head() && time >= self.span.0 - 1e-6 && time < self.span.1 - 1e-6
+    }
+
+    /// Phase 14G: a head with a move running or still to come.
+    fn busy(&self, time: f64) -> bool {
+        self.is_head() && time < self.span.1 - 1e-6
+    }
+
+    /// Phase 14G: a pattern hit (drum bumps, chases): like [`Unit::bump`], but a head in the middle of a
+    /// move stays dark (moves happen in the dark; the light lands with the head).
+    fn hit(&mut self, amount: f32, tint: Option<Rgb>, time: f64) {
+        if !self.in_move(time) {
+            self.bump(amount, tint);
+        }
+    }
+
+    /// Phase 14G: a head's deliberate move: from rest at `at` (a grid point or a hit), eased, lasting `dur`,
+    /// then dead still.
+    fn move_to(&mut self, pan: f32, tilt: f32, at: f64, dur: f32) {
+        if (pan - self.want.0).abs() < 1e-4 && (tilt - self.want.1).abs() < 1e-4 {
+            return;
+        }
+        self.want = (pan, tilt);
+        self.pend = Some(Pending {
+            pan,
+            tilt,
+            at,
+            dur,
+            ease: true,
+        });
+        self.span = (at, at + f64::from(dur));
     }
 
     /// Outward pan sign (towards this fixture's side of the stage, whichever way it faces).
@@ -236,6 +314,7 @@ impl Unit {
             tilt,
             at: time + f64::from(delay.max(0.0)),
             dur,
+            ease: false,
         });
     }
 
@@ -250,18 +329,27 @@ impl Unit {
             tilt: y,
             at: time + f64::from(delay.max(0.0)),
             dur,
+            ease: false,
         });
     }
 
-    /// Start due moves and advance every glide by `dt`.
+    /// Start due moves and advance every glide by `dt`. A move that started between frames (on a grid
+    /// point) is advanced by the time since its start, so it runs exactly on the grid.
     fn advance(&mut self, time: f64, dt: f32) {
+        let mut step = dt;
         if let Some(p) = self.pend.filter(|p| p.at <= time) {
             self.pend = None;
-            self.pan.go(p.pan, p.dur, 0.0);
-            self.tilt.go(p.tilt, p.dur, 0.0);
+            if p.ease {
+                self.pan.ease(p.pan, p.dur);
+                self.tilt.ease(p.tilt, p.dur);
+            } else {
+                self.pan.go(p.pan, p.dur, 0.0);
+                self.tilt.go(p.tilt, p.dur, 0.0);
+            }
+            step = ((time - p.at) as f32).clamp(0.0, dt.max(0.0));
         }
-        self.pan.step(dt);
-        self.tilt.step(dt);
+        self.pan.step(step);
+        self.tilt.step(step);
         if self.is_laser() {
             let beams = self.bx.iter_mut().zip(self.by.iter_mut());
             for ((bx, by), pend) in beams.zip(self.bpend.iter_mut()) {
@@ -331,6 +419,29 @@ impl Feat {
 struct Hits {
     kick: Option<f32>,
     snare: Option<f32>,
+    /// Phase 14G: any drum hit or onset (kick, snare, hat, onset, pattern hit) is due this frame.
+    any: bool,
+}
+
+/// Phase 14G: what asked for a blinder flash this frame (strongest wins).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum BlinderCue {
+    /// One lamp (a ghost snare, an accented hat, an onset), picked by `seed`.
+    Single { seed: u64, level: f32 },
+    /// A mirrored pair (an accented snare, a motif).
+    Pair { seed: u64, level: f32 },
+    /// Every lamp as one hit (an impact).
+    All,
+}
+
+impl BlinderCue {
+    fn rank(&self) -> u8 {
+        match self {
+            BlinderCue::Single { .. } => 0,
+            BlinderCue::Pair { .. } => 1,
+            BlinderCue::All => 2,
+        }
+    }
 }
 
 /// The lighting desk.
@@ -390,6 +501,30 @@ pub struct Desk {
     color_mode: ColorMode,
     color_phrase: i64,
     music_section: Section,
+    // Phase 14G: deliberate grid moves, hit-locked dimmers, blinders
+    /// The beat the last scheduled head move landed on, and when the last head move started.
+    last_head_land: i64,
+    last_head_move: f64,
+    /// The impact phase the heads last moved for.
+    impact_moved: u8,
+    /// Hit-driven chases: steps so far and the grid slot of the last step (one step per slot).
+    chase_k: u64,
+    chase_slot: i64,
+    beam_chase_k: u64,
+    beam_chase_slot: i64,
+    /// Armed until then: the next hit fires the laser move's bump / the single's lift / the surge hit.
+    laser_arm: f64,
+    single_arm: f64,
+    surge_arm: f64,
+    /// This frame's blinder request, and the blinder state.
+    blinder_req: Option<BlinderRequest>,
+    blinder_arm: f64,
+    blinder_last: f64,
+    blinder_chase: u32,
+    blinder_chase_k: u64,
+    blinder_scale: f32,
+    blinder_time: f64,
+    snare_times: [f64; 4],
 }
 
 impl Desk {
@@ -400,7 +535,7 @@ impl Desk {
         } else {
             16.0 / 9.0
         };
-        let units = build_layout(config.show.layout, aspect)
+        let units = build_layout(&config.show.rig, aspect)
             .into_iter()
             .map(Unit::new)
             .collect();
@@ -453,6 +588,24 @@ impl Desk {
             color_mode: ColorMode::Unison,
             color_phrase: 0,
             music_section: Section::Intro,
+            last_head_land: i64::MIN,
+            last_head_move: f64::NEG_INFINITY,
+            impact_moved: 0,
+            chase_k: 0,
+            chase_slot: i64::MIN,
+            beam_chase_k: 0,
+            beam_chase_slot: i64::MIN,
+            laser_arm: f64::NEG_INFINITY,
+            single_arm: f64::NEG_INFINITY,
+            surge_arm: f64::NEG_INFINITY,
+            blinder_req: None,
+            blinder_arm: f64::NEG_INFINITY,
+            blinder_last: f64::NEG_INFINITY,
+            blinder_chase: 0,
+            blinder_chase_k: 0,
+            blinder_scale: 0.0,
+            blinder_time: 0.0,
+            snare_times: [f64::NEG_INFINITY; 4],
         }
     }
 
@@ -462,10 +615,10 @@ impl Desk {
         self.palette = palette;
     }
 
-    /// Apply a changed config live (layout changes rebuild the rig; everything else glides).
+    /// Apply a changed config live (rig placement changes rebuild the rig; everything else glides).
     pub fn set_config(&mut self, config: &Config) {
-        if config.show.layout != self.show.layout {
-            self.units = build_layout(config.show.layout, self.aspect)
+        if config.show.rig != self.show.rig {
+            self.units = build_layout(&config.show.rig, self.aspect)
                 .into_iter()
                 .map(Unit::new)
                 .collect();
@@ -487,7 +640,7 @@ impl Desk {
             return;
         }
         self.aspect = aspect;
-        self.units = build_layout(self.show.layout, aspect)
+        self.units = build_layout(&self.show.rig, aspect)
             .into_iter()
             .map(Unit::new)
             .collect();
@@ -514,6 +667,7 @@ impl Desk {
             dip: self.dip,
             surges: self.surges,
             beam_moves: self.beam_moves,
+            bar_pos: self.bar_pos,
         }
     }
 
@@ -524,7 +678,7 @@ impl Desk {
     /// The fixtures of the look's lead group, left to right.
     fn lead_members(&self) -> Vec<usize> {
         let groups: &[Group] = match self.look.lead {
-            Lead::Heads => &[Group::Heads, Group::NearHeads],
+            Lead::Heads => &[Group::Heads, Group::NearHeads, Group::SideHeads],
             Lead::FloorLasers => &[Group::FloorLasers],
             Lead::TrussLasers => &[Group::TrussLasers],
             Lead::Lasers => &[Group::FloorLasers, Group::TrussLasers],
@@ -543,13 +697,67 @@ impl Desk {
         v
     }
 
-    /// Bump `members` (capped at the budget, kept centred so mirror pairs stay together).
+    /// Hit `members` (capped at the budget, kept centred so mirror pairs stay together; heads in a move
+    /// stay dark).
     fn bump_some(&mut self, members: &[usize], amount: f32, tint: Option<Rgb>) {
         let n = members.len();
         let cap = (self.budget.ceil() as usize).clamp(1, n.max(1));
         let skip = (n - cap.min(n)) / 2;
+        let time = self.last_time.unwrap_or(0.0);
         for &i in members.iter().skip(skip).take(cap) {
-            self.units[i].bump(amount, tint);
+            self.units[i].hit(amount, tint, time);
+        }
+    }
+
+    /// Phase 14G: this frame's blinder flash onset request (from the last [`Desk::update`]), if any. The
+    /// Director asks the FlashLimiter rules for a permit and passes the answer to
+    /// [`Desk::resolve_blinders`].
+    pub fn blinder_request(&self) -> Option<BlinderRequest> {
+        self.blinder_req
+    }
+
+    /// Phase 14G: finish this frame's blinders in `rig` (the [`RigState`] the last [`Desk::update`]
+    /// returned). [`Desk::update`] leaves every blinder dark; only this writes their intensity:
+    /// - `gate.enabled == false` (strobe off): every blinder goes dark at once;
+    /// - a granted request snaps its lamps on (instant on, on the hit frame); a denied one leaves them dark;
+    /// - lit lamps decay over `blinder_decay_ms` with a small twinkle (± `blinder_twinkle`), never above
+    ///   `gate.ceiling`.
+    pub fn resolve_blinders(&mut self, rig: &mut RigState, gate: BlinderGate) {
+        let req = self.blinder_req.take();
+        let n = usize::from(rig.count).min(self.units.len());
+        if !gate.enabled {
+            for u in &mut self.units {
+                u.blink = 0.0;
+            }
+            self.blinder_chase = 0;
+        } else if let (true, Some(r)) = (gate.granted, req) {
+            for (i, u) in self.units.iter_mut().enumerate().take(n) {
+                if u.is_blinder() && r.lamps & (1 << i) != 0 {
+                    u.blink = u.blink.max(r.level.clamp(0.0, 1.0));
+                }
+            }
+        }
+        let ceiling = fin(gate.ceiling, 0.0, 1.0);
+        let tw = self.cfg.blinder_twinkle.clamp(0.0, 0.15);
+        // The shimmer steps at 40 Hz (fast, but not a flicker: ± a few percent of a small lamp).
+        let q = (self.blinder_time * 40.0).floor().max(0.0) as u64;
+        for (i, (u, fx)) in self
+            .units
+            .iter()
+            .zip(rig.fixtures.iter_mut())
+            .enumerate()
+            .take(n)
+        {
+            if !u.is_blinder() {
+                continue;
+            }
+            let shimmer = 1.0 + tw * (2.0 * util::unit(hash2(0xB11D + i as u64, q)) - 1.0);
+            let level = (u.blink * shimmer * self.blinder_scale).min(ceiling);
+            fx.intensity = if gate.enabled && level >= DARK {
+                fin(level, 0.0, 1.0)
+            } else {
+                0.0
+            };
         }
     }
 
@@ -610,10 +818,8 @@ impl Desk {
         let downbeat = self.bar_pos.floor() > bar_before.floor();
         let beat_pos = self.bar_pos * 4.0;
         let crossed = |div: f64| (beat_pos * div).floor() > (bar_before * 4.0 * div).floor();
-        let (beat_x, step8_x, step16_x) = (crossed(1.0), crossed(2.0), crossed(4.0));
+        let (beat_x, step8_x) = (crossed(1.0), crossed(2.0));
         let beat_i = beat_pos.floor() as i64;
-        let step8 = (beat_pos * 2.0).floor().max(0.0) as u64;
-        let step16 = (beat_pos * 4.0).floor().max(0.0) as u64;
 
         // ---- glides and slow memories
         let g = 1.0 - decay(0.5, dt);
@@ -645,6 +851,16 @@ impl Desk {
         self.music_section = state.section;
         let mut hits = Hits::default();
         let mut tints: [Option<Rgb>; 2] = [None; 2];
+        // Phase 14G: blinder cues from this frame's hits (the strongest wins), and fills.
+        let mut cue: Option<BlinderCue> = None;
+        let mut offer = |c: BlinderCue| {
+            if cue.is_none_or(|o| c.rank() > o.rank()) {
+                cue = Some(c);
+            }
+        };
+        let mut fill = false;
+        let busy_prev =
+            (0.5 * (self.active_streams() as f32 / 3.0).min(1.0) + 0.5 * f.jitter).clamp(0.0, 1.0);
         for e in events {
             let s = fin(e.strength, 0.0, 1.0);
             if matches!(
@@ -656,7 +872,9 @@ impl Desk {
                     | EventKind::PatternHit { .. }
             ) {
                 self.last_hit = time;
+                hits.any = true;
             }
+            let seed = hash2(e.time.to_bits(), u64::from(s.to_bits()));
             match e.kind {
                 EventKind::Kick => {
                     hits.kick = Some(hits.kick.unwrap_or(0.0).max(s));
@@ -665,6 +883,41 @@ impl Desk {
                 EventKind::Snare => {
                     hits.snare = Some(hits.snare.unwrap_or(0.0).max(s));
                     tints[1] = self.tints.color_for(e).or(tints[1]);
+                    self.snare_times.rotate_right(1);
+                    self.snare_times[0] = time;
+                    // A fill: four snares within a beat and a half.
+                    fill |= time - self.snare_times[3] < f64::from(1.5 * beat_s);
+                    if s >= c.blinder_accent {
+                        offer(BlinderCue::Pair {
+                            seed,
+                            level: c.blinder_level,
+                        });
+                    } else if s < 0.35 && busy_prev >= 0.5 {
+                        // A ghost snare in a busy passage.
+                        offer(BlinderCue::Single {
+                            seed,
+                            level: c.blinder_level * (0.55 + 0.45 * s),
+                        });
+                    }
+                }
+                EventKind::Hat | EventKind::Onset if s >= c.blinder_accent && busy_prev >= 0.5 => {
+                    offer(BlinderCue::Single {
+                        seed,
+                        level: c.blinder_level * (0.6 + 0.4 * s),
+                    });
+                }
+                EventKind::PatternHit { stream } if stream != 0 && s >= c.blinder_accent => {
+                    offer(BlinderCue::Single {
+                        seed,
+                        level: c.blinder_level * (0.6 + 0.4 * s),
+                    });
+                }
+                EventKind::Motif { id } => offer(BlinderCue::Pair {
+                    seed: hash2(0x3071F, u64::from(id)),
+                    level: c.blinder_level,
+                }),
+                EventKind::SubReturn if !e.time.is_finite() || time - e.time < 1.0 => {
+                    offer(BlinderCue::All);
                 }
                 _ => {}
             }
@@ -795,7 +1048,7 @@ impl Desk {
         let look = self.look;
         let mv = self.movement.clamp(0.0, 1.5);
 
-        // ---- move boundaries (heads and lasers move together on the beat grid)
+        // ---- laser move boundaries (beam moves on the beat grid)
         let mut every = i64::from(look.every_beats());
         if calm > 0.6 {
             every *= 2;
@@ -814,7 +1067,6 @@ impl Desk {
         let laser_boundary = boundary && beat_i.rem_euclid(laser_every) == 0;
         if boundary && (music_on || pad_on) {
             self.last_move_beat = beat_i;
-            self.head_k += 1;
             if laser_boundary {
                 self.beam_k += 1;
                 if self.look.lasers_active() && music_on {
@@ -824,8 +1076,6 @@ impl Desk {
         }
         // Phrases evolve the look: every 4 bars the focus point, the preset order and the mirror flip.
         let phrase4 = (self.look_bars / 4) as usize;
-        // Head travel: `move_beats` of a beat, slower when calm, never under 60 ms.
-        let move_s = (c.move_beats.max(0.02) * beat_s * (1.0 + calm)).max(0.06);
         let galvo_s = (c.galvo_move_beats.max(0.01) * beat_s).max(0.035);
         let ripple_s = c.ripple_beats.max(0.0) * beat_s;
 
@@ -855,118 +1105,120 @@ impl Desk {
             }] += 1;
         }
 
-        // ---- head targets
+        // ---- Phase 14G: deliberate head moves, locked to the grid.
+        // A move starts on an 8th-note grid point, lasts a whole number of 8ths (an eased move from rest),
+        // and lands on the beat (`head_every` beats apart: every beat at most in drops, a bar or more in
+        // grooves). Then the heads hold dead still until the next move. With no beat lock the moves follow
+        // the hits instead. Impacts snap the heads at the hit.
         let edge = if edge_mode {
             c.edge_bias.clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let head_preset = match look.head {
-            HeadMove::Hold => look.presets[phrase4 % 2],
-            HeadMove::Swap => look.presets[((self.head_k + phrase4 as u64) % 2) as usize],
-            HeadMove::Sweep => {
-                // Two bars each way; the move itself takes the two bars (a slow, constant group sweep).
-                let k = beat_i.div_euclid(8);
-                look.presets[(k.rem_euclid(2)) as usize]
-            }
-        };
-        let head_dur = if look.head == HeadMove::Sweep {
-            8.0 * beat_s
-        } else {
-            move_s
-        };
-        // Unison looks swing the whole truss one way, then the other.
-        let swing = if self.head_k % 4 < 2 { 1.0 } else { -1.0 };
         let build_tilt = 0.5 * (build * 4.0).floor() / 4.0;
-        let sweep = self.sweep;
+        let step_s = 0.5 * beat_s;
+        let section_min = match self.section {
+            Section::Drop => 1,
+            Section::BuildUp => 2,
+            _ => 4,
+        };
+        let head_every = if look.head == HeadMove::Sweep {
+            8
+        } else {
+            every.max(section_min)
+        };
+        let base_steps = ((c.move_beats.max(0.02) * (1.0 + calm)) / 0.5)
+            .ceil()
+            .max(1.0) as i64;
         let vmax =
             c.head_max_speed.max(0.1) * (0.5 + 0.5 * sec_speed.min(1.0) + 0.5 * mv.min(1.0)) / 1.5;
-        let mut moves: Vec<(usize, f32, f32, f32, f32)> = Vec::new();
-        for (ui, u) in self.units.iter_mut().enumerate() {
-            if !u.is_head() && !u.is_wash() {
-                continue;
+        let steps_for = |targets: &[(usize, f32, f32, u8)], units: &[Unit]| -> i64 {
+            let longest = targets
+                .iter()
+                .map(|m| {
+                    let w = units[m.0].want;
+                    (m.1 - w.0).abs().max((m.2 - w.1).abs())
+                })
+                .fold(0.0f32, f32::max);
+            (1.5 * longest / (vmax.max(0.01) * step_s)).ceil() as i64
+        };
+        let heads_busy = self.units.iter().any(|u| u.busy(time));
+        // The converge snaps at the hit; the fan-out waits for the next grid point (or hit).
+        let impact_due = impact != 2 || hits.any || (self.locked && step8_x);
+        if impact != self.impact_moved && impact_due {
+            self.impact_moved = impact;
+            if impact > 0 {
+                let targets = self.head_targets(self.head_k, impact, edge, build_tilt, phrase4);
+                let n = if impact == 1 { 1 } else { base_steps };
+                let n = n.max(steps_for(&targets, &self.units));
+                for (ui, p, t, _) in targets {
+                    self.units[ui].move_to(p, t, time, n as f32 * step_s);
+                }
             }
-            let s = u.spec;
-            if u.is_wash() {
-                // Washes don't move (edge mode steers them out once).
-                let p = s.home_pan + edge * 0.5 * u.outward();
-                u.aim(p, s.home_tilt, time, 0.0, 0.5);
-                continue;
-            }
-            let (mut delay, mut dur) = (0.0, head_dur);
-            let preset = match impact {
-                1 => HeadPreset::Centre,
-                2 => HeadPreset::Fan,
-                _ => head_preset,
-            };
-            let w = match look.sym {
-                Sym::Unison => swing,
-                Sym::Mirror => {
-                    if s.side < 0.0 {
-                        -1.0
-                    } else {
-                        1.0
+        } else if impact == 0 && (music_on || pad_on) && !heads_busy {
+            if self.locked {
+                if step8_x {
+                    // The 8th just crossed, and exactly when it was.
+                    let j = (beat_pos * 2.0).floor() as i64;
+                    let at = time - (beat_pos * 2.0 - j as f64) * f64::from(step_s);
+                    let b0 = j.div_euclid(2).div_euclid(head_every) * head_every;
+                    let land = if 2 * b0 > j { b0 } else { b0 + head_every };
+                    if land != self.last_head_land {
+                        let k = self.head_k + 1;
+                        let targets = self.head_targets(k, 0, edge, build_tilt, phrase4);
+                        let n = if look.head == HeadMove::Sweep {
+                            head_every
+                        } else {
+                            base_steps.max(steps_for(&targets, &self.units))
+                        }
+                        .min(2 * head_every);
+                        if j == 2 * land - n {
+                            self.head_k = k;
+                            self.last_head_land = land;
+                            self.last_head_move = at;
+                            for (ui, p, t, d) in targets {
+                                self.units[ui].move_to(
+                                    p,
+                                    t,
+                                    at + f64::from(f32::from(d) * step_s),
+                                    n as f32 * step_s,
+                                );
+                            }
+                        }
                     }
                 }
-                Sym::Fan | Sym::Ripple => s.side,
-            };
-            if look.sym == Sym::Ripple && impact == 0 {
-                let i = if self.head_k % 2 == 0 {
-                    s.gi
-                } else {
-                    s.gn - 1 - s.gi
-                };
-                delay = i as f32 * ripple_s;
-            }
-            let (mut p, mut t) = match preset {
-                HeadPreset::Centre => {
-                    let at = if impact > 0 {
-                        CONVERGE_AT
-                    } else {
-                        [0.0, -0.5, -2.0]
-                    };
-                    let (p, t) = aim_at(s.position, at);
-                    (s.home_pan + wrap_pi(p - s.home_pan), t)
+            } else if (hits.kick.is_some() || hits.snare.is_some())
+                && time - self.last_head_move >= f64::from(head_every as f32 * beat_s) - 1e-3
+            {
+                // Free-running: the move starts on the hit.
+                let k = self.head_k + 1;
+                let targets = self.head_targets(k, 0, edge, build_tilt, phrase4);
+                let n = base_steps
+                    .max(steps_for(&targets, &self.units))
+                    .min(2 * head_every);
+                self.head_k = k;
+                self.last_head_move = time;
+                for (ui, p, t, d) in targets {
+                    self.units[ui].move_to(
+                        p,
+                        t,
+                        time + f64::from(f32::from(d) * step_s),
+                        n as f32 * step_s,
+                    );
                 }
-                HeadPreset::Fan => (s.home_pan + 0.75 * w, -0.6),
-                HeadPreset::Cross => (s.home_pan - 0.65 * w, -0.75),
-                HeadPreset::Down => (s.home_pan + 0.08 * w, -1.45),
-                HeadPreset::Audience => (s.home_pan + 0.3 * w, -0.45),
-                HeadPreset::Ceiling => (s.home_pan + 0.4 * w, 0.3),
-            };
-            if impact > 0 {
-                dur = move_s;
             }
-            // Sweeps: the whole truss swings to the sound's side in unison.
-            if let Some(sw) = sweep.filter(|_| impact == 0) {
-                p = s.home_pan + 0.55 * sw.sign;
-                dur = move_s * 2.0;
-                delay = 0.0;
-            }
-            t += build_tilt;
-            p += edge * 0.7 * u.outward();
-            t += 0.2 * edge;
-            let p = s.home_pan + (p - s.home_pan) * mv.min(1.0);
-            moves.push((ui, p, t.clamp(-1.55, 1.2), delay, dur));
         }
-        // The group moves as one: every head takes the same time, stretched so the longest travel stays
-        // within the motors' speed (an eased move peaks at 1.5 × distance / duration).
-        let longest = moves
-            .iter()
-            .filter(|m| {
-                let w = self.units[m.0].want;
-                (m.1 - w.0).abs() > 1e-4 || (m.2 - w.1).abs() > 1e-4
-            })
-            .map(|m| {
-                let u = &self.units[m.0];
-                (m.1 - u.pan.value())
-                    .abs()
-                    .max((m.2 - u.tilt.value()).abs())
-            })
-            .fold(0.0f32, f32::max);
-        let stretch = 1.5 * longest / vmax.max(0.01);
-        for (ui, p, t, delay, dur) in moves {
-            self.units[ui].aim(p, t, time, delay, dur.max(stretch));
+        // Washes don't move (edge mode steers them out once); blinders face the camera.
+        for u in &mut self.units {
+            if u.is_wash() || u.is_blinder() {
+                let s = u.spec;
+                let p = if u.is_wash() {
+                    s.home_pan + edge * 0.5 * u.outward()
+                } else {
+                    s.home_pan
+                };
+                u.aim(p, s.home_tilt, time, 0.0, 0.5);
+            }
         }
 
         // ---- laser targets: projector axis + every beam
@@ -1104,8 +1356,10 @@ impl Desk {
             u.mask = u32::MAX;
         }
 
-        // ---- dimmers: which hits light what. Lasers in a laser look are lit by their own beam moves
-        // (and the tunnel by the kicks), not by the drum pattern, so they stay dark between moves.
+        // ---- dimmers: which hits light what. Phase 14G: every change lands on a hit frame (like Classic),
+        // so the light is on the frame of the sound: chases step on hits (one step per grid slot), laser
+        // moves and downbeat lifts are armed on the grid and fire on the next hit. Lasers in a laser look
+        // are lit by their own beam moves (and the tunnel by the kicks), not by the drum pattern.
         let lead = if look.lead == Lead::Heads {
             self.lead_members()
         } else {
@@ -1124,6 +1378,21 @@ impl Desk {
                 vec![lead[a], lead[b]]
             }
         };
+        let floor_heads = self.sorted(&[Group::FloorHeads]);
+        let floor_pair = |k: usize| -> Vec<usize> {
+            let n = floor_heads.len();
+            let np = n.div_ceil(2);
+            if np == 0 {
+                return Vec::new();
+            }
+            let k = k % np;
+            let (a, b) = (np - 1 - k, n - np + k);
+            if a == b {
+                vec![floor_heads[a]]
+            } else {
+                vec![floor_heads[a], floor_heads[b]]
+            }
+        };
         let kick_amt = |s: f32| c.kick_push * (0.6 + 0.4 * s) * sec_level;
         let snare_amt = |s: f32| c.snare_push * (0.6 + 0.4 * s) * sec_level;
         if let Some(s) = hits.kick {
@@ -1132,9 +1401,18 @@ impl Desk {
                 let m = pair(0);
                 self.bump_some(&m, kick_amt(s), tints[0]);
             }
+            // Backbeat looks: the snare lights the truss, the kick answers from the floor heads.
+            if look.lead == Lead::Heads && look.dim == DimPattern::Backbeat {
+                let m = floor_pair(self.hit_k as usize + usize::from(look.rotate));
+                self.bump_some(&m, kick_amt(s), tints[0]);
+            }
             match look.support {
+                Support::Heads if !floor_heads.is_empty() => {
+                    let m = floor_pair(self.hit_k as usize + usize::from(look.rotate));
+                    self.bump_some(&m, kick_amt(s), tints[0]);
+                }
                 Support::Heads => {
-                    let heads = self.sorted(&[Group::Heads, Group::NearHeads]);
+                    let heads = self.sorted(&[Group::Heads, Group::NearHeads, Group::SideHeads]);
                     let np = heads.len().div_ceil(2);
                     if np > 0 {
                         let k = (self.hit_k as usize + usize::from(look.rotate)) % np;
@@ -1162,45 +1440,53 @@ impl Desk {
                 _ => {}
             }
         }
-        // Chases over the groove grid (only while the music plays).
-        if music_on && nl > 0 {
+        // Chases step on the hits (only while the music plays), one step per 8th / 16th slot.
+        if music_on && nl > 0 && hits.any {
             let fast16 = look.dim == DimPattern::Chase16 || (build > 0.5 && self.drive > 0.3);
-            let (stepped, step) = match look.dim {
-                DimPattern::Chase8 | DimPattern::Chase16 | DimPattern::PairChase => {
-                    if self.drive < 0.15 {
-                        (beat_x, beat_i.max(0) as u64)
-                    } else if fast16 {
-                        (step16_x, step16)
-                    } else {
-                        (step8_x, step8)
-                    }
-                }
-                _ => (false, 0),
+            let per_beat = if self.drive < 0.15 {
+                1.0
+            } else if fast16 {
+                4.0
+            } else {
+                2.0
             };
-            if stepped {
+            let slot = (beat_pos * per_beat).round() as i64;
+            let chase = matches!(
+                look.dim,
+                DimPattern::Chase8 | DimPattern::Chase16 | DimPattern::PairChase
+            );
+            if chase && slot != self.chase_slot {
+                self.chase_slot = slot;
+                self.chase_k += 1;
+                let step = self.chase_k;
                 let amt = 0.9 * sec_level;
                 if look.dim == DimPattern::PairChase {
                     // Outside in, and back.
                     let k = pingpong(step, pairs);
                     let m = pair(pairs - 1 - k);
                     for i in m {
-                        self.units[i].bump(amt, None);
+                        self.units[i].hit(amt, None, time);
                     }
                 } else {
                     let k = pingpong(step + u64::from(look.rotate), nl);
                     let i = if look.rotate % 2 == 1 { nl - 1 - k } else { k };
-                    self.units[lead[i]].bump(amt, None);
+                    self.units[lead[i]].hit(amt, None, time);
                 }
             }
         }
-        // A single sustained beam (breakdowns, intros): one fixture held, lifted on each downbeat.
+        // A single sustained beam (breakdowns, intros): one fixture held, lifted on the first hit of each bar.
         let (ll, nll) = (&laser_lead, laser_lead.len());
+        if downbeat {
+            self.single_arm = time + f64::from(0.5 * beat_s);
+        }
         if look.dim == DimPattern::Single && nll > 0 && (music_on || pad_on) && impact == 0 {
             let i = ll[(nll / 2 + usize::from(look.rotate % 2)).min(nll - 1)];
+            let lift = hits.any && time <= self.single_arm;
             let u = &mut self.units[i];
             u.hold_t = u.hold_t.max((0.45 + 0.45 * f.pad) * sec_level);
-            if downbeat {
-                u.bump(0.95 * sec_level, None);
+            if lift {
+                self.single_arm = f64::NEG_INFINITY;
+                u.hit(0.95 * sec_level, None, time);
             }
         }
         // A quiet break inside the music (no onset for a bar, but some within the last 16, still audible)
@@ -1216,7 +1502,11 @@ impl Desk {
             let i = ll[(nll / 2).min(nll - 1)];
             self.units[i].hold_t = self.units[i].hold_t.max(0.35 * sec_level);
         }
-        // Laser moves: each move snaps the active lasers on; they hold through the move, then decay.
+        // Laser moves: a move boundary arms the lasers; the next hit snaps them on; they hold through
+        // the move, then decay.
+        if laser_boundary && music_on {
+            self.laser_arm = time + f64::from(0.5 * beat_s);
+        }
         if look.lasers_active() {
             let lasers: Vec<usize> = match (look.lead, look.support) {
                 (Lead::Heads, _) | (_, Support::Lasers) => {
@@ -1230,11 +1520,23 @@ impl Desk {
                 |g: Group| look.lead != Lead::Lasers || (g == Group::FloorLasers) == (turn == 0);
             let hold_s = galvo_s * 2.0 + c.hold_beats.max(0.0) * beat_s;
             let chase = look.beam == BeamMove::Chase && impact == 0;
+            let fire = hits.any && time <= self.laser_arm && music_on;
+            if fire {
+                self.laser_arm = f64::NEG_INFINITY;
+            }
             // The beam chase runs across every beam of the projectors, left to right, one beam (or a
-            // mirrored pair) per 16th: only the projector holding the current beam is lit.
+            // mirrored pair) per hit, at most one step per 16th: only the projector holding the current
+            // beam is lit.
+            if chase && hits.any {
+                let slot = (beat_pos * 4.0).round() as i64;
+                if slot != self.beam_chase_slot {
+                    self.beam_chase_slot = slot;
+                    self.beam_chase_k += 1;
+                }
+            }
             let total = lasers.len() * n_beams;
             let (ca, cb) = if total > 0 {
-                let a = pingpong(step16, total);
+                let a = pingpong(self.beam_chase_k, total);
                 (
                     a,
                     if look.rotate % 2 == 1 {
@@ -1262,11 +1564,7 @@ impl Desk {
                     }
                     continue;
                 }
-                if laser_boundary
-                    && music_on
-                    && look.beam != BeamMove::Tunnel
-                    && takes_turn(u.spec.group)
-                {
+                if fire && look.beam != BeamMove::Tunnel && takes_turn(u.spec.group) {
                     u.bump(0.95 * sec_level, None);
                     u.lit_until = time + f64::from(hold_s);
                 }
@@ -1282,18 +1580,25 @@ impl Desk {
                 self.units[i].hold_t = self.units[i].hold_t.max(0.3);
             }
         }
-        // Drops: short full-rig hits on the downbeats and the backbeats.
+        // Drops: short full-rig hits on the first hit of each bar and on the backbeat.
         if surging && !drop_now {
             // The downbeat, and the first snare in the second half of the bar (the backbeat).
             let half = self.bar_pos.fract() >= 0.45;
             if downbeat {
                 self.backbeat_done = false;
+                if music_on {
+                    self.surge_arm = time + f64::from(0.5 * beat_s);
+                }
+            }
+            let down = hits.any && time <= self.surge_arm;
+            if down {
+                self.surge_arm = f64::NEG_INFINITY;
             }
             let back = hits.snare.is_some() && half && !self.backbeat_done;
             if back {
                 self.backbeat_done = true;
             }
-            if (downbeat && music_on) || back {
+            if down || back {
                 for u in &mut self.units {
                     u.bump(1.0, None);
                 }
@@ -1305,12 +1610,85 @@ impl Desk {
             }
         }
 
+        // ---- Phase 14G: blinders (the old twinkly straight-on spotlights). The desk only *asks*: the
+        // Director grants each flash onset from the FlashLimiter's rules (`resolve_blinders`).
+        self.blinder_req = None;
+        self.blinder_time = time;
+        let blinders = self.sorted(&[Group::Blinders]);
+        let nb = blinders.len();
+        if nb > 0 {
+            // The drop: every lamp on its first hit.
+            if drop_now {
+                self.blinder_arm = time + f64::from(0.5 * beat_s);
+            }
+            if hits.any && time <= self.blinder_arm {
+                self.blinder_arm = f64::NEG_INFINITY;
+                cue = Some(BlinderCue::All);
+            }
+            if fill && hits.any && self.blinder_chase == 0 && cue != Some(BlinderCue::All) {
+                self.blinder_chase = nb as u32;
+            }
+            let gap_ok = time - self.blinder_last >= f64::from(c.blinder_gap_ms.max(0.0) / 1000.0);
+            let lively = self.drive >= c.blinder_min_drive && music_on;
+            let mut lamps = 0u32;
+            let mut level = 0.0f32;
+            let bit = |k: usize| 1u32 << blinders[k];
+            if cue == Some(BlinderCue::All) {
+                lamps = blinders.iter().fold(0, |m, &i| m | 1 << i);
+                level = 1.0;
+                self.blinder_chase = 0;
+            } else if gap_ok && lively && hits.any && self.blinder_chase > 0 {
+                // A chase across the row on a fill, one lamp per hit.
+                self.blinder_chase -= 1;
+                self.blinder_chase_k += 1;
+                let k = (nb as u32 - 1 - self.blinder_chase) as usize;
+                let k = if self.blinder_chase_k % 2 == 0 {
+                    k
+                } else {
+                    nb - 1 - k
+                };
+                lamps = bit(k.min(nb - 1));
+                level = c.blinder_level;
+            } else if gap_ok && lively {
+                match cue {
+                    Some(BlinderCue::Pair { seed, level: l }) => {
+                        let np = nb.div_ceil(2);
+                        let k = (seed % np as u64) as usize;
+                        lamps = bit(np - 1 - k) | bit(nb - np + k);
+                        level = l;
+                    }
+                    Some(BlinderCue::Single { seed, level: l }) => {
+                        lamps = bit((seed % nb as u64) as usize);
+                        level = l;
+                    }
+                    _ => {}
+                }
+            }
+            if lamps != 0 && level > DARK {
+                self.blinder_last = time;
+                self.blinder_req = Some(BlinderRequest {
+                    lamps,
+                    level: level.clamp(0.0, 1.0),
+                });
+            }
+        }
+
         // ---- physics and dimmer integration
         let bump_tau = c.push_decay_ms.max(1.0) / 1000.0 * (1.0 + calm);
         let wash_tau = c.wash_release_ms.max(1.0) / 1000.0;
         let galvo_w = TAU * c.galvo_hz.max(0.05);
+        // Phase 14G: a sustained hold only *starts* on a hit (or after a beat with none: breaks, pads).
+        let quiet = time - self.last_hit > f64::from(beat_s);
+        let blink_tau = c.blinder_decay_ms.max(1.0) / 1000.0 / 3.0;
         for u in &mut self.units {
             u.advance(time, dt);
+            if u.hold < DARK && u.hold_t > 0.0 && !hits.any && !quiet {
+                u.hold_t = 0.0;
+            }
+            u.blink *= decay(blink_tau, dt);
+            if u.blink < DARK {
+                u.blink = 0.0;
+            }
             let tau = if u.is_wash() && u.slow {
                 wash_tau
             } else if u.is_laser() && look.beam == BeamMove::Tunnel {
@@ -1365,15 +1743,26 @@ impl Desk {
                     self.color_mode != ColorMode::Unison
                         && matches!(
                             s.group,
-                            Group::TrussLasers | Group::NearHeads | Group::Uplights
+                            Group::TrussLasers
+                                | Group::NearHeads
+                                | Group::FloorHeads
+                                | Group::Uplights
                         ),
                 );
             let show_color = |v: &[[f32; 3]]| -> Option<Rgb> {
                 (!v.is_empty()).then(|| v[(k % v.len() as u64) as usize])
             };
             let mut base = match s.group {
-                Group::Heads | Group::NearHeads => {
-                    let flip = (s.group == Group::NearHeads) ^ look.color_swap;
+                Group::Blinders => {
+                    if ov(ElementSlot::Spotlight) {
+                        slot_color(ElementSlot::Spotlight)
+                    } else {
+                        c.blinder_color
+                    }
+                }
+                Group::Heads | Group::NearHeads | Group::FloorHeads | Group::SideHeads => {
+                    let flip =
+                        matches!(s.group, Group::NearHeads | Group::FloorHeads) ^ look.color_swap;
                     let (a, b) = if (s.gi % 2 == 0) ^ flip {
                         (ElementSlot::SpotBeam, ElementSlot::Spotlight)
                     } else {
@@ -1447,6 +1836,7 @@ impl Desk {
             ..RigState::default()
         };
         let energy = self.energy;
+        self.blinder_scale = ((1.0 - self.dip) * energy).clamp(0.0, 1.0);
         let mut lit_any = false;
         for (i, (u, fx)) in self.units.iter().zip(rig.fixtures.iter_mut()).enumerate() {
             let s = u.spec;
@@ -1459,7 +1849,8 @@ impl Desk {
             let mut intensity =
                 (u.flash.max(u.hold) * (1.0 - self.dip) * wash * u.fade * energy * centre)
                     .clamp(0.0, 1.0);
-            if intensity < DARK || (u.is_laser() && u.mask == 0) {
+            // Blinders stay dark here: only `resolve_blinders` lights them (with a FlashLimiter permit).
+            if intensity < DARK || (u.is_laser() && u.mask == 0) || u.is_blinder() {
                 intensity = 0.0;
             }
             let tint_mix = if u.tint_age <= tint_hold {
@@ -1523,6 +1914,109 @@ impl Desk {
             self.last_lit = time;
         }
         rig
+    }
+
+    /// Phase 14G: where every moving head goes on move `k`: `(unit, pan, tilt, delay in 8ths)`. The look's
+    /// preset and symmetry place the truss heads; floor heads shoot up through the haze and counter-move
+    /// (their pan offsets are mirrored against the truss); a sweeping sound swings every head to its
+    /// side; `Ripple` moves alternate halves (every other head one 8th later).
+    fn head_targets(
+        &self,
+        k: u64,
+        impact: u8,
+        edge: f32,
+        build_tilt: f32,
+        phrase4: usize,
+    ) -> Vec<(usize, f32, f32, u8)> {
+        let look = self.look;
+        let mv = self.movement.clamp(0.0, 1.5);
+        let preset = match impact {
+            1 => HeadPreset::Centre,
+            2 => HeadPreset::Fan,
+            _ => match look.head {
+                HeadMove::Hold => look.presets[phrase4 % 2],
+                HeadMove::Swap | HeadMove::Sweep => {
+                    look.presets[((k + phrase4 as u64) % 2) as usize]
+                }
+            },
+        };
+        // Unison looks swing the whole truss one way, then the other.
+        let swing = if k % 4 < 2 { 1.0 } else { -1.0 };
+        let mut out = Vec::new();
+        for (ui, u) in self.units.iter().enumerate() {
+            if !u.is_head() {
+                continue;
+            }
+            let s = u.spec;
+            let floor = s.group == Group::FloorHeads;
+            let mut w = match look.sym {
+                Sym::Unison => swing,
+                Sym::Mirror => {
+                    if s.side < 0.0 {
+                        -1.0
+                    } else {
+                        1.0
+                    }
+                }
+                Sym::Fan | Sym::Ripple => s.side,
+            };
+            if floor {
+                w = -w;
+            }
+            let mut delay = if look.sym == Sym::Ripple && impact == 0 {
+                ((s.gi as u64 + k) % 2) as u8
+            } else {
+                0
+            };
+            let centre = |at: [f32; 3]| {
+                let (p, t) = aim_at(s.position, at);
+                (s.home_pan + wrap_pi(p - s.home_pan), t)
+            };
+            let (mut p, mut t) = if floor {
+                match preset {
+                    HeadPreset::Centre => centre(if impact > 0 {
+                        [0.0, 0.5, -2.6]
+                    } else {
+                        [0.0, 0.75, -2.3]
+                    }),
+                    HeadPreset::Fan => (s.home_pan + 0.6 * w, 0.95),
+                    HeadPreset::Cross => (s.home_pan - 0.55 * w, 0.85),
+                    HeadPreset::Down => (s.home_pan + 0.05 * w, 1.4),
+                    HeadPreset::Audience => (s.home_pan + 0.3 * w, 0.45),
+                    HeadPreset::Ceiling => (s.home_pan + 0.4 * w, 1.15),
+                }
+            } else {
+                match preset {
+                    HeadPreset::Centre => centre(if impact > 0 {
+                        CONVERGE_AT
+                    } else {
+                        [0.0, -0.5, -2.0]
+                    }),
+                    HeadPreset::Fan => (s.home_pan + 0.75 * w, -0.6),
+                    HeadPreset::Cross => (s.home_pan - 0.65 * w, -0.75),
+                    HeadPreset::Down => (s.home_pan + 0.08 * w, -1.45),
+                    HeadPreset::Audience => (s.home_pan + 0.3 * w, -0.45),
+                    HeadPreset::Ceiling => (s.home_pan + 0.4 * w, 0.3),
+                }
+            };
+            // Sweeps: the whole rig swings to the sound's side in unison.
+            if let Some(sw) = self.sweep.filter(|_| impact == 0) {
+                p = s.home_pan + 0.55 * sw.sign * if floor { -1.0 } else { 1.0 };
+                delay = 0;
+            }
+            // A build lifts the truss heads and stands the floor heads up.
+            t += if floor { 0.5 * build_tilt } else { build_tilt };
+            p += edge * 0.7 * u.outward();
+            t += if floor { -0.2 * edge } else { 0.2 * edge };
+            let p = s.home_pan + (p - s.home_pan) * mv.min(1.0);
+            let t = if floor {
+                t.clamp(0.2, 1.5)
+            } else {
+                t.clamp(-1.55, 1.2)
+            };
+            out.push((ui, p, t, delay));
+        }
+        out
     }
 
     fn count_beam_move(&mut self) {
@@ -1617,7 +2111,7 @@ impl Desk {
                 if !m.is_empty() {
                     let h = hash2(0x5107 + k as u64, slot);
                     let i = m[(h % m.len() as u64) as usize];
-                    self.units[i].bump(0.55 + 0.4 * s, tint);
+                    self.units[i].hit(0.55 + 0.4 * s, tint, time);
                 }
             }
             EventKind::SweepStart { rising } => {
@@ -1626,7 +2120,12 @@ impl Desk {
                     start: time,
                 });
                 if self.look.heads_active() {
-                    let m = self.sorted(&[Group::Heads, Group::NearHeads]);
+                    let m = self.sorted(&[
+                        Group::Heads,
+                        Group::NearHeads,
+                        Group::SideHeads,
+                        Group::FloorHeads,
+                    ]);
                     self.bump_some(&m, 0.5 + 0.4 * s, tint);
                 }
             }
@@ -1652,6 +2151,8 @@ impl Desk {
                 let m = self.sorted(&[
                     Group::Heads,
                     Group::NearHeads,
+                    Group::FloorHeads,
+                    Group::SideHeads,
                     Group::FloorLasers,
                     Group::TrussLasers,
                 ]);
@@ -1685,7 +2186,7 @@ impl Desk {
                     .filter(|&i| self.units[i].spec.reserve == Reserve::Shape)
                     .collect();
                 if let Some(&i) = m.get(usize::from(id) % m.len().max(1)) {
-                    self.units[i].bump(0.6 + 0.4 * s, tint);
+                    self.units[i].hit(0.6 + 0.4 * s, tint, time);
                 }
             }
             EventKind::Motif { id } => {
@@ -1693,7 +2194,7 @@ impl Desk {
                     .filter(|&i| self.units[i].spec.reserve == Reserve::Motif)
                     .collect();
                 if let Some(&i) = m.get(usize::from(id) % m.len().max(1)) {
-                    self.units[i].bump(0.6 + 0.4 * s, tint);
+                    self.units[i].hit(0.6 + 0.4 * s, tint, time);
                 }
             }
             EventKind::Silence | EventKind::Resume => {}

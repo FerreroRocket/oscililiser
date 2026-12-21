@@ -97,6 +97,27 @@ impl Glide {
         };
     }
 
+    /// Phase 14G: start a fresh eased move to `to` lasting `dur` seconds from wherever it is now, from rest
+    /// (no velocity carried over from an interrupted move): a smoothstep, ease in and ease out.
+    pub fn ease(&mut self, to: f32, dur: f32) {
+        if !to.is_finite() {
+            return;
+        }
+        let x = self.value();
+        if !x.is_finite() {
+            *self = Glide::at(to);
+            return;
+        }
+        let dur = if dur.is_finite() { dur.max(1e-3) } else { 0.1 };
+        *self = Glide {
+            from: x,
+            to,
+            m0: 0.0,
+            t: 0.0,
+            dur,
+        };
+    }
+
     /// Jump to `x` and stop.
     pub fn snap(&mut self, x: f32) {
         *self = Glide::at(x);

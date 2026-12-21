@@ -935,4 +935,29 @@ mod tests {
         assert_eq!(a.total(), MAX_FIXTURES);
         assert!(full(&a));
     }
+
+    /// The diagram draws fixtures in the same order the desk hangs them.
+    #[test]
+    fn interleave_matches_the_desk() {
+        use osc_core::rig::FixtureKind;
+        let idx = |k: FixtureKind| match k {
+            FixtureKind::MovingHead => 0,
+            FixtureKind::Laser => 1,
+            FixtureKind::Blinder => 2,
+            _ => 3,
+        };
+        for a in 0..=6u8 {
+            for b in 0..=6u8 {
+                for c in 0..=6u8 {
+                    for d in 0..=6u8 {
+                        let desk: Vec<usize> = osc_show::interleave([a, b, c, d].map(usize::from))
+                            .into_iter()
+                            .map(idx)
+                            .collect();
+                        assert_eq!(interleave([a, b, c, d]), desk, "{a} {b} {c} {d}");
+                    }
+                }
+            }
+        }
+    }
 }
