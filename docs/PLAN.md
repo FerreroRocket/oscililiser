@@ -251,14 +251,14 @@ Each phase is one branch and one PR. Prompts are in `PROMPTS.md`. Start every ph
 ### Phase 14: the light show (released in v0.3.0)
 Spawned "PNG" accents are replaced by a **persistent 3D rig** run by a **lighting desk**. Detail per stage is in
 `docs/history/PHASE14A–G.md`; the current state and open issues are in `docs/HANDOFF.md`.
-- **Contract (`osc-core/src/rig.rs`):** `RigState { style, fixtures[≤24], count, haze, camera, master }`, world metres. The screen
+- **Contract (`osc-core/src/rig.rs`):** `RigState { style, fixtures (Vec, ≤ 240), count, haze, camera, master }`, world metres. The screen
   is at z=0 (height `SCREEN_HEIGHT` 2.4) and the camera at (0,0,-4.5). `FixtureKind` is Laser, MovingHead, Wash or Blinder.
   `LaserPattern` holds the shape (Fan, Tunnel, Sheet, Wave, Single, Beams), per-beam `beams[32]` and a `mask`. `ShowStyle` is
   Stage (default), Hybrid, Scope or Classic, and Classic is bit-identical to the pre-14 output.
 - **Config:**
   - `[show]`: style, quality, movement, energy, fog, edge_intensity.
   - `[show.rig.top|front|floor|sides]`: `RigPlacement` counts of spotlights, lasers, blinders and washes. At most 12 of a kind per
-    slot and 24 in all; sides are mirrored, so they count twice. `layout` is only the preset last applied.
+    slot. 24 in all is the recommended maximum (`RECOMMENDED_FIXTURES`), not a limit; sides are mirrored, so they count twice. `layout` is only the preset last applied.
   - `[show.desk]`: the desk's tunables.
   - `[render.stage]`: the renderer's look.
 - **Desk (`osc-show`, pure):** owned by the Director. `Desk::update(time, &state, &due_events, &scene_colors, edge_mode) -> RigState`.

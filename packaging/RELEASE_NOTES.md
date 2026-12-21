@@ -1,3 +1,8 @@
+## New in 0.3.1: more lights
+- **Add more than 24 lights:** the Show tab no longer stops you at 24. The total still reads "N / 24", because 24 is the recommended maximum; above it the number turns amber and big rigs may run slower. If it stutters, use Low quality.
+- Each position still takes at most 12 of a kind.
+- The flash safety limits are unchanged, and apply to big rigs too.
+
 ## New in 0.3.0: the light show
 The flashing effects are now a full **light show**, run by a virtual lighting operator that follows the music.
 - **A persistent rig:** moving-head spotlights, laser projectors, flash lamps and wash lights sit in 3D in front of the screen. The stage stays dark until the music lights it; lasers converge, separate and split as individual beams.

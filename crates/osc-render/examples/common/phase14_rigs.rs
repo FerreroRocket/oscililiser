@@ -83,9 +83,9 @@ pub fn rig_with(fixtures: &[Fixture], density: f32, puff: f32) -> RigState {
     let mut rig = RigState {
         style: ShowStyle::Stage,
         count: fixtures.len() as u8,
+        fixtures: fixtures.to_vec(),
         ..RigState::default()
     };
-    rig.fixtures[..fixtures.len()].copy_from_slice(fixtures);
     rig.haze.density = density;
     rig.haze.puff = puff;
     rig

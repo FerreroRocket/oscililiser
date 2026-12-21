@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(off.renderer.stage_passes(), 1);
         assert_eq!(off.renderer.stage_rays(), 0);
         assert!(v.segments > 0 && v.rays_kept == 1, "{v:?}");
-        let mut lasers_only = scene.rig;
+        let mut lasers_only = scene.rig.clone();
         lasers_only.style = ShowStyle::Scope;
         lasers_only.fixtures[1].kind = FixtureKind::Off;
         let mut want = Vec::new();
@@ -431,6 +431,55 @@ mod tests {
             "glare not reported: {lum:?}"
         );
         assert!(lum.bright_area > 0.0 && lum.bright_area < 0.5, "{lum:?}");
+    }
+
+    /// The biggest rig the settings allow, everything lit, fits the GPU buffers at the High tier (an
+    /// overflow is a wgpu validation panic). Skips without a GPU.
+    #[test]
+    fn a_full_capacity_rig_renders() {
+        use osc_core::rig::{
+            Fixture, FixtureKind, LaserPattern, LaserShape, MAX_FIXTURES, MAX_LASER_RAYS, RigState,
+        };
+        let cfg: Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
+        let mut off = match Offscreen::new(64, 36, &cfg.render) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("skipping GPU test: {e}");
+                return;
+            }
+        };
+        off.set_stage_quality(osc_core::config::ShowQuality::High);
+        let player = player::FakePlayer::new(cfg, player::FakePlayerConfig::embedded());
+        let mut scene = player.scene(&osc_core::MusicState::default(), 1.0 / 60.0);
+        let wave = osc_core::Waveform::default();
+        for kind in [FixtureKind::Laser, FixtureKind::MovingHead] {
+            let fixtures: Vec<Fixture> = (0..MAX_FIXTURES)
+                .map(|i| Fixture {
+                    kind,
+                    id: i as u8,
+                    position: [-2.0 + 4.0 * i as f32 / MAX_FIXTURES as f32, 0.9, -0.5],
+                    direction: [0.0, -0.6, 0.8],
+                    intensity: 1.0,
+                    laser: LaserPattern {
+                        shape: LaserShape::Fan,
+                        count: MAX_LASER_RAYS as u8,
+                        spread: 0.3,
+                        ..LaserPattern::default()
+                    },
+                    ..Fixture::default()
+                })
+                .collect();
+            scene.rig = RigState {
+                count: MAX_FIXTURES as u8,
+                fixtures,
+                ..RigState::default()
+            };
+            off.frame(&scene, &wave);
+            assert!(off.renderer.stage_passes() > 0);
+            if kind == FixtureKind::Laser {
+                assert!(off.renderer.stage_rays() > 24 * MAX_LASER_RAYS);
+            }
+        }
     }
 
     /// Phase 14G: in edge mode a lit blinder row in the top band leaves the desktop (the centre half)

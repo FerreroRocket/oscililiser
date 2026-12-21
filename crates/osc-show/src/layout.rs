@@ -508,10 +508,10 @@ mod tests {
     #[test]
     fn the_total_cap_holds() {
         let big = RigSlot {
-            spotlights: 12,
-            lasers: 12,
-            blinders: 12,
-            washes: 12,
+            spotlights: 20,
+            lasers: 20,
+            blinders: 20,
+            washes: 20,
         };
         let p = RigPlacement {
             top: big,

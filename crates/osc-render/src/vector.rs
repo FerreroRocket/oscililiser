@@ -20,11 +20,18 @@
 
 use crate::trace::Segment;
 use osc_core::rig::{
-    self, Camera, FixtureKind, MAX_FIXTURES, MAX_LASER_RAYS, RigState, ShowStyle, Vec3, laser_rays,
+    self, Camera, FixtureKind, MAX_FIXTURES, MAX_LASER_RAYS, RECOMMENDED_FIXTURES, RigState,
+    ShowStyle, Vec3, laser_rays,
 };
 
 /// The most segments the rig adds to a frame (all fixtures together).
 pub const MAX_VECTOR_SEGMENTS: usize = 2048;
+
+/// The segment budget of a rig of `fixtures`: [`MAX_VECTOR_SEGMENTS`] up to the recommended size, then
+/// growing in proportion, so no light of a bigger rig is dropped.
+pub fn segment_budget(fixtures: usize) -> usize {
+    MAX_VECTOR_SEGMENTS * fixtures.max(RECOMMENDED_FIXTURES) / RECOMMENDED_FIXTURES
+}
 
 /// Nearest view depth drawn, metres.
 const NEAR: f32 = 0.05;
@@ -375,7 +382,7 @@ fn falloff(s: f32, metres: f32, tail: f32) -> f32 {
 pub struct VectorRig;
 
 impl VectorRig {
-    /// Append the rig's vector segments (in output px) to `out`, at most [`MAX_VECTOR_SEGMENTS`].
+    /// Append the rig's vector segments (in output px) to `out`, at most [`segment_budget`] of them.
     ///
     /// `k` is the scope's `beam.k`, so the rig's lines sit at the scope trace's brightness; colours are the
     /// fixtures' × intensity × `rig.master`. Pure and deterministic.
@@ -394,11 +401,14 @@ impl VectorRig {
         let master = rig.master.min(1.5);
         let proj = Projector::new(&rig.camera, width, height);
         let start = out.len();
+        let budget = segment_budget(rig.count as usize);
         let mut sink = Sink {
             out,
-            end: start + MAX_VECTOR_SEGMENTS,
+            end: start + budget,
         };
-        let fixtures = &rig.fixtures[..(rig.count as usize).min(MAX_FIXTURES)];
+        let fixtures = &rig.fixtures[..(rig.count as usize)
+            .min(rig.fixtures.len())
+            .min(MAX_FIXTURES)];
         let usable = |f: &&rig::Fixture| {
             f.intensity > 0.0
                 && f.intensity.is_finite()
@@ -435,14 +445,14 @@ impl VectorRig {
                 _ => (f.laser.count as usize).clamp(1, MAX_LASER_RAYS),
             })
             .sum();
-        stats.cones_full = cones * CONE_COST_FULL <= MAX_VECTOR_SEGMENTS / 2;
+        stats.cones_full = cones * CONE_COST_FULL <= budget / 2;
         let cone_cost = cones
             * if stats.cones_full {
                 CONE_COST_FULL
             } else {
                 CONE_COST_REDUCED
             };
-        let laser_room = MAX_VECTOR_SEGMENTS.saturating_sub(cone_cost + n_lasers);
+        let laser_room = budget.saturating_sub(cone_cost + n_lasers);
         // A ray costs its pieces plus a screen dot.
         let rays = stats.rays_wanted.max(1);
         stats.laser_pieces = (1..=4)
@@ -696,13 +706,12 @@ mod tests {
     }
 
     fn rig(style: ShowStyle, fixtures: &[Fixture]) -> RigState {
-        let mut r = RigState {
+        RigState {
             style,
             count: fixtures.len() as u8,
+            fixtures: fixtures.to_vec(),
             ..RigState::default()
-        };
-        r.fixtures[..fixtures.len()].copy_from_slice(fixtures);
-        r
+        }
     }
 
     #[test]
@@ -899,7 +908,7 @@ mod tests {
     #[test]
     fn segments_stay_within_the_budget_and_degrade_gracefully() {
         // The worst case: every slot a 48-ray sheet, then every slot a wide wash.
-        let lasers: Vec<Fixture> = (0..MAX_FIXTURES as u8)
+        let lasers: Vec<Fixture> = (0..RECOMMENDED_FIXTURES as u8)
             .map(|i| {
                 let mut f = laser(i, MAX_LASER_RAYS as u8, LaserShape::Sheet);
                 f.position[0] = -2.0 + 0.17 * i as f32;
@@ -916,14 +925,14 @@ mod tests {
             &mut out,
         );
         assert!(s.segments <= MAX_VECTOR_SEGMENTS, "{s:?}");
-        assert_eq!(s.rays_wanted, MAX_FIXTURES * MAX_LASER_RAYS);
+        assert_eq!(s.rays_wanted, RECOMMENDED_FIXTURES * MAX_LASER_RAYS);
         assert!(s.laser_pieces == 1 && s.rays_kept < s.rays_wanted, "{s:?}");
         assert!(
             s.rays_kept >= MAX_VECTOR_SEGMENTS / 3,
             "thinned too far: {s:?}"
         );
 
-        let washes: Vec<Fixture> = (0..MAX_FIXTURES as u8)
+        let washes: Vec<Fixture> = (0..RECOMMENDED_FIXTURES as u8)
             .map(|i| head(i, FixtureKind::Wash, 1.2))
             .collect();
         out.clear();
@@ -936,6 +945,28 @@ mod tests {
             &mut out,
         );
         assert!(s.segments <= MAX_VECTOR_SEGMENTS && !s.cones_full, "{s:?}");
+
+        // Far over the recommended size, every light is still drawn: 120 cones and 60 lasers.
+        let big: Vec<Fixture> = (0..180u8)
+            .map(|i| {
+                if i < 120 {
+                    head(i, FixtureKind::Wash, 1.2)
+                } else {
+                    laser(i, MAX_LASER_RAYS as u8, LaserShape::Sheet)
+                }
+            })
+            .collect();
+        out.clear();
+        let s = VectorRig::build(
+            &rig(ShowStyle::Scope, &big),
+            VectorParts::All,
+            2.0,
+            W,
+            H,
+            &mut out,
+        );
+        assert!(s.segments < segment_budget(big.len()), "{s:?}");
+        assert!(s.rays_kept >= 60 * 8, "{s:?}");
 
         // A mixed half-and-half worst case, and a small rig keeps full detail.
         let mixed: Vec<Fixture> = lasers[..12].iter().chain(&washes[12..]).copied().collect();

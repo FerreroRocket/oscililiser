@@ -434,7 +434,7 @@ energy = 1.0                   # overall light level, 0..1.5
 fog = 0.35                     # haze density, 0..1
 edge_intensity = 0.45          # light-show level in edge mode, 0..1 (toned down so the desktop shows through)
 
-[show.rig.top]                 # Phase 14G: where the lights go. Per position, how many of each kind (at most 12 of a kind, 24 in all).
+[show.rig.top]                 # Phase 14G: where the lights go. Per position, how many of each kind (at most 12 of a kind; 24 in all is the recommended maximum, more is slower).
 spotlights = 6                 # main truss above the screen: moving-head spotlights
 lasers = 2                     # laser projectors
 blinders = 0                   # blinders: flash lamps facing you (twinkly straight-on flashes)

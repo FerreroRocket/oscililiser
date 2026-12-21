@@ -914,7 +914,7 @@ fn a_hit_lights_the_right_fixtures_and_they_return_to_zero() {
     drive(&mut d, 0, 120, 0.0, |_| vec![]);
     let heads = kind_of(&d, &[Group::Heads]);
     let t = 120.0 / FPS;
-    let r = drive(&mut d, 120, 1, 0.0, |_| vec![ev(EventKind::Snare, t)])[0];
+    let r = drive(&mut d, 120, 1, 0.0, |_| vec![ev(EventKind::Snare, t)]).remove(0);
     for (i, f) in r.fixtures[..usize::from(r.count)].iter().enumerate() {
         if heads.contains(&i) {
             assert!(f.intensity > 0.5, "head {i} snaps on: {}", f.intensity);
@@ -941,7 +941,7 @@ fn a_hit_lights_the_right_fixtures_and_they_return_to_zero() {
         },
     );
     drive(&mut d, 0, 120, 0.0, |_| vec![]);
-    let r = drive(&mut d, 120, 1, 0.0, |_| vec![ev(EventKind::Kick, t)])[0];
+    let r = drive(&mut d, 120, 1, 0.0, |_| vec![ev(EventKind::Kick, t)]).remove(0);
     let on: Vec<usize> = (0..usize::from(r.count))
         .filter(|&i| r.fixtures[i].intensity > 0.1)
         .collect();
@@ -1148,7 +1148,7 @@ fn lasers_converge_on_the_focus_then_separate() {
     let (mut converged, mut separated) = (0, 0);
     let mut i = 0u64;
     while i < (12.0 * 4.0 * spb * FPS) as u64 {
-        let r = drive(&mut d, i, 1, 0.3, drums)[0];
+        let r = drive(&mut d, i, 1, 0.3, drums).remove(0);
         i += 1;
         // Check once each move has landed (a quarter beat after the move boundary).
         let beat = i as f64 / FPS / spb;
@@ -1470,7 +1470,7 @@ fn blinders_flash_only_with_a_permit_and_twinkle_gently() {
         if let Some(q) = req {
             requests += 1;
             assert!(!evs.is_empty(), "a blinder request comes on a hit frame");
-            assert!(q.lamps != 0 && lamps.iter().any(|&k| q.lamps & (1 << k) != 0));
+            assert!(lamps.iter().any(|&k| q.lamps.contains(k)));
             // Grant every other request.
             granted = requests % 2 == 0;
         }
@@ -1488,7 +1488,7 @@ fn blinders_flash_only_with_a_permit_and_twinkle_gently() {
             if b > 0.0 && (a == 0.0 || b > a * 1.4) {
                 // Snaps on only with a granted request that names it.
                 assert!(
-                    granted && req.is_some_and(|q| q.lamps & (1 << k) != 0),
+                    granted && req.is_some_and(|q| q.lamps.contains(k)),
                     "frame {i}"
                 );
                 assert!(b > 0.3, "instant on: {b}");
@@ -1535,6 +1535,45 @@ fn blinders_flash_only_with_a_permit_and_twinkle_gently() {
         },
     );
     assert!(lamps.iter().all(|&k| r.fixtures[k].intensity == 0.0));
+}
+
+/// Far over the recommended 24 fixtures, the desk drives every light: an impact lights all 60 flash
+/// lamps, wherever they sit in the fixture list, and nothing but lamps.
+#[test]
+fn a_full_capacity_rig_flashes_every_lamp() {
+    let mut c = cfg();
+    let full = osc_core::config::RigSlot {
+        spotlights: 12,
+        lasers: 12,
+        blinders: 12,
+        washes: 12,
+    };
+    c.show.rig = osc_core::config::RigPlacement {
+        top: full,
+        front: full,
+        floor: full,
+        sides: full,
+    };
+    assert!(c.validate().is_ok(), "no limit on the total");
+    let mut d = Desk::new(&c, 16.0 / 9.0);
+    let lamps: Vec<usize> = kind_of(&d, &[Group::Blinders]);
+    assert_eq!(lamps.len(), 60);
+    let st = state(1.0, 0.7, 0.8, Section::Drop);
+    let mut r = d.update(1.0, &st, &[ev(EventKind::SubReturn, 1.0)], &colors(), false);
+    assert_eq!(usize::from(r.count), MAX_FIXTURES);
+    let req = d.blinder_request().expect("an impact asks for the lamps");
+    for k in 0..MAX_FIXTURES {
+        assert_eq!(req.lamps.contains(k), lamps.contains(&k), "fixture {k}");
+    }
+    d.resolve_blinders(
+        &mut r,
+        BlinderGate {
+            enabled: true,
+            granted: true,
+            ceiling: 0.85,
+        },
+    );
+    assert!(lamps.iter().all(|&k| r.fixtures[k].intensity > 0.3));
 }
 
 /// Phase 14G: the osc-lab desk metrics on synthetic music: head moves start on the 8th grid

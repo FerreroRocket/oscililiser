@@ -1,6 +1,6 @@
 //! Phase 14G-3: the Show tab's rig placement editor. Which fixtures hang where (`[show.rig]`): a stage
 //! diagram (front view) with an icon per fixture, a grid of −/+ steppers (position × kind), a running
-//! "N / 24" total and the Minimal / Club / Arena quick-fill presets.
+//! "N / 24" total (24 is the recommended maximum, not a limit) and the Minimal / Club / Arena quick-fill presets.
 //!
 //! Every stepper and preset writes `show.rig.<slot>.<kind>` keys through [`Panel::apply`] (layered
 //! `settings.toml`, live reload), like every other setting. The pure part (keys, reading the placement,
@@ -12,7 +12,7 @@ use crate::show::{self, CYAN_SOFT, WARM, add, cone};
 use crate::theme::*;
 use egui::{Color32, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use osc_core::config::{RigLayout, RigPlacement, RigSlot};
-use osc_core::rig::MAX_FIXTURES;
+use osc_core::rig::RECOMMENDED_FIXTURES;
 use toml::Value;
 
 // ------------------------------------------------------------------------------------- model
@@ -163,23 +163,22 @@ pub fn matching_preset(p: &RigPlacement) -> Option<RigLayout> {
     PRESETS.into_iter().find(|l| RigPlacement::preset(*l) == *p)
 }
 
-/// Whether + is allowed: under the per-kind cap and the total stays within [`MAX_FIXTURES`].
+/// Whether + is allowed: under the per-kind cap. The total has no limit of its own.
 pub fn can_add(p: &RigPlacement, slot: usize, kind: usize) -> bool {
     get(p, slot, kind) < RigPlacement::MAX_PER_KIND
-        && p.total() + SLOTS[slot].weight <= MAX_FIXTURES
 }
 
 pub fn can_remove(p: &RigPlacement, slot: usize, kind: usize) -> bool {
     get(p, slot, kind) > 0
 }
 
-/// Whether the rig is full (the total turns red, every + is blocked).
-pub fn full(p: &RigPlacement) -> bool {
-    p.total() >= MAX_FIXTURES
+/// Whether the rig is over the recommended maximum (the total turns amber; nothing is blocked).
+pub fn over_recommended(p: &RigPlacement) -> bool {
+    p.total() > RECOMMENDED_FIXTURES
 }
 
-/// The key writes that turn `from` into `to`, decreases first, so every step in between stays valid
-/// (the store validates the whole config on each write).
+/// The key writes that turn `from` into `to`, decreases first, so no step in between has more
+/// fixtures than the larger of the two.
 pub fn writes(from: &RigPlacement, to: &RigPlacement) -> Vec<(String, Value)> {
     let mut down = Vec::new();
     let mut up = Vec::new();
@@ -298,8 +297,8 @@ pub(crate) fn editor(panel: &mut Panel, ui: &mut Ui, on: bool, note: &str, diagr
         let _ = crt_radio(ui, custom, "Custom").on_hover_text(
             "Selected when the grid matches no preset. Edit the grid to make your own rig.",
         );
-        let txt = format!("{total} / {MAX_FIXTURES}");
-        let col = if full(&p) { RED } else { GREEN_HOT };
+        let txt = format!("{total} / {RECOMMENDED_FIXTURES}");
+        let col = if over_recommended(&p) { AMBER } else { GREEN_HOT };
         let w = ui.available_width();
         let (r, resp) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
         glow_text(
@@ -311,7 +310,7 @@ pub(crate) fn editor(panel: &mut Panel, ui: &mut Ui, on: bool, note: &str, diagr
             col,
         );
         resp.on_hover_text(format!(
-            "Fixtures in the rig (side towers count twice). At most {MAX_FIXTURES}."
+            "Fixtures in the rig (side towers count twice). {RECOMMENDED_FIXTURES} is the recommended maximum: you can add more, but it may run slower."
         ));
     });
     ui.add_space(4.0);
@@ -328,12 +327,21 @@ pub(crate) fn editor(panel: &mut Panel, ui: &mut Ui, on: bool, note: &str, diagr
     ui.add_space(2.0);
     let line = if !on {
         note.to_string()
-    } else if full(&p) {
-        format!("Rig full ({MAX_FIXTURES} max): remove one to add another.")
+    } else if over_recommended(&p) {
+        format!("Over the recommended {RECOMMENDED_FIXTURES}: it may run slower.")
     } else {
         "Side towers are mirrored, so they count twice.".to_string()
     };
-    crt_label_sized(ui, &line, if on && !full(&p) { DIM } else { AMBER }, 16.0);
+    crt_label_sized(
+        ui,
+        &line,
+        if on && !over_recommended(&p) {
+            DIM
+        } else {
+            AMBER
+        },
+        16.0,
+    );
 }
 
 /// "6 spotlights, 4 lasers, 4 blinders, 4 washes".
@@ -477,8 +485,6 @@ fn stepper(panel: &mut Panel, ui: &mut Ui, p: &RigPlacement, cell: Rect, si: usi
             "At most {} of a kind per position",
             RigPlacement::MAX_PER_KIND
         )
-    } else if !add_ok {
-        format!("The rig is full ({MAX_FIXTURES} max; side towers count twice)")
     } else {
         "One more".to_string()
     };
@@ -816,7 +822,7 @@ mod tests {
         let a = RigPlacement::preset(RigLayout::Arena);
         let m = RigPlacement::preset(RigLayout::Minimal);
         let w = writes(&m, &a);
-        // Replaying the writes in order never exceeds the cap.
+        // Replaying the writes in order never exceeds the larger rig.
         let mut cur = m;
         for (k, v) in &w {
             let (si, ki) = (0..4)
@@ -824,47 +830,33 @@ mod tests {
                 .find(|(s, kk)| key(*s, *kk) == *k)
                 .unwrap();
             set(&mut cur, si, ki, v.as_integer().unwrap() as u8);
-            assert!(cur.total() <= MAX_FIXTURES);
+            assert!(cur.total() <= RECOMMENDED_FIXTURES);
         }
         assert_eq!(cur, a);
         assert!(writes(&a, &a).is_empty());
     }
 
     #[test]
-    fn the_total_cap_blocks_plus() {
+    fn only_the_per_kind_cap_blocks_plus() {
         let mut pn = panel();
-        // Fill from Club with top washes until full.
-        let mut guard = 0;
-        while !full(&placement(pn.settings())) && guard < 40 {
-            let p = placement(pn.settings());
-            let (si, ki) = (0..3)
-                .flat_map(|s| (0..4).map(move |k| (s, k)))
-                .find(|(s, k)| can_add(&p, *s, *k))
-                .unwrap();
-            step(&mut pn, si, ki, 1);
-            guard += 1;
-        }
-        let p = placement(pn.settings());
-        assert_eq!(p.total(), MAX_FIXTURES);
-        assert_eq!(pn.simple_error, None);
+        // Past the recommended total, up to every cell full.
         for si in 0..4 {
             for ki in 0..4 {
-                assert!(!can_add(&p, si, ki), "{si} {ki}");
-                step(&mut pn, si, ki, 1);
+                for _ in 0..=RigPlacement::MAX_PER_KIND {
+                    step(&mut pn, si, ki, 1);
+                    assert_eq!(pn.simple_error, None);
+                }
             }
         }
-        assert_eq!(placement(pn.settings()), p, "a blocked + changes nothing");
-        // At 23 a side-tower + (counts twice) is still blocked; a single one isn't.
-        step(&mut pn, 0, 0, -1);
         let p = placement(pn.settings());
-        assert_eq!(p.total(), MAX_FIXTURES - 1);
-        assert!(!can_add(&p, 3, 0));
-        assert!(can_add(&p, 2, 2));
-        // Per-kind cap: 12.
-        let mut q = RigPlacement::preset(RigLayout::Minimal);
-        set(&mut q, 0, 1, RigPlacement::MAX_PER_KIND);
-        assert!(!can_add(&q, 0, 1));
-        assert!(can_add(&q, 0, 3));
+        assert!(over_recommended(&p));
+        assert_eq!(p.total(), osc_core::rig::MAX_FIXTURES);
+        for si in 0..4 {
+            for ki in 0..4 {
+                assert_eq!(get(&p, si, ki), RigPlacement::MAX_PER_KIND);
+                assert!(!can_add(&p, si, ki), "{si} {ki}");
+            }
+        }
         // Minus stops at 0.
         let mut pn = panel();
         step(&mut pn, 3, 0, -1);
@@ -932,8 +924,8 @@ mod tests {
     fn summaries_count_sides_twice() {
         let a = RigPlacement::preset(RigLayout::Arena);
         assert_eq!(summary(&a), "14 spotlights, 4 lasers, 4 blinders, 2 washes");
-        assert_eq!(a.total(), MAX_FIXTURES);
-        assert!(full(&a));
+        assert_eq!(a.total(), RECOMMENDED_FIXTURES);
+        assert!(!over_recommended(&a), "24 itself is fine");
     }
 
     /// The diagram draws fixtures in the same order the desk hangs them.
