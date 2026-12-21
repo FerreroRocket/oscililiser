@@ -1298,6 +1298,9 @@ impl Director {
                 ..sweeps
             };
             sweeps = sweeps_off;
+            // Phase 14E: the show colours follow the active palette (or the preset's base).
+            self.desk
+                .set_palette(self.color_state.base_palette(self.controls.palette));
             let mut rig =
                 self.desk
                     .update(time, &s, &self.due, &scene_colors, self.controls.edge_mode);

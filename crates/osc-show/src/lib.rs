@@ -34,6 +34,7 @@ use osc_core::rig::{
     Fixture, FixtureKind, Haze, LASER_WAVE_LEN, LaserPattern, LaserShape, MAX_FIXTURES,
     MAX_LASER_RAYS,
 };
+use osc_core::scene::Palette;
 use osc_core::scene::Rgb;
 use osc_core::{
     Band, Config, Contour, ElementSlot, Event, EventKind, MusicState, RigState, SceneColors,
@@ -67,6 +68,29 @@ pub struct DeskStatus {
     pub locked: bool,
     /// Onset streams active in the last seconds (0..4).
     pub active_streams: u32,
+    /// Phase 14E: how hard the show is driven now (0..1, after calm), see `[show.desk] section_drive`.
+    pub drive: f32,
+    /// Phase 14E: how calm the music is (flow, low harshness, few streams, moderate tempo), 0..1.
+    pub calm: f32,
+    /// Phase 14E: the fixtures the density budget allows now (fractional while fading).
+    pub budget: f32,
+    /// Phase 14E: the pre-drop dip now (0 = none, 1 = blackout).
+    pub dip: f32,
+    /// Phase 14E: drops and sub returns the rig has surged on so far.
+    pub surges: u32,
+}
+
+/// How a group's show colours are spread over its fixtures (Phase 14E).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColorMode {
+    /// The whole group in one colour.
+    Unison,
+    /// Neighbours alternate.
+    Alternate,
+    /// Left and right halves differ.
+    Split,
+    /// The colours chase along the group, a step per bar.
+    Chase,
 }
 
 #[derive(Debug, Clone)]
@@ -96,6 +120,11 @@ struct Unit {
     color: Rgb,
     tint: Rgb,
     tint_age: f32,
+    /// Phase 14E density budget: this fixture's place in the lighting order (fixtures before it, its pair's
+    /// size) and its smoothed gate (0 = dark, 1 = in the budget).
+    rank_cum: f32,
+    rank_size: f32,
+    gate: f32,
 }
 
 impl Unit {
@@ -130,6 +159,9 @@ impl Unit {
             color: [1.0; 3],
             tint: [1.0; 3],
             tint_age: f32::INFINITY,
+            rank_cum: 0.0,
+            rank_size: 1.0,
+            gate: 0.0,
         }
     }
 
@@ -275,6 +307,19 @@ pub struct Desk {
     wave: [f32; LASER_WAVE_LEN],
     wave_acc: f32,
     ripple: f32,
+    // Phase 14E: density budget, dynamics and show colours
+    palette: Palette,
+    overrides: u16,
+    calm: f32,
+    drive: f32,
+    budget: f32,
+    dip: f32,
+    surge_until: f64,
+    surges: u32,
+    color_step: u32,
+    color_mode: ColorMode,
+    color_phrase: i64,
+    music_section: Section,
 }
 
 impl Desk {
@@ -325,6 +370,96 @@ impl Desk {
             wave: [0.0; LASER_WAVE_LEN],
             wave_acc: 0.0,
             ripple: 0.0,
+            palette: config.director.palette,
+            overrides: preset_overrides(&config.color),
+            calm: 0.0,
+            drive: 0.0,
+            budget: config.show.desk.budget_min.max(0.0),
+            dip: 0.0,
+            surge_until: f64::NEG_INFINITY,
+            surges: 0,
+            color_step: 0,
+            color_mode: ColorMode::Unison,
+            color_phrase: 0,
+            music_section: Section::Intro,
+        }
+        .ranked()
+    }
+
+    fn ranked(mut self) -> Desk {
+        self.rank();
+        self
+    }
+
+    /// Phase 14E: the built-in palette the show colours come from (the Director's active palette, or the
+    /// active preset's base). Call before `update` when it changes; it is cheap.
+    pub fn set_palette(&mut self, palette: Palette) {
+        self.palette = palette;
+    }
+
+    /// Phase 14E: order the fixtures for the density budget. Mirrored pairs light together; the look picks
+    /// which group leads and whether pairs grow from the centre or the outside; washes come last (they
+    /// light large areas), except in quiet sections where a deep wash may be the ambient light.
+    fn rank(&mut self) {
+        let seed = hash2(0x14E0_0000, u64::from(self.looks_used));
+        let orders = [
+            [Group::Heads, Group::FloorLasers, Group::TrussLasers],
+            [Group::FloorLasers, Group::Heads, Group::TrussLasers],
+            [Group::TrussLasers, Group::Heads, Group::FloorLasers],
+            [Group::Heads, Group::TrussLasers, Group::FloorLasers],
+        ];
+        let ord = orders[(seed % 4) as usize];
+        let centre_first = (seed >> 8) & 1 == 1;
+        let quiet = matches!(
+            self.section,
+            Section::Breakdown | Section::Intro | Section::Outro
+        );
+        let place = |g: Group| -> (f32, f32) {
+            match g {
+                Group::Washes => (if quiet { 1.2 } else { 2.5 }, 3.0),
+                Group::Uplights => (3.0, 3.5),
+                Group::NearHeads => {
+                    let k = ord.iter().position(|&x| x == Group::Heads).unwrap_or(0) as f32;
+                    (0.5 * k + 0.3, 1.0 + 0.6 * k)
+                }
+                _ => {
+                    let k = ord.iter().position(|&x| x == g).unwrap_or(2) as f32;
+                    (0.45 * k, 1.0 + 0.6 * k)
+                }
+            }
+        };
+        // (score, group, pair) per fixture
+        let keys: Vec<(f32, Group, usize)> = self
+            .units
+            .iter()
+            .map(|u| {
+                let s = u.spec;
+                let gn = s.gn.max(1);
+                let pair = s.gi.min(gn - 1 - s.gi.min(gn - 1));
+                let npairs = gn.div_ceil(2);
+                let idx = if centre_first {
+                    npairs - 1 - pair.min(npairs - 1)
+                } else {
+                    pair
+                };
+                let (off, spacing) = place(s.group);
+                let jitter = 0.01 * unit(hash2(seed, s.group as u64 * 16 + pair as u64));
+                (off + idx as f32 * spacing + jitter, s.group, pair)
+            })
+            .collect();
+        let mut entries: Vec<(f32, Group, usize)> = keys.clone();
+        entries.sort_by(|a, b| a.0.total_cmp(&b.0));
+        entries.dedup_by(|a, b| a.1 == b.1 && a.2 == b.2);
+        let mut cum = 0.0;
+        for (_, g, p) in entries {
+            let size = keys.iter().filter(|k| k.1 == g && k.2 == p).count() as f32;
+            for (u, k) in self.units.iter_mut().zip(&keys) {
+                if k.1 == g && k.2 == p {
+                    u.rank_cum = cum;
+                    u.rank_size = size.max(1.0);
+                }
+            }
+            cum += size;
         }
     }
 
@@ -340,6 +475,11 @@ impl Desk {
         self.show = config.show.clone();
         self.cfg = config.show.desk.clone();
         self.tints = SoundTints::new(&config.color);
+        self.overrides = preset_overrides(&config.color);
+        if let Some(p) = config.color.active() {
+            self.palette = p.base;
+        }
+        self.rank();
     }
 
     /// Phase 14D: the output's aspect ratio changed (a resize, edge/fullscreen mode). The screen width in
@@ -354,6 +494,7 @@ impl Desk {
             .map(Unit::new)
             .collect();
         self.snap_colors = true;
+        self.rank();
     }
 
     /// The aspect ratio the rig is laid out for.
@@ -370,6 +511,11 @@ impl Desk {
             section: self.section,
             locked: self.locked,
             active_streams: self.active_streams(),
+            drive: self.drive,
+            calm: self.calm,
+            budget: self.budget,
+            dip: self.dip,
+            surges: self.surges,
         }
     }
 
@@ -395,6 +541,7 @@ impl Desk {
         } else {
             self.last_time.unwrap_or(0.0)
         };
+        let first = self.last_time.is_none();
         let dt = match self.last_time {
             Some(t) => (time - t).clamp(0.0, 0.1) as f32,
             None => 1.0 / 60.0,
@@ -465,6 +612,7 @@ impl Desk {
         }
 
         // ---- events push fixtures
+        self.music_section = state.section;
         for e in events {
             self.event(e, time, tactus_bps);
         }
@@ -487,6 +635,7 @@ impl Desk {
                 self.new_look(true, novelty);
                 // Everything to the drop look on the downbeat: fan out from the centre and hit.
                 self.impact = Some(time - f64::from(c.converge_beats.max(0.0) / felt_bps));
+                self.surge();
                 for u in &mut self.units {
                     u.hit(0.95, None);
                 }
@@ -516,14 +665,88 @@ impl Desk {
             self.sweep = None;
         }
 
-        // ---- behaviour phases (tempo → speed; flow → long arcs; build → acceleration)
-        let (sec_level, sec_speed, sec_haze) = look::section_scales(self.section);
-        let build = if self.section == Section::BuildUp {
-            f.tension
+        // ---- Phase 14E: calm, drive, density budget, pre-drop dip, colour phrase
+        let streams_now = self.active_streams() as f32;
+        let busy = (0.5 * (streams_now / 3.0).min(1.0) + 0.5 * f.jitter).clamp(0.0, 1.0);
+        let fast = ((felt_bps * 60.0 - 110.0) / 50.0).clamp(0.0, 1.0);
+        // Raw calm is ≈ 0.19 on Halcyon and 0.05–0.08 on dnb / big beat: stretch that range to 0..1.
+        let raw = f.flow * (1.0 - f.harsh) * (1.0 - 0.5 * busy) * (1.0 - 0.5 * fast);
+        let calm_t = ((raw - 0.06) / 0.15).clamp(0.0, 1.0);
+        // (Snapped on the first frame, so a show that starts mid-track starts at the right density.)
+        if first {
+            self.calm = calm_t;
+        }
+        self.calm += (calm_t - self.calm) * (1.0 - decay(3.0, dt));
+        let calm = self.calm;
+        let surging = self.bar_pos < self.surge_until;
+        let building = self.section != Section::Drop
+            && state.section != Section::Drop
+            && !surging
+            && (self.section == Section::BuildUp
+                || state.section == Section::BuildUp
+                || f.tension >= c.dip_tension);
+        let sd = |k: Section| fin(c.section_drive[k as usize], 0.0, 1.0);
+        // The look holds through flapping section detectors, but the budget follows the music down at
+        // once: when the analyser hears a quiet section (and no surge is on), the drive is that section's.
+        let quiet = |k: Section| matches!(k, Section::Intro | Section::Breakdown | Section::Outro);
+        let drive_section = if quiet(state.section) && !surging {
+            state.section
+        } else {
+            self.section
+        };
+        let mut drive = sd(drive_section);
+        if matches!(
+            drive_section,
+            Section::Intro | Section::Groove | Section::Breakdown | Section::Outro
+        ) {
+            drive += c.loud_drive * f.loud;
+        }
+        if building {
+            drive = drive.max(sd(Section::BuildUp)) + c.tension_drive * f.tension;
+        }
+        drive = drive.clamp(0.0, 1.0) * (1.0 - c.calm_cut.clamp(0.0, 1.0) * calm);
+        if surging {
+            drive = drive.max(1.0 - 0.35 * calm);
+        }
+        let tc = if drive > self.drive { 0.4 } else { 1.2 };
+        self.drive += (drive - self.drive) * (1.0 - decay(tc, dt));
+        if first {
+            self.drive = drive.max(1e-3);
+        }
+        let n_units = self.units.len() as f32;
+        self.budget = (budget_share(&c.budget_curve, self.drive) * n_units)
+            .max(c.budget_min.clamp(0.0, 4.0))
+            .min(n_units);
+        // Pre-drop dip: in a build, the rig pulls down over the last beats of each bar, deeper as the
+        // tension rises, and comes back (or explodes, on a drop) on the downbeat.
+        let dip_t = if building && c.dip_beats > 0.0 {
+            let beats_left = (1.0 - self.bar_pos.fract()) as f32 * 4.0;
+            let x = 1.0 - beats_left / c.dip_beats;
+            let w = smooth01((f.tension - c.dip_tension) / 0.1);
+            if x >= 0.0 {
+                c.dip_depth.clamp(0.0, 1.0) * w * smooth01(x * 4.0)
+            } else {
+                0.0
+            }
         } else {
             0.0
         };
-        let speed = sec_speed * (1.0 + build) * (1.0 + 0.3 * f.jitter) / (1.0 + 0.8 * f.flow);
+        self.dip = if dip_t > self.dip {
+            self.dip + (dip_t - self.dip) * (1.0 - decay(0.06, dt))
+        } else {
+            dip_t
+        };
+        let phrase = (self.bar_pos / f64::from(c.color_phrase_bars.max(1))).floor() as i64;
+        if phrase != self.color_phrase {
+            self.color_phrase = phrase;
+            self.color_step = self.color_step.wrapping_add(1);
+        }
+
+        // ---- behaviour phases (tempo → speed; flow → long arcs; build → acceleration)
+        let (sec_level, sec_speed, sec_haze) = look::section_scales(self.section);
+        let build = if building { f.tension } else { 0.0 };
+        let speed = sec_speed * (1.0 + build) * (1.0 + 0.3 * f.jitter) / (1.0 + 0.8 * f.flow)
+            * (1.0 - 0.45 * calm);
         let mv = self.movement;
         self.move_phase += f64::from(dt * felt_bps / 8.0 * speed * (0.25 + 0.75 * mv));
         self.laser_phase += f64::from(dt * felt_bps / 4.0 * speed * (0.25 + 0.75 * mv));
@@ -590,7 +813,8 @@ impl Desk {
         let look = self.look;
         let step8 = (beat_pos * 2.0).floor().max(0.0) as u64 + self.chase_extra;
         let step16 = (beat_pos * 4.0).floor().max(0.0) as u64 + self.chase_extra;
-        let sat = 0.8 + 0.5 * f.harsh;
+        // Saturation never drops below the colour's own (Phase 14E); harshness makes it more acid.
+        let sat = 1.0 + 0.3 * f.harsh;
         let wave_shape = self.wave_shape(f.sub_fast);
         let snap = std::mem::take(&mut self.snap_colors);
         let tint_hold = c.tint_hold_ms.max(0.0) / 1000.0;
@@ -600,11 +824,15 @@ impl Desk {
             let seed = u.seed();
             let gn = s.gn.max(1);
             let gi_rot = (s.gi + usize::from(look.rotate)) % gn;
-            let lit = if (gi_rot % 3) < usize::from(look.density) {
-                1.0
-            } else {
-                0.0
-            };
+            // Phase 14E: the density budget decides what is lit (dark fixtures are off, not idling).
+            let gate_t = ((self.budget - u.rank_cum) / u.rank_size).clamp(0.0, 1.0);
+            let (up, down) = (0.25 * (1.0 + calm), 0.5 * (1.0 + calm));
+            u.gate +=
+                (gate_t - u.gate) * (1.0 - decay(if gate_t > u.gate { up } else { down }, dt));
+            if gate_t <= 0.0 && u.gate < 0.01 {
+                u.gate = 0.0;
+            }
+            let lit = 1.0;
 
             // -- aim targets
             let (mut bp, mut bt) = match s.group {
@@ -688,8 +916,8 @@ impl Desk {
                     f.mids,
                     lit * dim_mask(look.dim, gi_rot, gn, beat_pos, step8, step16, build),
                 ),
-                Group::FloorLasers => (f.bass, lit.max(0.35)),
-                Group::TrussLasers => (f.hats.max(f.loud * 0.6), lit.max(0.3)),
+                Group::FloorLasers => (f.bass, lit),
+                Group::TrussLasers => (f.hats.max(f.loud * 0.6), lit),
                 Group::Washes | Group::Uplights => (f.pad, wash_mask(look.wash, s.gi, beat_pos)),
             };
             let lvl = c.idle_level + (1.0 - c.idle_level) * (env_v * 1.2).min(1.0);
@@ -698,7 +926,7 @@ impl Desk {
                 c.wash_release_ms
             } else {
                 c.dimmer_release_ms
-            };
+            } * (1.0 + calm);
             u.level = dimmer(
                 u.level,
                 target,
@@ -724,7 +952,9 @@ impl Desk {
                     u.fade = (u.fade + dt / SHAPE_FADE_S).min(1.0);
                 }
                 let truss = s.group == Group::TrussLasers;
-                let mut n = c.min_rays + c.rays_per_stream * streams + 2.0 * self.hat_jit;
+                let mut n = c.min_rays
+                    + c.rays_per_stream * streams * (1.0 - 0.5 * self.calm)
+                    + 2.0 * self.hat_jit;
                 if truss {
                     n *= 0.75;
                 }
@@ -770,26 +1000,71 @@ impl Desk {
             u.beam.step(bt_, galvo_w * 0.3, dt);
             u.soft.step(st_, galvo_w * 0.3, dt);
 
-            // -- colour
+            // -- colour: the palette's show colours (Phase 14E), unless a custom preset sets the slots.
             let slot_color = |slot: ElementSlot| colors.elements[slot as usize];
+            let set = self.show.colors.get(self.palette);
+            let ov = |slot: ElementSlot| self.overrides & slot.bit() != 0;
+            let k = u64::from(self.color_step)
+                + match self.color_mode {
+                    ColorMode::Unison => 0,
+                    ColorMode::Alternate => s.gi as u64,
+                    ColorMode::Split => u64::from(s.side > 0.0),
+                    ColorMode::Chase => s.gi as u64 + self.bar_pos.max(0.0) as u64,
+                }
+                + u64::from(
+                    self.color_mode != ColorMode::Unison
+                        && matches!(
+                            s.group,
+                            Group::TrussLasers | Group::NearHeads | Group::Uplights
+                        ),
+                );
+            let show_color = |v: &[[f32; 3]]| -> Option<Rgb> {
+                (!v.is_empty()).then(|| v[(k % v.len() as u64) as usize])
+            };
             let mut base = match s.group {
                 Group::Heads | Group::NearHeads => {
                     let flip = (s.group == Group::NearHeads) ^ look.color_swap;
-                    if (s.gi % 2 == 0) ^ flip {
-                        slot_color(ElementSlot::SpotBeam)
+                    let (a, b) = if (s.gi % 2 == 0) ^ flip {
+                        (ElementSlot::SpotBeam, ElementSlot::Spotlight)
                     } else {
-                        slot_color(ElementSlot::Spotlight)
+                        (ElementSlot::Spotlight, ElementSlot::SpotBeam)
+                    };
+                    if ov(a) {
+                        slot_color(a)
+                    } else if ov(b) {
+                        slot_color(b)
+                    } else {
+                        show_color(&set.heads).unwrap_or_else(|| slot_color(a))
                     }
                 }
-                Group::FloorLasers => slot_color(ElementSlot::Lasers),
-                Group::TrussLasers => slot_color(ElementSlot::SplitLaser),
-                Group::Washes | Group::Uplights => osc_core::color::mix_rgb(
-                    slot_color(ElementSlot::Accent),
-                    slot_color(ElementSlot::Background),
-                    c.wash_background_mix.clamp(0.0, 1.0),
-                ),
+                Group::FloorLasers | Group::TrussLasers => {
+                    let (a, b) = if s.group == Group::FloorLasers {
+                        (ElementSlot::Lasers, ElementSlot::SplitLaser)
+                    } else {
+                        (ElementSlot::SplitLaser, ElementSlot::Lasers)
+                    };
+                    if ov(a) {
+                        slot_color(a)
+                    } else if ov(b) {
+                        slot_color(b)
+                    } else {
+                        show_color(&set.lasers).unwrap_or_else(|| slot_color(a))
+                    }
+                }
+                Group::Washes | Group::Uplights => {
+                    if ov(ElementSlot::Accent) {
+                        osc_core::color::mix_rgb(
+                            slot_color(ElementSlot::Accent),
+                            slot_color(ElementSlot::Background),
+                            c.wash_background_mix.clamp(0.0, 1.0),
+                        )
+                    } else {
+                        show_color(&set.washes).unwrap_or_else(|| slot_color(ElementSlot::Accent))
+                    }
+                }
             };
             if self.sweep.is_some()
+                && ov(ElementSlot::Sweeps)
                 && (if look.whip_lasers {
                     u.is_laser()
                 } else {
@@ -802,7 +1077,7 @@ impl Desk {
             if snap {
                 u.color = base;
             } else {
-                u.color = osc_core::color::mix_rgb(u.color, base, 1.0 - decay(0.3, dt));
+                u.color = osc_core::color::mix_rgb(u.color, base, 1.0 - decay(0.12, dt));
             }
         }
 
@@ -839,8 +1114,21 @@ impl Desk {
                 1.0
             };
             let centre = 1.0 - 0.4 * edge * (1.0 - s.side.abs());
-            let intensity =
-                (u.level.max(u.push) * twinkle * u.fade * energy * centre).clamp(0.0, 1.0);
+            let wash = if u.is_wash() {
+                c.wash_level.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let push = u.push * (1.0 - 0.4 * self.calm);
+            let intensity = (u.level.max(push)
+                * u.gate
+                * (1.0 - self.dip)
+                * wash
+                * twinkle
+                * u.fade
+                * energy
+                * centre)
+                .clamp(0.0, 1.0);
             let tint_mix = if u.tint_age <= tint_hold {
                 0.85
             } else {
@@ -909,6 +1197,38 @@ impl Desk {
         );
         self.look_bars = 0;
         self.looks_used += 1;
+        // Phase 14E: a new look brings the next colours and a new colour spread, and a new lighting order.
+        self.color_step = self.color_step.wrapping_add(1);
+        let h = hash2(seed, 0xC0105);
+        self.color_mode = match h % 4 {
+            0 => ColorMode::Unison,
+            1 => ColorMode::Alternate,
+            2 => ColorMode::Split,
+            _ if matches!(
+                self.section,
+                Section::Drop | Section::BuildUp | Section::Groove
+            ) =>
+            {
+                ColorMode::Chase
+            }
+            _ => ColorMode::Alternate,
+        };
+        self.rank();
+    }
+
+    /// Phase 14E: a drop or sub return: the full rig comes up at once for `surge_bars`.
+    fn surge(&mut self) {
+        self.surge_until = self.bar_pos.floor() + f64::from(self.cfg.surge_bars.max(0.0)) + 1e-3;
+        self.surges += 1;
+        self.dip = 0.0;
+        self.drive = 1.0 - 0.35 * self.calm;
+        let n = self.units.len() as f32;
+        self.budget = budget_share(&self.cfg.budget_curve, self.drive) * n;
+        for u in &mut self.units {
+            if u.rank_cum < self.budget {
+                u.gate = 1.0;
+            }
+        }
     }
 
     /// The fixtures (indices) of these groups, or all fixtures if the rig has none of them.
@@ -989,7 +1309,14 @@ impl Desk {
                     2 => &[Group::TrussLasers, Group::FloorLasers],
                     _ => HEADS,
                 };
-                let m = self.members(groups);
+                // Only fixtures the budget has lit take groove hits (dark fixtures stay dark).
+                let all = self.members(groups);
+                let lit: Vec<usize> = all
+                    .iter()
+                    .copied()
+                    .filter(|&i| self.units[i].gate > 0.5)
+                    .collect();
+                let m = if lit.is_empty() { all } else { lit };
                 let h = hash2(0x5107 + k as u64, slot);
                 let i = m[(h % m.len() as u64) as usize];
                 let u = &mut self.units[i];
@@ -1008,11 +1335,29 @@ impl Desk {
             EventKind::SweepEnd => self.sweep = None,
             EventKind::SubReturn => {
                 self.impact = Some(time);
+                // A sub return is a drop moment unless the music is in a quiet section (a sub coming and
+                // going in a breakdown is not a drop): only then does the full rig surge.
+                // Stale events (a start or seek delivers older ones at once) don't surge either.
+                // Nor does one inside a drop (it is already up): only a return *into* the energy is.
+                let fresh = !e.time.is_finite() || time - e.time < 1.0;
+                if fresh
+                    && !matches!(
+                        self.music_section,
+                        Section::Breakdown | Section::Intro | Section::Outro | Section::Drop
+                    )
+                    && self.section != Section::Drop
+                {
+                    self.surge();
+                }
                 for u in &mut self.units {
                     u.hit(0.6 + 0.4 * s, tint);
                 }
             }
             EventKind::DropStart => {
+                if e.time.is_finite() && time - e.time >= 1.0 {
+                    // A stale drop (delivered late at a start or seek): not a drop moment now.
+                    return;
+                }
                 self.puff = 1.0;
                 self.drop_pending = true;
                 if tint.is_some() {
@@ -1154,4 +1499,42 @@ fn wash_mask(m: WashMove, gi: usize, beat_pos: f64) -> f32 {
         }
         WashMove::Drift => 0.8,
     }
+}
+
+/// Phase 14E: which element slots the active custom preset sets (those override the show colours).
+fn preset_overrides(cfg: &osc_core::color::ColorConfig) -> u16 {
+    cfg.active().map_or(0, |p| {
+        ElementSlot::ALL
+            .iter()
+            .filter(|&&slot| p.elements.get(slot).is_some_and(|c| c.to_linear().is_ok()))
+            .fold(0, |acc, slot| acc | slot.bit())
+    })
+}
+
+/// Phase 14E: the share of the rig the budget curve lights at `drive` (piecewise linear).
+fn budget_share(curve: &[[f32; 2]], drive: f32) -> f32 {
+    let d = fin(drive, 0.0, 1.0);
+    let Some(first) = curve.first() else {
+        return d;
+    };
+    if d <= first[0] {
+        return fin(first[1], 0.0, 1.0);
+    }
+    for w in curve.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if d <= b[0] {
+            let t = if b[0] > a[0] {
+                (d - a[0]) / (b[0] - a[0])
+            } else {
+                1.0
+            };
+            return fin(a[1] + (b[1] - a[1]) * t, 0.0, 1.0);
+        }
+    }
+    fin(curve[curve.len() - 1][1], 0.0, 1.0)
+}
+
+fn smooth01(x: f32) -> f32 {
+    let x = fin(x, 0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
 }

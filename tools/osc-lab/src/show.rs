@@ -9,6 +9,15 @@
 //! - **static fraction**: frames where no light changed at all (overall, and outside breakdowns);
 //! - **looks** used per track.
 //!
+//! Phase 14E (density, contrast, colour):
+//! - **lit fixtures per section**: mean count of fixtures with `intensity × master ≥ LIT` per analyser section;
+//! - **drop contrast**: the rig's light (Σ intensity × luma(colour) × kind weight, a proxy for what the stage
+//!   pass draws) in the 2 s after each drop the analyser reports (DropStart / SubReturn) / in the half bar
+//!   before it; and drop frames' light / track mean;
+//! - **colour diversity**: distinct hues (30° bins, saturation ≥ 0.25, lit ≥ 0.5 s) per 16-bar window, and
+//!   the intensity-weighted mean HSV saturation of lit fixtures;
+//! - **activity**: mean Σ intensity × (1 + angular speed in rad/s); the summary prints Halcyon / dnb.
+//!
 //! Phase 14D: the desk is the Director's own (`SceneParams::rig`, `Director::desk_status`), so events
 //! reach it the way the Director schedules them: at their `time` on the frame clock, never earlier.
 
@@ -24,6 +33,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 const ASPECT: f32 = 16.0 / 9.0;
+/// A fixture counts as lit from this dimmer (× master) up.
+const LIT: f32 = 0.05;
 
 /// One frame's record.
 struct Frame {
@@ -37,6 +48,8 @@ struct Frame {
     pad: f32,
     loud: f32,
     harsh: f32,
+    /// The analyser's section (what the music is doing).
+    music: Section,
 }
 
 /// Per-track metrics.
@@ -56,6 +69,19 @@ struct Metrics {
     static_outside_bd: f64,
     looks_used: u32,
     distinct_looks: usize,
+    /// Mean lit fixtures per analyser section (index = `Section as usize`); NaN when the section never occurs.
+    lit_per_section: [f64; 6],
+    lit_mean: f64,
+    /// Light in the 2 s after a drop / light in the half bar before it (mean over drops; NaN without drops).
+    drop_contrast: f64,
+    /// Mean light of drop frames / mean light of the track.
+    drop_vs_mean: f64,
+    /// Distinct lit hues per 16-bar window (mean).
+    hues_per_16: f64,
+    /// Intensity-weighted mean HSV saturation of lit fixtures.
+    saturation: f64,
+    /// Mean Σ intensity × (1 + angular speed, rad/s).
+    activity: f64,
 }
 
 fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metrics> {
@@ -86,6 +112,8 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
     let n = (dur * fps) as u64;
     let mut done = false;
     let mut look_log = String::from("time,bar,section,locked,look\n");
+    // Drops as the analyser reports them (DropStart / SubReturn, 4 s debounce): what the show reacts to.
+    let mut heard_drops: Vec<f64> = Vec::new();
     let mut last_used = 0;
     for i in 0..n {
         let t = i as f64 / fps;
@@ -95,6 +123,16 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
                 Some(b) => {
                     let (s, ev) = analyzer.process(b);
                     state = s;
+                    for e in &ev {
+                        if matches!(
+                            e.kind,
+                            osc_core::EventKind::DropStart | osc_core::EventKind::SubReturn
+                        ) && e.time.is_finite()
+                            && heard_drops.last().is_none_or(|d| e.time - d > 4.0)
+                        {
+                            heard_drops.push(e.time);
+                        }
+                    }
                     fresh.extend(ev);
                 }
                 None => done = true,
@@ -126,6 +164,7 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
             pad: (b(Band::LowMid).slow + b(Band::Mid).slow) * 0.5,
             loud: state.loudness.slow,
             harsh: state.harshness.slow,
+            music: state.section,
         });
     }
     let looks_used = director.desk_status().looks_used;
@@ -134,8 +173,15 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
     std::fs::write(dir.join("looks.csv"), look_log)?;
 
     // ---- drop schematic
-    let drop_t = Annotation::find_for(path)
-        .and_then(|a| Annotation::load(&a).ok())
+    let ann = Annotation::find_for(path).and_then(|a| Annotation::load(&a).ok());
+    let drops = heard_drops;
+    let bpm = ann
+        .as_ref()
+        .and_then(|a| a.bpm)
+        .filter(|b| *b > 30.0)
+        .unwrap_or(state.tempo_bpm.clamp(60.0, 200.0));
+    let drop_t = ann
+        .as_ref()
         .and_then(|a| a.drops.first().copied())
         .or_else(|| {
             frames
@@ -152,7 +198,9 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
         schematic(&dir.join("drop.png"), &name, &snaps)?;
     }
 
-    Ok(metrics(name, &frames, &groups, looks_used, dur))
+    let mut m = metrics(name, &frames, &groups, looks_used, dur);
+    density_metrics(&mut m, &frames, &drops, f64::from(bpm), fps);
+    Ok(m)
 }
 
 fn mean(v: &[f64]) -> f64 {
@@ -363,7 +411,166 @@ fn metrics(name: String, frames: &[Frame], groups: &[Group], looks_used: u32, du
         static_outside_bd: st_out as f64 / n_out.max(1) as f64,
         looks_used,
         distinct_looks: distinct.len(),
+        lit_per_section: [f64::NAN; 6],
+        lit_mean: f64::NAN,
+        drop_contrast: f64::NAN,
+        drop_vs_mean: f64::NAN,
+        hues_per_16: f64::NAN,
+        saturation: f64::NAN,
+        activity: f64::NAN,
     }
+}
+
+fn luma(c: [f32; 3]) -> f64 {
+    f64::from(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
+}
+
+/// HSV hue (degrees) and saturation of a linear colour.
+fn hue_sat(c: [f32; 3]) -> (f64, f64) {
+    let (r, g, b) = (f64::from(c[0]), f64::from(c[1]), f64::from(c[2]));
+    let mx = r.max(g).max(b);
+    let mn = r.min(g).min(b);
+    if mx <= 1e-6 {
+        return (0.0, 0.0);
+    }
+    let d = mx - mn;
+    let s = d / mx;
+    if d <= 1e-9 {
+        return (0.0, s);
+    }
+    let h = if mx == r {
+        60.0 * ((g - b) / d).rem_euclid(6.0)
+    } else if mx == g {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    (h, s)
+}
+
+/// The rig's light this frame: a proxy for what the stage pass draws (Σ dimmer × luma(colour) × master,
+/// lasers weighted by √rays / 3, washes × 1.5 for their area).
+fn light(rig: &RigState) -> f64 {
+    let n = usize::from(rig.count);
+    rig.fixtures[..n]
+        .iter()
+        .map(|f| {
+            let w = match f.kind {
+                FixtureKind::Laser => (f64::from(f.laser.count.max(1))).sqrt() / 3.0,
+                FixtureKind::Wash => 1.5,
+                _ => 1.0,
+            };
+            f64::from(f.intensity) * luma(f.color) * w
+        })
+        .sum::<f64>()
+        * f64::from(rig.master)
+}
+
+fn lit_count(rig: &RigState) -> usize {
+    rig.fixtures[..usize::from(rig.count)]
+        .iter()
+        .filter(|f| f.intensity * rig.master >= LIT)
+        .count()
+}
+
+/// Phase 14E: density per section, drop contrast, colour diversity, activity.
+fn density_metrics(m: &mut Metrics, frames: &[Frame], drops: &[f64], bpm: f64, fps: f64) {
+    // lit per section
+    let mut acc = [(0.0f64, 0usize); 6];
+    for f in frames {
+        let k = (f.music as usize).min(5);
+        acc[k].0 += lit_count(&f.rig) as f64;
+        acc[k].1 += 1;
+    }
+    for (o, (s, n)) in m.lit_per_section.iter_mut().zip(acc) {
+        *o = if n > 0 { s / n as f64 } else { f64::NAN };
+    }
+    m.lit_mean = mean(
+        &frames
+            .iter()
+            .map(|f| lit_count(&f.rig) as f64)
+            .collect::<Vec<_>>(),
+    );
+
+    // drop contrast
+    let lights: Vec<f64> = frames.iter().map(|f| light(&f.rig)).collect();
+    let at = |t: f64| ((t * fps).round().max(0.0) as usize).min(lights.len());
+    let half_bar = 2.0 * 60.0 / bpm;
+    let ratios: Vec<f64> = drops
+        .iter()
+        .filter_map(|&d| {
+            let pre = &lights[at(d - half_bar)..at(d)];
+            let post = &lights[at(d)..at(d + 2.0)];
+            (!pre.is_empty() && !post.is_empty()).then(|| mean(post) / mean(pre).max(1e-3))
+        })
+        .collect();
+    m.drop_contrast = if ratios.is_empty() {
+        f64::NAN
+    } else {
+        mean(&ratios)
+    };
+    let drop_l: Vec<f64> = frames
+        .iter()
+        .zip(&lights)
+        .filter(|(f, _)| f.music == Section::Drop)
+        .map(|(_, l)| *l)
+        .collect();
+    m.drop_vs_mean = if drop_l.is_empty() {
+        f64::NAN
+    } else {
+        mean(&drop_l) / mean(&lights).max(1e-6)
+    };
+
+    // colour diversity
+    let mut windows: Vec<(i64, [usize; 12])> = Vec::new();
+    let (mut sat_sum, mut sat_w) = (0.0, 0.0);
+    for f in frames {
+        let wi = f.bar.div_euclid(16);
+        if windows.last().is_none_or(|w| w.0 != wi) {
+            windows.push((wi, [0; 12]));
+        }
+        let bins = &mut windows.last_mut().expect("pushed").1;
+        let mut seen = [false; 12];
+        for fx in &f.rig.fixtures[..usize::from(f.rig.count)] {
+            let lvl = fx.intensity * f.rig.master;
+            if lvl < LIT {
+                continue;
+            }
+            let (h, s) = hue_sat(fx.color);
+            sat_sum += s * f64::from(lvl);
+            sat_w += f64::from(lvl);
+            if s >= 0.25 {
+                seen[((h / 30.0) as usize).min(11)] = true;
+            }
+        }
+        for (b, s) in bins.iter_mut().zip(seen) {
+            *b += usize::from(s);
+        }
+    }
+    let need = (0.5 * fps) as usize;
+    let per: Vec<f64> = windows
+        .iter()
+        .map(|w| w.1.iter().filter(|&&n| n >= need).count() as f64)
+        .collect();
+    m.hues_per_16 = mean(&per);
+    m.saturation = sat_sum / sat_w.max(1e-9);
+
+    // activity
+    let act: Vec<f64> = frames
+        .windows(2)
+        .map(|p| {
+            let n = usize::from(p[1].rig.count);
+            p[1].rig.fixtures[..n]
+                .iter()
+                .zip(&p[0].rig.fixtures[..n])
+                .map(|(b, a)| {
+                    let w = angle(a.direction, b.direction) * fps;
+                    f64::from(b.intensity * p[1].rig.master) * (1.0 + w)
+                })
+                .sum::<f64>()
+        })
+        .collect();
+    m.activity = mean(&act);
 }
 
 fn rgb(c: [f32; 3], k: f32) -> RGBColor {
@@ -549,6 +756,64 @@ pub fn run(config: &Config, audio: &Path, out: &Path, fps: f64, only: Option<&st
             m.static_outside_bd,
             m.looks_used,
             m.distinct_looks
+        )?;
+    }
+    writeln!(
+        md,
+        "\n## Density, contrast and colour (Phase 14E)\n\n\
+         lit = mean fixtures with dimmer × master ≥ {LIT} per analyser section (– = section absent). \
+         pre→drop = rig light in the 2 s after a drop / the half bar before it (drops as the analyser reports them: DropStart / SubReturn). \
+         drop/mean = light of drop frames / track mean. hues = distinct lit hues (30° bins) per 16 bars. \
+         sat = mean saturation of lit fixtures. activity = mean Σ dimmer × (1 + rad/s).\n"
+    )?;
+    writeln!(
+        md,
+        "| track | lit intro | lit groove | lit build | lit drop | lit breakdown | lit outro | lit mean | pre→drop | drop/mean | hues/16 bars | sat | activity |"
+    )?;
+    writeln!(
+        md,
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+    )?;
+    let f2 = |x: f64| {
+        if x.is_finite() {
+            format!("{x:.2}")
+        } else {
+            "–".to_owned()
+        }
+    };
+    for m in &ms {
+        let l = &m.lit_per_section;
+        writeln!(
+            md,
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            m.name,
+            f2(l[Section::Intro as usize]),
+            f2(l[Section::Groove as usize]),
+            f2(l[Section::BuildUp as usize]),
+            f2(l[Section::Drop as usize]),
+            f2(l[Section::Breakdown as usize]),
+            f2(l[Section::Outro as usize]),
+            f2(m.lit_mean),
+            f2(m.drop_contrast),
+            f2(m.drop_vs_mean),
+            f2(m.hues_per_16),
+            f2(m.saturation),
+            f2(m.activity),
+        )?;
+    }
+    let act = |pat: &str| {
+        let v: Vec<f64> = ms
+            .iter()
+            .filter(|m| m.name.contains(pat))
+            .map(|m| m.activity)
+            .collect();
+        (!v.is_empty()).then(|| mean(&v))
+    };
+    if let (Some(h), Some(d)) = (act("Halcyon"), act("C&S")) {
+        writeln!(
+            md,
+            "\nHalcyon / dnb (C&S) activity ratio: **{:.2}** (Halcyon {h:.2}, dnb {d:.2})",
+            h / d.max(1e-9)
         )?;
     }
     std::fs::write(out.join("summary.md"), &md)?;

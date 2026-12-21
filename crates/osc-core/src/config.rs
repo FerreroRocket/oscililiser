@@ -1220,6 +1220,93 @@ pub struct ShowConfig {
     pub edge_intensity: f32,
     /// Phase 14B: the lighting desk's tunables (`[show.desk]`).
     pub desk: DeskConfig,
+    /// Phase 14E: each built-in palette's show colours (`[show.colors.<palette>]`).
+    pub colors: ShowPalettes,
+}
+
+/// Phase 14E: the light show's colours for one built-in palette: per fixture group, 1–4 saturated colours
+/// that the desk alternates and chases through (changing on look changes and phrase boundaries).
+/// Linear RGB. A custom colour preset's element colours override these (Lasers / SplitLaser → lasers,
+/// SpotBeam / Spotlight → heads, Accent → washes).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShowColorSet {
+    /// Laser colours (floor and truss lasers).
+    pub lasers: Vec<[f32; 3]>,
+    /// Moving-head colours.
+    pub heads: Vec<[f32; 3]>,
+    /// Wash and uplight colours (deep washes).
+    pub washes: Vec<[f32; 3]>,
+}
+
+impl Default for ShowColorSet {
+    fn default() -> Self {
+        ShowPalettes::default().phosphor_green
+    }
+}
+
+/// `[show.colors]`: Phase 14E show colours per built-in palette.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShowPalettes {
+    /// `[show.colors.phosphor_green]`
+    pub phosphor_green: ShowColorSet,
+    /// `[show.colors.amber]`
+    pub amber: ShowColorSet,
+    /// `[show.colors.prodigy]`
+    pub prodigy: ShowColorSet,
+    /// `[show.colors.mono_white]`
+    pub mono_white: ShowColorSet,
+}
+
+impl ShowPalettes {
+    /// The show colours of one palette.
+    pub fn get(&self, p: Palette) -> &ShowColorSet {
+        match p {
+            Palette::PhosphorGreen => &self.phosphor_green,
+            Palette::Amber => &self.amber,
+            Palette::Prodigy => &self.prodigy,
+            Palette::MonoWhite => &self.mono_white,
+        }
+    }
+}
+
+impl Default for ShowPalettes {
+    fn default() -> Self {
+        let set = |l: &[[f32; 3]], h: &[[f32; 3]], w: &[[f32; 3]]| ShowColorSet {
+            lasers: l.to_vec(),
+            heads: h.to_vec(),
+            washes: w.to_vec(),
+        };
+        // Keep in step with config/default.toml.
+        ShowPalettes {
+            phosphor_green: set(
+                &[[0.02, 1.0, 0.06], [0.0, 0.9, 0.55], [0.06, 0.3, 1.0]],
+                &[[0.85, 0.95, 1.0], [0.0, 0.75, 1.0], [1.0, 0.04, 0.55]],
+                &[[0.0, 0.2, 1.0], [0.0, 0.85, 0.2], [0.3, 0.0, 1.0]],
+            ),
+            amber: set(
+                &[[1.0, 0.02, 0.0], [1.0, 0.3, 0.0], [0.02, 1.0, 0.05]],
+                &[[1.0, 0.5, 0.06], [1.0, 0.88, 0.65], [1.0, 0.08, 0.02]],
+                &[[1.0, 0.1, 0.0], [0.75, 0.0, 0.12], [1.0, 0.35, 0.0]],
+            ),
+            prodigy: set(
+                &[[0.02, 1.0, 0.04], [1.0, 0.0, 0.03], [0.08, 0.2, 1.0]],
+                &[
+                    [1.0, 0.0, 0.6],
+                    [0.0, 0.8, 1.0],
+                    [0.95, 0.95, 1.0],
+                    [1.0, 0.42, 0.0],
+                ],
+                &[[0.45, 0.0, 1.0], [1.0, 0.0, 0.12], [0.0, 0.18, 1.0]],
+            ),
+            mono_white: set(
+                &[[0.9, 0.95, 1.0], [0.25, 0.5, 1.0]],
+                &[[1.0, 1.0, 1.0], [0.7, 0.82, 1.0]],
+                &[[0.15, 0.3, 1.0], [0.55, 0.65, 1.0]],
+            ),
+        }
+    }
 }
 
 /// `[show.desk]`: Phase 14B lighting-desk tunables (physics, modulators, pushes, choreography).
@@ -1288,6 +1375,33 @@ pub struct DeskConfig {
     pub tint_hold_ms: f32,
     /// Tempo used for the internal clock when the beat clock is not locked. BPM.
     pub free_bpm: f32,
+    /// Phase 14E density budget: how hard the show is driven (0..1) per section, in `Section` order
+    /// (intro, groove, breakdown, build-up, drop, outro), before loudness, tension and calm.
+    pub section_drive: [f32; 6],
+    /// Drive added at full loudness (intro, groove, breakdown, outro).
+    pub loud_drive: f32,
+    /// Drive added at full tension (build-ups, or any non-drop section while the tension is high).
+    pub tension_drive: f32,
+    /// Calm music (high flow, low harshness, few onset streams, moderate tempo) cuts the drive by this
+    /// much at full calm (and slows the motion), 0..1.
+    pub calm_cut: f32,
+    /// Budget curve: (drive, share of the rig lit) points, piecewise linear. Fixtures outside the budget
+    /// are dark (no idle glow).
+    pub budget_curve: Vec<[f32; 2]>,
+    /// Fewest fixtures kept lit (the ambient ones), 0..4.
+    pub budget_min: f32,
+    /// After a drop or a sub return the full rig is up for this many bars.
+    pub surge_bars: f32,
+    /// Pre-drop dip: the rig pulls down at the end of a building bar once the tension reaches this, 0..1.
+    pub dip_tension: f32,
+    /// Pre-drop dip: how many beats before the downbeat the rig pulls down.
+    pub dip_beats: f32,
+    /// Pre-drop dip depth (1 = blackout), 0..1.
+    pub dip_depth: f32,
+    /// Show colours step to the next colour every this many bars (and on every look change).
+    pub color_phrase_bars: u32,
+    /// Wash and uplight level (washes light large areas: keep them deep and low), 0..1.
+    pub wash_level: f32,
 }
 
 impl Default for DeskConfig {
@@ -1310,7 +1424,7 @@ impl Default for DeskConfig {
             push_decay_ms: 140.0,
             shake_rad: 0.035,
             twitch_rad: 0.06,
-            rays_per_stream: 6.0,
+            rays_per_stream: 4.5,
             min_rays: 3.0,
             converge_beats: 1.0,
             fanout_beats: 3.0,
@@ -1324,6 +1438,18 @@ impl Default for DeskConfig {
             wash_background_mix: 0.25,
             tint_hold_ms: 180.0,
             free_bpm: 120.0,
+            section_drive: [0.08, 0.45, 0.04, 0.3, 0.72, 0.08],
+            loud_drive: 0.2,
+            tension_drive: 0.55,
+            calm_cut: 0.55,
+            budget_curve: vec![[0.0, 0.07], [0.3, 0.22], [0.7, 0.55], [1.0, 1.0]],
+            budget_min: 1.0,
+            surge_bars: 4.0,
+            dip_tension: 0.4,
+            dip_beats: 2.0,
+            dip_depth: 0.97,
+            color_phrase_bars: 8,
+            wash_level: 0.55,
         }
     }
 }
@@ -1339,6 +1465,7 @@ impl Default for ShowConfig {
             fog: 0.35,
             edge_intensity: 0.45,
             desk: DeskConfig::default(),
+            colors: ShowPalettes::default(),
         }
     }
 }
@@ -1665,9 +1792,53 @@ impl Config {
             ("edge_bias", d.edge_bias, 0.0, 1.0),
             ("wash_background_mix", d.wash_background_mix, 0.0, 1.0),
             ("free_bpm", d.free_bpm, 30.0, 300.0),
+            ("loud_drive", d.loud_drive, 0.0, 1.0),
+            ("tension_drive", d.tension_drive, 0.0, 1.0),
+            ("calm_cut", d.calm_cut, 0.0, 1.0),
+            ("budget_min", d.budget_min, 0.0, 4.0),
+            ("surge_bars", d.surge_bars, 0.0, 32.0),
+            ("dip_tension", d.dip_tension, 0.0, 1.0),
+            ("dip_beats", d.dip_beats, 0.0, 4.0),
+            ("dip_depth", d.dip_depth, 0.0, 1.0),
+            ("wash_level", d.wash_level, 0.0, 1.0),
         ] {
             if !(lo..=hi).contains(&x) {
                 errs.push(format!("show.desk.{name} must be in {lo}..={hi}"));
+            }
+        }
+        if d.section_drive.iter().any(|x| !(0.0..=1.0).contains(x)) {
+            errs.push("show.desk.section_drive values must be in 0..=1".into());
+        }
+        if d.budget_curve.is_empty()
+            || d.budget_curve
+                .iter()
+                .any(|p| !(0.0..=1.0).contains(&p[0]) || !(0.0..=1.0).contains(&p[1]))
+            || d.budget_curve.windows(2).any(|w| w[1][0] < w[0][0])
+        {
+            errs.push(
+                "show.desk.budget_curve must be (drive, share) points in 0..=1, drive ascending"
+                    .into(),
+            );
+        }
+        if d.color_phrase_bars == 0 {
+            errs.push("show.desk.color_phrase_bars must be ≥ 1".into());
+        }
+        for (name, set) in [
+            ("phosphor_green", &sh.colors.phosphor_green),
+            ("amber", &sh.colors.amber),
+            ("prodigy", &sh.colors.prodigy),
+            ("mono_white", &sh.colors.mono_white),
+        ] {
+            for (g, v) in [
+                ("lasers", &set.lasers),
+                ("heads", &set.heads),
+                ("washes", &set.washes),
+            ] {
+                if v.len() > 4 || v.iter().flatten().any(|x| !(0.0..=16.0).contains(x)) {
+                    errs.push(format!(
+                        "show.colors.{name}.{g}: at most 4 colours, components in 0..=16"
+                    ));
+                }
             }
         }
         if d.look_min_bars == 0 || d.look_min_bars > d.look_max_bars {

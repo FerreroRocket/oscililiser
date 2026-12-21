@@ -11,6 +11,14 @@ fn cfg() -> Config {
     toml::from_str(osc_core::config::DEFAULT_TOML).expect("default config parses")
 }
 
+/// The default config with the density budget wide open (every fixture lit): for tests of pushes and
+/// mappings that are not about density.
+fn cfg_full() -> Config {
+    let mut c = cfg();
+    c.show.desk.budget_curve = vec![[0.0, 1.0], [1.0, 1.0]];
+    c
+}
+
 fn colors() -> SceneColors {
     SceneColors::from_palette(&PaletteColors::default())
 }
@@ -232,7 +240,7 @@ fn corr(x: &[f32], y: &[f32]) -> f32 {
 
 #[test]
 fn snare_hits_head_dimmers_within_one_frame() {
-    let c = cfg();
+    let c = cfg_full();
     let mut d = Desk::new(&c, 16.0 / 9.0);
     let quiet = |t| state(t, 0.0, 0.0, Section::Groove);
     let mut last = RigState::default();
@@ -253,14 +261,19 @@ fn snare_hits_head_dimmers_within_one_frame() {
     let t2 = 301.0 / FPS;
     let after = d.update(t2, &quiet(t2), &[], &colors(), false);
     let peak = head_max(&hit);
-    assert!(peak >= c.show.desk.snare_push * 0.85, "{before} -> {peak}");
+    // (Phase 14E: pushes are softened by up to 40 % in calm music.)
+    let soft = 1.0 - 0.4 * d.status().calm;
+    assert!(
+        peak >= c.show.desk.snare_push * 0.85 * soft,
+        "{before} -> {peak}"
+    );
     assert!(peak > before + 0.3);
     assert!(head_max(&after) <= peak, "the peak is on the hit frame");
 }
 
 #[test]
 fn pattern_hit_slot_lights_the_same_fixture() {
-    let mut d = Desk::new(&cfg(), 16.0 / 9.0);
+    let mut d = Desk::new(&cfg_full(), 16.0 / 9.0);
     let spb = 60.0 / f64::from(BPM);
     let bar = 4.0 * spb;
     let mut chosen = Vec::new();
@@ -621,4 +634,313 @@ fn fuzz_never_nan() {
             }
         }
     }
+}
+
+// ------------------------------------------------------------------------------------------ Phase 14E
+
+fn lit(r: &RigState) -> Vec<&Fixture> {
+    r.fixtures[..usize::from(r.count)]
+        .iter()
+        .filter(|f| f.intensity >= 0.05)
+        .collect()
+}
+
+/// HSV hue (degrees) and saturation.
+fn hue_sat(c: [f32; 3]) -> (f32, f32) {
+    let mx = c[0].max(c[1]).max(c[2]);
+    let mn = c[0].min(c[1]).min(c[2]);
+    if mx <= 1e-6 || mx - mn <= 1e-6 {
+        return (0.0, 0.0);
+    }
+    let d = mx - mn;
+    let h = if mx == c[0] {
+        60.0 * ((c[1] - c[2]) / d).rem_euclid(6.0)
+    } else if mx == c[1] {
+        60.0 * ((c[2] - c[0]) / d + 2.0)
+    } else {
+        60.0 * ((c[0] - c[1]) / d + 4.0)
+    };
+    (h, d / mx)
+}
+
+/// A state with the character knobs set (flow, harshness, jitter, tension) at this tempo.
+fn character(
+    t: f64,
+    bpm: f32,
+    section: Section,
+    flow: f32,
+    harsh: f32,
+    jitter: f32,
+    tension: f32,
+) -> MusicState {
+    let beat = t * f64::from(bpm) / 60.0;
+    let mut s = state(t, 0.6, 0.6, section);
+    s.tempo_bpm = bpm;
+    s.beat_phase = beat.fract() as f32;
+    s.bar_phase = (beat / 4.0).fract() as f32;
+    s.flow = e(flow);
+    s.harshness = e(harsh);
+    s.jitter = e(jitter);
+    s.tension = e(tension);
+    s
+}
+
+/// Mean lit count over `secs` (after a 4 s settle) for a desk driven by this state and the groove events
+/// (or none).
+fn mean_lit(c: &Config, secs: f64, events: bool, mk: impl Fn(f64) -> MusicState) -> f32 {
+    let mut d = Desk::new(c, 16.0 / 9.0);
+    let n = ((4.0 + secs) * FPS) as u64;
+    let mut sum = 0.0;
+    let mut k = 0.0;
+    for i in 0..n {
+        let t = i as f64 / FPS;
+        let evs = if events { groove_events(i) } else { vec![] };
+        let r = d.update(t, &mk(t), &evs, &colors(), false);
+        if t >= 4.0 {
+            sum += lit(&r).len() as f32;
+            k += 1.0;
+        }
+    }
+    sum / k
+}
+
+#[test]
+fn a_synthetic_drop_is_colourful_and_saturated() {
+    // 16 bars of drop with the default (phosphor green) palette: the old show was one pale yellow-green.
+    let c = cfg();
+    let mut d = Desk::new(&c, 16.0 / 9.0);
+    let spb = 60.0 / f64::from(BPM);
+    let n = (16.0 * 4.0 * spb * FPS) as u64;
+    let mut bins = [false; 12];
+    let (mut sat, mut w) = (0.0, 0.0);
+    for i in 0..n {
+        let t = i as f64 / FPS;
+        let mut evs = groove_events(i);
+        if i == 30 {
+            evs.push(ev(EventKind::DropStart, t));
+        }
+        let r = d.update(
+            t,
+            &state(t, 0.7, 0.8, Section::Drop),
+            &evs,
+            &colors(),
+            false,
+        );
+        for f in lit(&r) {
+            let (h, s) = hue_sat(f.color);
+            sat += s * f.intensity;
+            w += f.intensity;
+            if s >= 0.25 {
+                bins[((h / 30.0) as usize).min(11)] = true;
+            }
+        }
+    }
+    let hues = bins.iter().filter(|b| **b).count();
+    assert!(hues >= 4, "distinct hues lit in a 16-bar drop: {hues}");
+    assert!(
+        sat / w >= 0.6,
+        "mean saturation of lit fixtures {}",
+        sat / w
+    );
+}
+
+#[test]
+fn custom_preset_slots_override_the_show_colours() {
+    let mut c = cfg();
+    let preset = osc_core::ColorPreset {
+        elements: osc_core::color::ElementColors {
+            lasers: Some(osc_core::Color::Linear([1.0, 0.0, 0.0])),
+            spot_beam: Some(osc_core::Color::Linear([0.0, 0.0, 1.0])),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    c.color.presets.insert("red_lasers".into(), preset);
+    c.color.preset = "red_lasers".into();
+    let mut d = Desk::new(&c, 16.0 / 9.0);
+    let mut sc = colors();
+    sc.elements[ElementSlot::Lasers as usize] = [1.0, 0.0, 0.0];
+    sc.elements[ElementSlot::SpotBeam as usize] = [0.0, 0.0, 1.0];
+    let mut r = RigState::default();
+    for i in 0..120u64 {
+        let t = i as f64 / FPS;
+        r = d.update(t, &state(t, 0.5, 0.5, Section::Groove), &[], &sc, false);
+    }
+    for f in &r.fixtures[..usize::from(r.count)] {
+        match f.kind {
+            // Both laser groups take the one overridden laser slot.
+            FixtureKind::Laser => assert!(
+                f.color[0] > 0.5 && f.color[1] < 0.05 && f.color[2] < 0.05,
+                "{:?}",
+                f.color
+            ),
+            // Heads take the overridden SpotBeam (Spotlight isn't set, so all heads).
+            FixtureKind::MovingHead => {
+                assert!(f.color[2] > 0.5 && f.color[0] < 0.05, "{:?}", f.color)
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn the_budget_lights_fewer_fixtures_in_a_breakdown_than_in_a_drop() {
+    let c = cfg();
+    let n = build_layout(c.show.layout, 16.0 / 9.0).len() as f32;
+    let bd = mean_lit(&c, 8.0, true, |t| state(t, 0.5, 0.2, Section::Breakdown));
+    let intro = mean_lit(&c, 8.0, false, |t| state(t, 0.4, 0.2, Section::Intro));
+    let mut drop = 0.0;
+    {
+        let mut d = Desk::new(&c, 16.0 / 9.0);
+        let mut k = 0.0;
+        for i in 0..(6.0 * FPS) as u64 {
+            let t = i as f64 / FPS;
+            let mut evs = groove_events(i);
+            if i == 10 {
+                evs.push(ev(EventKind::DropStart, t));
+            }
+            let r = d.update(
+                t,
+                &state(t, 0.7, 0.8, Section::Drop),
+                &evs,
+                &colors(),
+                false,
+            );
+            if t > 1.0 && t < 4.0 {
+                drop += lit(&r).len() as f32;
+                k += 1.0;
+            }
+        }
+        drop /= k;
+    }
+    assert!((1.0..=4.0).contains(&bd), "breakdown lit {bd}");
+    assert!((1.0..=4.0).contains(&intro), "intro lit {intro}");
+    assert!(drop >= 0.9 * n, "the drop is the full rig: {drop} of {n}");
+}
+
+#[test]
+fn dark_fixtures_are_off_not_idling() {
+    let c = cfg();
+    let mut d = Desk::new(&c, 16.0 / 9.0);
+    let mut r = RigState::default();
+    for i in 0..(6.0 * FPS) as u64 {
+        let t = i as f64 / FPS;
+        r = d.update(
+            t,
+            &state(t, 0.4, 0.2, Section::Intro),
+            &groove_events(i),
+            &colors(),
+            false,
+        );
+    }
+    let on = r.fixtures[..usize::from(r.count)]
+        .iter()
+        .filter(|f| f.intensity > 0.0)
+        .count();
+    assert!(on <= 4, "{on} fixtures glowing in an intro");
+    assert!(on >= 1, "an ambient fixture stays on");
+}
+
+#[test]
+fn calm_music_gets_fewer_and_slower_lights_than_busy_music() {
+    let c = cfg();
+    // Halcyon-like: high flow, low harshness, little jitter, 130 BPM, no onset streams.
+    let calm = |t| character(t, 130.0, Section::Groove, 0.9, 0.05, 0.05, 0.0);
+    // DnB-like: low flow, harsh, jittery, 174 BPM, a full groove of events.
+    let busy = |t| character(t, 174.0, Section::Groove, 0.2, 0.7, 0.7, 0.0);
+    let lc = mean_lit(&c, 10.0, false, calm);
+    let lb = mean_lit(&c, 10.0, true, busy);
+    assert!(lc + 2.0 <= lb, "calm {lc} vs busy {lb} lit");
+    // And slower: mean head angular speed.
+    let speed = |mk: &dyn Fn(f64) -> MusicState, events: bool| {
+        let mut d = Desk::new(&c, 16.0 / 9.0);
+        let mut prev: Option<RigState> = None;
+        let mut sum = 0.0;
+        for i in 0..(12.0 * FPS) as u64 {
+            let t = i as f64 / FPS;
+            let evs = if events { groove_events(i) } else { vec![] };
+            let r = d.update(t, &mk(t), &evs, &colors(), false);
+            if let (Some(p), true) = (&prev, t > 2.0) {
+                for (a, b) in p
+                    .fixtures
+                    .iter()
+                    .zip(&r.fixtures)
+                    .take(usize::from(r.count))
+                {
+                    if a.kind == FixtureKind::MovingHead {
+                        sum += angle(a.direction, b.direction);
+                    }
+                }
+            }
+            prev = Some(r);
+        }
+        sum
+    };
+    let (sc, sb) = (speed(&calm, false), speed(&busy, true));
+    assert!(sc < 0.8 * sb, "head motion calm {sc} vs busy {sb}");
+}
+
+#[test]
+fn the_rig_dips_before_the_drop_and_explodes_on_it() {
+    let c = cfg();
+    let mut d = Desk::new(&c, 16.0 / 9.0);
+    let spb = 60.0 / f64::from(BPM);
+    let bar = 4.0 * spb;
+    let total = |r: &RigState| -> f32 {
+        r.fixtures[..usize::from(r.count)]
+            .iter()
+            .map(|f| f.intensity)
+            .sum()
+    };
+    // 8 bars of build-up with rising tension, then a drop on the downbeat of bar 8.
+    let drop_t = 8.0 * bar;
+    let (mut mid, mut nm) = (0.0, 0.0);
+    let (mut pre, mut np) = (0.0, 0.0);
+    let (mut post, mut nq) = (0.0, 0.0);
+    for i in 0..((drop_t + 2.0 * bar) * FPS) as u64 {
+        let t = i as f64 / FPS;
+        let tension = (0.3 + 0.6 * t / drop_t).min(0.95) as f32;
+        let (sec, evs) = if t < drop_t {
+            (Section::BuildUp, groove_events(i))
+        } else {
+            let mut v = groove_events(i);
+            if t - 1.0 / FPS < drop_t {
+                v.push(ev(EventKind::DropStart, t));
+            }
+            (Section::Drop, v)
+        };
+        let s = character(t, BPM, sec, 0.3, 0.4, 0.3, tension);
+        let r = d.update(t, &s, &evs, &colors(), false);
+        let x = total(&r);
+        let to_drop = drop_t - t;
+        if (6.0 * bar..6.5 * bar).contains(&t) {
+            mid += x;
+            nm += 1.0;
+        }
+        if to_drop > 0.0 && to_drop < spb * 0.5 {
+            pre += x;
+            np += 1.0;
+        }
+        if (drop_t + 0.05..drop_t + bar).contains(&t) {
+            post += x;
+            nq += 1.0;
+        }
+    }
+    let (mid, pre, post) = (mid / nm, pre / np, post / nq);
+    assert!(
+        pre < 0.25 * mid,
+        "the rig pulls down before the drop: {pre} vs {mid}"
+    );
+    assert!(post > 1.3 * mid, "and explodes on it: {post} vs {mid}");
+}
+
+#[test]
+fn budget_curve_interpolates() {
+    let c = [[0.0, 0.1], [0.5, 0.3], [1.0, 1.0]];
+    assert!((budget_share(&c, 0.0) - 0.1).abs() < 1e-6);
+    assert!((budget_share(&c, 0.25) - 0.2).abs() < 1e-6);
+    assert!((budget_share(&c, 0.75) - 0.65).abs() < 1e-6);
+    assert!((budget_share(&c, 1.0) - 1.0).abs() < 1e-6);
+    assert!((budget_share(&c, f32::NAN) - 0.1).abs() < 1e-6);
+    assert!((budget_share(&[], 0.4) - 0.4).abs() < 1e-6);
 }
