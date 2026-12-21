@@ -1,16 +1,16 @@
 # Handoff: read this first
 
-Updated 2026-12-21, after the v0.3.0 release.
+Updated 2026-12-21, after the v0.3.1 release.
 
 ## Where things stand
-- **Latest release:** v0.3.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.3.0
+- **Latest release:** v0.3.1 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.3.1
   - It has a portable zip and an Inno Setup installer, built from the `release` branch.
   - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets).
 - **`main` is current.** On 2026-12-21 all phase PRs (#3–#18) were merged by fast-forwarding `main`. Start new work from `main`:
   one branch and one PR (base `main`) per phase.
 - **Licence:** GPL-3.0 (the user's choice). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
-- **Version:** root `Cargo.toml` is at 0.3.0. Bump it for the next release.
+- **Version:** root `Cargo.toml` is at 0.3.1. Bump it for the next release.
 
 ## What the app does now (brief)
 Live WASAPI loopback goes to analysis: tempo/beat PLL, sections, drops, onsets, sweeps, motifs and impacts. The Director turns
