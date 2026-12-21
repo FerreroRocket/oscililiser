@@ -713,7 +713,10 @@ mod tests {
         // The group names are searchable.
         let sc = m.schema();
         let hits = filter(sc, "physics");
-        assert!(hits.iter().any(|&i| sc[i].path == "show.desk.head_damping"));
+        assert!(
+            hits.iter()
+                .any(|&i| sc[i].path == "show.desk.head_max_speed")
+        );
         assert!(hits.iter().all(|&i| sc[i].section == DESK_SECTION));
         let hits = filter(sc, "choreography");
         assert!(hits.iter().any(|&i| sc[i].path == "show.desk.memory"));

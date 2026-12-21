@@ -434,31 +434,26 @@ energy = 1.0                   # overall light level, 0..1.5
 fog = 0.35                     # haze density, 0..1
 edge_intensity = 0.45          # light-show level in edge mode, 0..1 (toned down so the desktop shows through)
 
-[show.desk]                    # Phase 14B: the lighting desk (physics, modulators, event pushes, choreography)
-head_freq_hz = 1.4             # moving-head pan/tilt spring natural frequency, Hz
-head_damping = 0.78            # spring damping ratio (1 = critically damped; < 1 overshoots a touch, like real heads)
-head_max_speed = 4.5           # moving-head max angular speed, rad/s
-head_max_accel = 40.0          # moving-head max angular acceleration, rad/s²
-galvo_hz = 7.0                 # laser pattern (spread, rotation, count) smoothing, Hz
-dimmer_attack_ms = 6.0         # dimmer attack, ms
-dimmer_release_ms = 160.0      # dimmer release for heads and lasers, ms
-wash_release_ms = 650.0        # dimmer release for washes, ms
-idle_motion = 0.15             # motion that never stops, even in quiet passages (fraction of full), 0..1
-idle_level = 0.12              # lowest dimmer of a lit fixture in a quiet passage, 0..1
-kick_push = 0.65               # kick: floor-laser dimmer push, 0..1
-tunnel_kick = 0.22             # kick: tunnel-radius kick, rad
-snare_push = 0.9               # snare/clap: head dimmer hit, 0..1
-hat_twinkle = 0.35             # hats: laser twinkle depth, 0..1
-push_decay_ms = 140.0          # event pushes decay with this time constant, ms
-shake_rad = 0.035              # harshness: aim shake at full harshness, rad
-twitch_rad = 0.06              # jitter: small fast twitches at full jitter, rad
-rays_per_stream = 4.5          # laser fan rays per active onset stream (kick, snare, hat, other)
-min_rays = 3.0                 # fewest rays in a fan
-converge_beats = 1.0           # impact (sub return): beams converge for this many beats…
+[show.desk]                    # Phase 14B/14F: the lighting desk (moves, hits, choreography). Lights are dark unless the music lights them.
+head_max_speed = 9.0           # moving-head max angular speed: a move is stretched so it never goes faster, rad/s
+move_beats = 0.25              # a head's move between presets takes this many beats, then it holds still
+galvo_move_beats = 0.125       # a laser beam's move (converge, split, cross, scan) takes this many beats
+galvo_hz = 7.0                 # laser tunnel opening smoothing, Hz
+ripple_beats = 0.0625          # ripple moves: each head / beam starts this many beats after its neighbour
+hold_beats = 0.25              # a laser stays lit this many beats after its move lands, then decays to black
+dimmer_attack_ms = 6.0         # sustained holds (single beam, wash accent, laser moves) fade in this fast, ms
+dimmer_release_ms = 160.0      # …and out this fast, ms
+wash_release_ms = 650.0        # a wash's bump (crash, drop hit) decays over this, ms
+kick_push = 0.65               # kick: bump level of the fixtures a kick lights, 0..1
+tunnel_kick = 0.22             # kick: the tunnel opens by this much more, rad
+tunnel_spread = 0.4            # the tunnel cone opens by this much at full bass, rad
+snare_push = 0.9               # snare/clap: bump level of the fixtures a snare lights, 0..1
+push_decay_ms = 80.0           # a bump (snap on) decays to black with this time constant, ms
+converge_beats = 1.0           # impact (sub return, drop): heads and beams converge for this many beats…
 fanout_beats = 3.0             # …then fan out over this many
 puff_decay_s = 2.5             # drop haze puff decay, s
 look_min_bars = 8              # a look lasts at least this many bars…
-look_max_bars = 16             # …and at most this many (shorter when the track is more novel)
+look_max_bars = 12             # …and at most this many (shorter when the track is more novel)
 memory = 6                     # recent looks remembered by the anti-repetition memory
 section_hold_bars = 2          # a section change waits until the current look has held this many bars
 drop_hold_bars = 8             # a drop look holds at least this many bars (a re-drop inside only puffs the haze)
@@ -466,14 +461,14 @@ edge_bias = 0.6                # edge mode: steer beams out towards the screen e
 wash_background_mix = 0.25     # washes take this much of the background colour (rest: accent), 0..1
 tint_hold_ms = 180.0           # sound-rule tints on pushed fixtures hold this long, then fade, ms
 free_bpm = 120.0               # internal clock tempo when the beat clock isn't locked, BPM
-# Phase 14E density budget: drive (0..1) → how much of the rig is lit. Dark fixtures are off, not idling.
+# Phase 14E density budget: drive (0..1) → how much of the rig one hit may light (14F: a cap, not a level).
 section_drive = [0.08, 0.45, 0.04, 0.3, 0.72, 0.08]  # drive per section: intro, groove, breakdown, build-up, drop (after the surge), outro
 loud_drive = 0.2               # drive added at full loudness (not in drops and builds)
 tension_drive = 0.55           # drive added at full tension (build-ups, or rising tension anywhere but a drop)
 calm_cut = 0.55                # calm, flowing music (flow high, harshness low, few streams) cuts the drive and the speed by this, 0..1
-budget_curve = [[0.0, 0.07], [0.3, 0.22], [0.7, 0.55], [1.0, 1.0]]  # (drive, share of the rig lit) points
-budget_min = 1.0               # fixtures always lit (the ambient ones), 0..4
-surge_bars = 4.0               # after a drop or sub return the full rig is up for this many bars
+budget_curve = [[0.0, 0.07], [0.3, 0.22], [0.7, 0.55], [1.0, 1.0]]  # (drive, share of the rig one hit may light) points
+budget_min = 1.0               # one hit may always light at least this many fixtures, 1..4
+surge_bars = 4.0               # after a drop or sub return: full-rig hits on downbeats and backbeats for this many bars
 dip_tension = 0.4              # pre-drop dip: at this tension the rig pulls down before each downbeat…
 dip_beats = 2.0                # …this many beats before it…
 dip_depth = 0.97               # …this deep (1 = blackout), then explodes on the drop

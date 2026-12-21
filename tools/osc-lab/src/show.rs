@@ -35,12 +35,14 @@ use std::path::{Path, PathBuf};
 const ASPECT: f32 = 16.0 / 9.0;
 /// A fixture counts as lit from this dimmer (× master) up.
 const LIT: f32 = 0.05;
+/// Phase 14F: a fixture counts as lit above this (× master) for lit counts and duty cycles.
+const LIT_F: f32 = 0.1;
 
 /// One frame's record.
 struct Frame {
     t: f64,
     rig: RigState,
-    look: [u8; 10],
+    look: Vec<f32>,
     bar: i64,
     section: Section,
     mids: f32,
@@ -82,6 +84,23 @@ struct Metrics {
     saturation: f64,
     /// Mean Σ intensity × (1 + angular speed, rad/s).
     activity: f64,
+    /// Phase 14F: mean / p90 count of fixtures lit above [`LIT_F`] per analyser section.
+    lit_f: [(f64, f64); 6],
+    /// Phase 14F: (mean, max) duty cycle over the fixtures (share of frames each is lit above [`LIT_F`]),
+    /// and the mean per kind (heads, lasers, washes).
+    duty: (f64, f64, [f64; 3]),
+    /// Phase 14F: high-frequency (> ~4 Hz) angular velocity of the aims, rad/s: (median, RMS) over all
+    /// fixture-frames, and the share of fixture-frames where it exceeds 0.1 rad/s (moves and wobble).
+    wobble: (f64, f64, f64),
+    /// Phase 14F: mean correlation of angular speed between fixtures of the same group.
+    coordination: f64,
+    /// Phase 14F: share of 2-bar windows in which nothing changed at all.
+    frozen_2bar: f64,
+    /// Phase 14F: share of laser beam moves that are converge / separate / split / chase (NaN if the desk
+    /// doesn't report them).
+    beam_share: f64,
+    /// Phase 14F: laser beam moves per bar.
+    beam_moves_per_bar: f64,
 }
 
 fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metrics> {
@@ -156,7 +175,7 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
         frames.push(Frame {
             t,
             rig,
-            look: st.look.code(),
+            look: st.look.descriptor(),
             bar: st.bar,
             section: st.section,
             mids: (b(Band::LowMid).fast + b(Band::Mid).fast + b(Band::HighMid).fast) / 3.0,
@@ -200,6 +219,14 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
 
     let mut m = metrics(name, &frames, &groups, looks_used, dur);
     density_metrics(&mut m, &frames, &drops, f64::from(bpm), fps);
+    motion_metrics(&mut m, &frames, &groups, fps);
+    let st = director.desk_status();
+    let total: u32 = st.beam_moves.iter().sum();
+    if total > 0 {
+        let good: u32 = st.beam_moves[..4].iter().sum();
+        m.beam_share = f64::from(good) / f64::from(total);
+        m.beam_moves_per_bar = f64::from(total) / (st.bar.max(1) as f64);
+    }
     Ok(m)
 }
 
@@ -326,11 +353,7 @@ fn metrics(name: String, frames: &[Frame], groups: &[Group], looks_used: u32, du
         let wi = f.bar.div_euclid(16);
         let mut d: Vec<f64> = Vec::new();
         // look one-hot (from the code)
-        for (field, n) in f.look.iter().zip([6usize, 6, 5, 5, 4, 3, 4, 2, 2, 4]) {
-            for k in 0..n {
-                d.push(if usize::from(*field) == k { 1.0 } else { 0.0 });
-            }
-        }
+        d.extend(f.look.iter().map(|x| f64::from(*x)));
         for fx in &f.rig.fixtures[..nfix] {
             d.push(f64::from(fx.intensity));
             d.extend(fx.direction.iter().map(|x| f64::from(*x)));
@@ -392,7 +415,10 @@ fn metrics(name: String, frames: &[Frame], groups: &[Group], looks_used: u32, du
             st_out += usize::from(still);
         }
     }
-    let mut distinct: Vec<[u8; 10]> = frames.iter().map(|f| f.look).collect();
+    let mut distinct: Vec<Vec<u32>> = frames
+        .iter()
+        .map(|f| f.look.iter().map(|x| x.to_bits()).collect())
+        .collect();
     distinct.sort();
     distinct.dedup();
     Metrics {
@@ -418,6 +444,13 @@ fn metrics(name: String, frames: &[Frame], groups: &[Group], looks_used: u32, du
         hues_per_16: f64::NAN,
         saturation: f64::NAN,
         activity: f64::NAN,
+        lit_f: [(f64::NAN, f64::NAN); 6],
+        duty: (f64::NAN, f64::NAN, [f64::NAN; 3]),
+        wobble: (f64::NAN, f64::NAN, f64::NAN),
+        coordination: f64::NAN,
+        frozen_2bar: f64::NAN,
+        beam_share: f64::NAN,
+        beam_moves_per_bar: f64::NAN,
     }
 }
 
@@ -571,6 +604,153 @@ fn density_metrics(m: &mut Metrics, frames: &[Frame], drops: &[f64], bpm: f64, f
         })
         .collect();
     m.activity = mean(&act);
+}
+
+fn quantile(v: &mut [f64], q: f64) -> f64 {
+    if v.is_empty() {
+        return f64::NAN;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    v[((v.len() - 1) as f64 * q).round() as usize]
+}
+
+/// Phase 14F: lit counts (mean, p90) per section, duty cycles, wobble, coordination, frozen 2-bar windows.
+fn motion_metrics(m: &mut Metrics, frames: &[Frame], groups: &[Group], fps: f64) {
+    let nfix = frames.first().map_or(0, |f| usize::from(f.rig.count));
+    let lit = |f: &Frame, k: usize| f.rig.fixtures[k].intensity * f.rig.master > LIT_F;
+    // lit per section
+    let mut per: [Vec<f64>; 6] = Default::default();
+    for f in frames {
+        per[(f.music as usize).min(5)].push((0..nfix).filter(|&k| lit(f, k)).count() as f64);
+    }
+    for (o, v) in m.lit_f.iter_mut().zip(per.iter_mut()) {
+        *o = if v.is_empty() {
+            (f64::NAN, f64::NAN)
+        } else {
+            (mean(v), quantile(v, 0.9))
+        };
+    }
+    // duty
+    let duty: Vec<f64> = (0..nfix)
+        .map(|k| frames.iter().filter(|f| lit(f, k)).count() as f64 / frames.len().max(1) as f64)
+        .collect();
+    let kinds = [
+        FixtureKind::MovingHead,
+        FixtureKind::Laser,
+        FixtureKind::Wash,
+    ];
+    let mut by_kind = [f64::NAN; 3];
+    if let Some(f0) = frames.first() {
+        for (o, kind) in by_kind.iter_mut().zip(kinds) {
+            let v: Vec<f64> = (0..nfix)
+                .filter(|&k| f0.rig.fixtures[k].kind == kind)
+                .map(|k| duty[k])
+                .collect();
+            *o = if v.is_empty() { f64::NAN } else { mean(&v) };
+        }
+    }
+    m.duty = (
+        mean(&duty),
+        duty.iter().copied().fold(0.0, f64::max),
+        by_kind,
+    );
+    // wobble: angular velocity of each aim (3 components of d(direction)/dt), minus its own moving
+    // average over ~1/8 s (a box filter whose first null is at fps / w ≈ 8 Hz, −3 dB at ≈ 3.5 Hz), so what
+    // is left is the energy above ~4 Hz.
+    let w = ((fps / 8.0).round() as usize).max(3) | 1;
+    let mut hf_all: Vec<f64> = Vec::new();
+    let mut speeds: Vec<Vec<f64>> = Vec::with_capacity(nfix);
+    for k in 0..nfix {
+        let mut comp: [Vec<f64>; 3] = Default::default();
+        for p in frames.windows(2) {
+            for (c, v) in comp.iter_mut().enumerate() {
+                v.push(
+                    f64::from(
+                        p[1].rig.fixtures[k].direction[c] - p[0].rig.fixtures[k].direction[c],
+                    ) * fps,
+                );
+            }
+        }
+        let n = comp[0].len();
+        let mut hf = vec![0.0; n];
+        for v in &comp {
+            // centred moving average
+            let half = w / 2;
+            let mut pre = vec![0.0; n + 1];
+            for (i, x) in v.iter().enumerate() {
+                pre[i + 1] = pre[i] + x;
+            }
+            for (i, (h, x)) in hf.iter_mut().zip(v).enumerate() {
+                let (a, b) = (i.saturating_sub(half), (i + half + 1).min(n));
+                let avg = (pre[b] - pre[a]) / (b - a) as f64;
+                *h += (x - avg).powi(2);
+            }
+        }
+        hf_all.extend(hf.iter().map(|x| x.sqrt()));
+        speeds.push(
+            (0..n)
+                .map(|i| (comp[0][i].powi(2) + comp[1][i].powi(2) + comp[2][i].powi(2)).sqrt())
+                .collect(),
+        );
+    }
+    let rms = (hf_all.iter().map(|x| x * x).sum::<f64>() / hf_all.len().max(1) as f64).sqrt();
+    let share = hf_all.iter().filter(|x| **x > 0.1).count() as f64 / hf_all.len().max(1) as f64;
+    m.wobble = (quantile(&mut hf_all, 0.5), rms, share);
+    // coordination: correlation of angular speed between fixtures of a moving group (heads, near heads,
+    // floor lasers, truss lasers), mean over pairs.
+    let mut cs = Vec::new();
+    for g in [
+        Group::Heads,
+        Group::NearHeads,
+        Group::FloorLasers,
+        Group::TrussLasers,
+    ] {
+        let idx: Vec<usize> = (0..nfix.min(groups.len()))
+            .filter(|&k| groups[k] == g)
+            .collect();
+        // Speed envelopes smoothed over 0.4 s: wider than a ripple's even per-fixture delay (≤ ~0.2 s,
+        // and it alternates direction), far narrower than the gaps between independent moves. Pairs that
+        // never move have no correlation and are skipped.
+        let sw = ((fps * 0.4).round() as usize).max(1);
+        for (a, &i) in idx.iter().enumerate() {
+            for &j in &idx[a + 1..] {
+                let (x, y) = (smooth(&speeds[i], sw), smooth(&speeds[j], sw));
+                if std(&x) > 1e-4 && std(&y) > 1e-4 {
+                    cs.push(corr(&x, &y));
+                }
+            }
+        }
+    }
+    m.coordination = mean(&cs);
+    // frozen 2-bar windows
+    let mut win: Vec<(i64, bool)> = Vec::new();
+    for p in frames.windows(2) {
+        let wi = p[1].bar.div_euclid(2);
+        let changed = p[0].rig.fixtures[..nfix]
+            .iter()
+            .zip(&p[1].rig.fixtures[..nfix])
+            .any(|(a, b)| {
+                a.direction != b.direction
+                    || (a.intensity - b.intensity).abs() > 1e-3
+                    || a.laser.mask != b.laser.mask
+                    || a.laser.beams != b.laser.beams
+                    || (a.laser.spread - b.laser.spread).abs() > 1e-4
+            });
+        match win.last_mut() {
+            Some((w0, c)) if *w0 == wi => *c |= changed,
+            _ => win.push((wi, changed)),
+        }
+    }
+    if std::env::var_os("OSC_FROZEN_DEBUG").is_some() {
+        for w in win.iter().filter(|w| !w.1) {
+            let t = frames
+                .iter()
+                .find(|f| f.bar.div_euclid(2) == w.0)
+                .map_or(0.0, |f| f.t);
+            eprintln!("frozen 2-bar window at {t:.1} s");
+        }
+    }
+    m.frozen_2bar = win.iter().filter(|w| !w.1).count() as f64 / win.len().max(1) as f64;
 }
 
 fn rgb(c: [f32; 3], k: f32) -> RGBColor {
@@ -799,6 +979,62 @@ pub fn run(config: &Config, audio: &Path, out: &Path, fps: f64, only: Option<&st
             f2(m.hues_per_16),
             f2(m.saturation),
             f2(m.activity),
+        )?;
+    }
+    writeln!(
+        md,
+        "\n## Dark stage, hits and moves (Phase 14F)\n\n\
+         lit = mean / p90 fixtures with dimmer × master > {LIT_F} per analyser section. duty = share of time a fixture \
+         is lit (mean / max over fixtures; heads, lasers, washes). wobble = angular velocity of the aims above ~4 Hz, \
+         rad/s (median / RMS over fixture-frames / share of fixture-frames above 0.1 rad/s). coord = mean correlation of angular speed (0.4 s smoothing, so an even ripple counts) between moving fixtures of a group. \
+         frozen = share of 2-bar windows with no change. beams = share of laser beam moves that are converge / \
+         separate / split / chase, and beam moves per bar.\n"
+    )?;
+    writeln!(
+        md,
+        "| track | lit groove | lit build | lit drop | lit breakdown | lit intro | duty mean / max | duty H / L / W | wobble med / rms / share | coord | frozen | beams | moves/bar |"
+    )?;
+    writeln!(
+        md,
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+    )?;
+    let f1 = |x: f64| {
+        if x.is_finite() {
+            format!("{x:.1}")
+        } else {
+            "–".to_owned()
+        }
+    };
+    for m in &ms {
+        let l = |s: Section| {
+            let (a, b) = m.lit_f[s as usize];
+            if a.is_finite() {
+                format!("{a:.2} / {}", f1(b))
+            } else {
+                "–".to_owned()
+            }
+        };
+        writeln!(
+            md,
+            "| {} | {} | {} | {} | {} | {} | {} / {} | {} / {} / {} | {} / {} / {} | {} | {} | {} | {} |",
+            m.name,
+            l(Section::Groove),
+            l(Section::BuildUp),
+            l(Section::Drop),
+            l(Section::Breakdown),
+            l(Section::Intro),
+            f2(m.duty.0),
+            f2(m.duty.1),
+            f2(m.duty.2[0]),
+            f2(m.duty.2[1]),
+            f2(m.duty.2[2]),
+            f2(m.wobble.0),
+            f2(m.wobble.1),
+            f2(m.wobble.2),
+            f2(m.coordination),
+            f2(m.frozen_2bar),
+            f2(m.beam_share),
+            f2(m.beam_moves_per_bar),
         )?;
     }
     let act = |pat: &str| {

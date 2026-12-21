@@ -1313,14 +1313,25 @@ impl Default for ShowPalettes {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DeskConfig {
-    /// Moving-head pan/tilt spring natural frequency. Hz.
+    /// Unused since Phase 14F (heads move with eased preset moves, not a spring); kept so older settings
+    /// files still load.
     pub head_freq_hz: f32,
-    /// Moving-head spring damping ratio ζ (1 = critically damped, < 1 overshoots a touch).
+    /// Unused since Phase 14F (moves never overshoot); kept so older settings files still load.
     pub head_damping: f32,
-    /// Moving-head maximum angular speed. rad/s.
+    /// Moving-head maximum angular speed: a move is stretched so it never goes faster. rad/s.
     pub head_max_speed: f32,
-    /// Moving-head maximum angular acceleration. rad/s².
+    /// Unused since Phase 14F; kept so older settings files still load.
     pub head_max_accel: f32,
+    /// Phase 14F: a head's move between presets takes this many beats (then it holds still).
+    pub move_beats: f32,
+    /// Phase 14F: a laser beam's move (converge, split, cross, scan) takes this many beats.
+    pub galvo_move_beats: f32,
+    /// Phase 14F: in a ripple, each head / beam starts its move this many beats after its neighbour.
+    pub ripple_beats: f32,
+    /// Phase 14F: a laser stays lit this many beats after its move lands, then decays to black.
+    pub hold_beats: f32,
+    /// Phase 14F: the tunnel's cone opens by this much at full bass. Radians.
+    pub tunnel_spread: f32,
     /// Laser pattern (galvo) smoothing natural frequency. Hz.
     pub galvo_hz: f32,
     /// Dimmer attack. Milliseconds.
@@ -1329,9 +1340,9 @@ pub struct DeskConfig {
     pub dimmer_release_ms: f32,
     /// Dimmer release for washes. Milliseconds.
     pub wash_release_ms: f32,
-    /// Motion that never stops, even in silence (fraction of the full behaviour amplitude), 0..1.
+    /// Unused since Phase 14F (no idle motion: fixtures hold still between moves); kept for old files.
     pub idle_motion: f32,
-    /// Lowest dimmer of a lit fixture in a quiet passage, 0..1.
+    /// Unused since Phase 14F (dark fixtures are at 0, no idle glow); kept for old files.
     pub idle_level: f32,
     /// Kick: floor-laser dimmer push, 0..1.
     pub kick_push: f32,
@@ -1339,17 +1350,17 @@ pub struct DeskConfig {
     pub tunnel_kick: f32,
     /// Snare / clap: head dimmer hit, 0..1.
     pub snare_push: f32,
-    /// Hat: laser twinkle depth, 0..1.
+    /// Unused since Phase 14F (no laser flicker); kept so older settings files still load.
     pub hat_twinkle: f32,
-    /// Event pushes decay with this time constant. Milliseconds.
+    /// A hit's bump (snap on) decays to black with this time constant. Milliseconds.
     pub push_decay_ms: f32,
-    /// Harshness: aim shake amplitude at full harshness. Radians.
+    /// Unused since Phase 14F (no aim shake); kept so older settings files still load.
     pub shake_rad: f32,
-    /// Jitter: twitch amplitude at full jitter. Radians.
+    /// Unused since Phase 14F (no twitches); kept so older settings files still load.
     pub twitch_rad: f32,
-    /// Fan count per active onset stream (kick, snare, hat, other).
+    /// Unused since Phase 14F (beam counts are per look); kept so older settings files still load.
     pub rays_per_stream: f32,
-    /// Fewest rays in a fan.
+    /// Unused since Phase 14F; kept so older settings files still load.
     pub min_rays: f32,
     /// Impact (SubReturn): converge time, then fan-out time. Beats.
     pub converge_beats: f32,
@@ -1408,9 +1419,14 @@ impl Default for DeskConfig {
     fn default() -> Self {
         DeskConfig {
             head_freq_hz: 1.4,
-            head_damping: 0.78,
-            head_max_speed: 4.5,
+            head_damping: 1.0,
+            head_max_speed: 9.0,
             head_max_accel: 40.0,
+            move_beats: 0.25,
+            galvo_move_beats: 0.125,
+            ripple_beats: 0.0625,
+            hold_beats: 0.25,
+            tunnel_spread: 0.4,
             galvo_hz: 7.0,
             dimmer_attack_ms: 6.0,
             dimmer_release_ms: 160.0,
@@ -1421,7 +1437,7 @@ impl Default for DeskConfig {
             tunnel_kick: 0.22,
             snare_push: 0.9,
             hat_twinkle: 0.35,
-            push_decay_ms: 140.0,
+            push_decay_ms: 80.0,
             shake_rad: 0.035,
             twitch_rad: 0.06,
             rays_per_stream: 4.5,
@@ -1430,7 +1446,7 @@ impl Default for DeskConfig {
             fanout_beats: 3.0,
             puff_decay_s: 2.5,
             look_min_bars: 8,
-            look_max_bars: 16,
+            look_max_bars: 12,
             memory: 6,
             section_hold_bars: 2,
             drop_hold_bars: 8,
@@ -1783,6 +1799,11 @@ impl Config {
             ("idle_motion", d.idle_motion, 0.0, 1.0),
             ("idle_level", d.idle_level, 0.0, 1.0),
             ("push_decay_ms", d.push_decay_ms, 1.0, 5000.0),
+            ("move_beats", d.move_beats, 0.02, 16.0),
+            ("galvo_move_beats", d.galvo_move_beats, 0.01, 4.0),
+            ("ripple_beats", d.ripple_beats, 0.0, 1.0),
+            ("hold_beats", d.hold_beats, 0.0, 8.0),
+            ("tunnel_spread", d.tunnel_spread, 0.0, 1.5),
             (
                 "min_rays",
                 d.min_rays,

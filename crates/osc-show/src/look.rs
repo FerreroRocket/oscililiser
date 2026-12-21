@@ -1,204 +1,290 @@
 //! Looks (what the operator has programmed right now), section templates and the anti-repetition memory.
+//!
+//! Phase 14F: a look is programmed the way a lighting operator builds a cue:
+//! - **which group leads** (heads, floor lasers, truss lasers, all lasers) and which (if any) supports it;
+//!   everything else stays dark;
+//! - **which hits light what** ([`DimPattern`]): bumps on kicks / snares, chases over the 8th / 16th grid,
+//!   or one sustained beam;
+//! - **where the heads sit** (two named [`HeadPreset`]s and a [`Sym`]metry) and how they move between them
+//!   on musical boundaries ([`HeadMove`]), every `every` beats;
+//! - **what the laser beams do** ([`BeamMove`]): converge / separate, split, cross, scan ripple, beam chase,
+//!   tunnel.
 
 use crate::util::{hash2, unit};
 use osc_core::Section;
-use osc_core::rig::LaserShape;
 
-/// How the moving heads move.
+/// The group a look is built on (it gets the hits).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Lead {
+    /// The moving heads.
+    Heads,
+    /// The floor lasers.
+    FloorLasers,
+    /// The truss lasers.
+    TrussLasers,
+    /// Every laser.
+    Lasers,
+}
+
+/// A second, supporting group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Support {
+    /// Nothing else is lit.
+    None,
+    /// The heads take the hits the lead doesn't (kicks, or downbeats).
+    Heads,
+    /// The lasers run their beam moves (with a bump on each move).
+    Lasers,
+    /// One wash pair as a dim static accent.
+    Wash,
+}
+
+/// Named head positions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HeadPreset {
+    /// Every head aims at one point in the haze in front of the stage.
+    Centre,
+    /// Fanned out across the room.
+    Fan,
+    /// Aimed across to the other side: the beams cross in the middle.
+    Cross,
+    /// Straight down onto the floor.
+    Down,
+    /// Low, into the audience.
+    Audience,
+    /// Up, over the audience.
+    Ceiling,
+}
+
+/// How a preset's pan offset is spread over the truss.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Sym {
+    /// All heads the same way; the swing alternates sides on every move.
+    Unison,
+    /// Mirrored about the centre.
+    Mirror,
+    /// In proportion to the position on the truss (a fan).
+    Fan,
+    /// A fan whose moves ripple along the truss (an even delay per head).
+    Ripple,
+}
+
+/// How the heads move between the look's two presets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HeadMove {
-    /// Pan sweeps mirrored about the centre.
-    Mirror,
-    /// Pans fan open and closed from the centre.
-    FanOut,
-    /// Smooth random wandering, each head on its own.
-    Ballyhoo,
-    /// Circles, phase-offset along the truss.
-    Circle,
-    /// A tilt wave travelling along the truss.
-    TiltWave,
-    /// Heads aim across to the opposite side, beams crossing in the middle.
-    Crossfire,
+    /// Hold the first preset (still).
+    Hold,
+    /// Snap between the two presets every `every` beats (fast eased moves, then hold).
+    Swap,
+    /// A slow, constant-speed group sweep between the presets, two bars each way.
+    Sweep,
 }
 
-/// How the dimmers of a group are patterned.
+/// Which hits light which fixtures of the lead group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DimPattern {
-    /// Everything up.
-    All,
-    /// A left↔right chase on 8th notes.
+    /// Kicks bump the centre pair, snares the outer pair.
+    Bump,
+    /// Snares (the backbeat) bump the whole group, kicks nothing.
+    Backbeat,
+    /// One fixture at a time along the truss on 8ths (16ths when building hard).
     Chase8,
-    /// A left↔right chase on 16th notes.
+    /// One fixture at a time on 16ths.
     Chase16,
-    /// Odd/even swap every beat.
-    Alternate,
-    /// Mirrored chase from the outside in.
-    OutsideIn,
-    /// A smooth dimmer wave along the truss (one cycle per bar).
-    Wave,
+    /// Mirrored pairs, outside in and back, on 8ths.
+    PairChase,
+    /// One fixture held on (a sustained beam), with a lift on each downbeat.
+    Single,
 }
 
-/// How the lasers move.
+/// What the laser beams do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum LaserMove {
-    /// The aim sweeps across.
-    Sweep,
-    /// The pattern rolls around its axis.
-    Rotate,
-    /// Mirrored sweeps.
-    Mirror,
-    /// Tilt scanning, phase-offset across the stage.
+pub enum BeamMove {
+    /// All beams converge on one focus point, then separate on the next move.
+    Converge,
+    /// One beam splits into a fan, then collapses back.
+    Split,
+    /// Left and right projectors cross their beams, then swap sides.
+    Cross,
+    /// The beams sweep across in sequence (a ripple), a lag per beam.
     Scan,
-}
-
-/// How the washes behave.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum WashMove {
-    /// Slow breathing.
-    Breathe,
-    /// A chase on beats.
+    /// A static fan; the mask lights one beam (or a mirrored pair) at a time on 16ths.
     Chase,
-    /// Steady, drifting slowly.
-    Drift,
+    /// A cone that opens and closes with the bass.
+    Tunnel,
+    /// A static fan, lit by the hits.
+    Fan,
 }
 
 /// One look: a combination of behaviours (the anti-repetition memory compares these).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Look {
-    /// Head motion.
+    /// The group that gets the hits.
+    pub lead: Lead,
+    /// A second group, or none.
+    pub support: Support,
+    /// The two head presets it moves between.
+    pub presets: [HeadPreset; 2],
+    /// How the pan offsets spread over the truss.
+    pub sym: Sym,
+    /// How the heads move.
     pub head: HeadMove,
-    /// Head dimmer pattern.
+    /// Which hits light what.
     pub dim: DimPattern,
-    /// Floor-laser shape.
-    pub shape: LaserShape,
-    /// Truss-laser shape.
-    pub truss_shape: LaserShape,
-    /// Laser motion.
-    pub laser: LaserMove,
-    /// Wash behaviour.
-    pub wash: WashMove,
-    /// Group rotation: which fixtures lead chases and which subset is lit (0..4).
+    /// What the laser beams do.
+    pub beam: BeamMove,
+    /// Beams per projector (index into [`BEAMS`]).
+    pub beams: u8,
+    /// Beats between moves (index into [`EVERY`]).
+    pub every: u8,
+    /// Group rotation: which fixtures lead chases and singles (0..4).
     pub rotate: u8,
     /// Swap the heads' SpotBeam / Spotlight colours.
     pub color_swap: bool,
-    /// Sweeps whip the lasers (else the heads).
-    pub whip_lasers: bool,
-    /// Lit share: 1 = one in three, 2 = two in three, 3 = all.
-    pub density: u8,
 }
+
+/// Beams per laser projector, by `Look::beams`.
+pub const BEAMS: [u8; 4] = [3, 5, 7, 9];
+/// Beats between moves, by `Look::every`.
+pub const EVERY: [u8; 3] = [1, 2, 4];
 
 impl Default for Look {
     fn default() -> Look {
         Look {
-            head: HeadMove::Ballyhoo,
-            dim: DimPattern::Wave,
-            shape: LaserShape::Single,
-            truss_shape: LaserShape::Fan,
-            laser: LaserMove::Sweep,
-            wash: WashMove::Breathe,
+            lead: Lead::Heads,
+            support: Support::None,
+            presets: [HeadPreset::Down, HeadPreset::Fan],
+            sym: Sym::Mirror,
+            head: HeadMove::Hold,
+            dim: DimPattern::Single,
+            beam: BeamMove::Fan,
+            beams: 0,
+            every: 2,
             rotate: 0,
             color_swap: false,
-            whip_lasers: false,
-            density: 1,
         }
     }
 }
 
-const HEADS: [HeadMove; 6] = [
-    HeadMove::Mirror,
-    HeadMove::FanOut,
-    HeadMove::Ballyhoo,
-    HeadMove::Circle,
-    HeadMove::TiltWave,
-    HeadMove::Crossfire,
+const LEADS: [Lead; 4] = [
+    Lead::Heads,
+    Lead::FloorLasers,
+    Lead::TrussLasers,
+    Lead::Lasers,
 ];
+const SUPPORTS: [Support; 4] = [
+    Support::None,
+    Support::Heads,
+    Support::Lasers,
+    Support::Wash,
+];
+const PRESETS: [HeadPreset; 6] = [
+    HeadPreset::Centre,
+    HeadPreset::Fan,
+    HeadPreset::Cross,
+    HeadPreset::Down,
+    HeadPreset::Audience,
+    HeadPreset::Ceiling,
+];
+const SYMS: [Sym; 4] = [Sym::Unison, Sym::Mirror, Sym::Fan, Sym::Ripple];
+const HEADS: [HeadMove; 3] = [HeadMove::Hold, HeadMove::Swap, HeadMove::Sweep];
 const DIMS: [DimPattern; 6] = [
-    DimPattern::All,
+    DimPattern::Bump,
+    DimPattern::Backbeat,
     DimPattern::Chase8,
     DimPattern::Chase16,
-    DimPattern::Alternate,
-    DimPattern::OutsideIn,
-    DimPattern::Wave,
+    DimPattern::PairChase,
+    DimPattern::Single,
 ];
-const SHAPES: [LaserShape; 5] = [
-    LaserShape::Fan,
-    LaserShape::Tunnel,
-    LaserShape::Sheet,
-    LaserShape::Wave,
-    LaserShape::Single,
+const BEAM_MOVES: [BeamMove; 7] = [
+    BeamMove::Converge,
+    BeamMove::Split,
+    BeamMove::Cross,
+    BeamMove::Scan,
+    BeamMove::Chase,
+    BeamMove::Tunnel,
+    BeamMove::Fan,
 ];
-const LASERS: [LaserMove; 4] = [
-    LaserMove::Sweep,
-    LaserMove::Rotate,
-    LaserMove::Mirror,
-    LaserMove::Scan,
-];
-const WASHES: [WashMove; 3] = [WashMove::Breathe, WashMove::Chase, WashMove::Drift];
+
+/// Sizes of the fields of [`Look::code`] (for one-hot descriptors).
+pub const CODE_SIZES: [usize; 12] = [4, 4, 6, 6, 4, 3, 6, 7, 4, 3, 4, 2];
 
 /// What a section allows.
 struct Allowed {
+    leads: &'static [Lead],
+    supports: &'static [Support],
+    presets: &'static [HeadPreset],
+    syms: &'static [Sym],
     heads: &'static [HeadMove],
     dims: &'static [DimPattern],
-    shapes: &'static [LaserShape],
-    lasers: &'static [LaserMove],
-    washes: &'static [WashMove],
-    density: &'static [u8],
+    beams: &'static [BeamMove],
+    counts: &'static [u8],
+    every: &'static [u8],
 }
 
 fn allowed(section: Section) -> Allowed {
+    use BeamMove as B;
     use DimPattern as D;
-    use HeadMove as H;
-    use LaserMove as L;
-    use LaserShape as S;
-    use WashMove as W;
+    use HeadMove as M;
+    use HeadPreset as P;
+    use Lead as L;
+    use Support as S;
+    use Sym as Y;
     match section {
-        Section::Intro => Allowed {
-            heads: &[H::Ballyhoo, H::TiltWave, H::Mirror],
-            dims: &[D::Wave, D::Alternate, D::OutsideIn],
-            shapes: &[S::Single, S::Fan, S::Sheet],
-            lasers: &[L::Sweep, L::Scan],
-            washes: &[W::Breathe, W::Drift],
-            density: &[1],
+        Section::Intro | Section::Outro => Allowed {
+            leads: &[L::Heads, L::TrussLasers],
+            supports: &[S::None, S::Wash],
+            presets: &[P::Down, P::Centre, P::Audience, P::Fan],
+            syms: &[Y::Mirror, Y::Fan],
+            heads: &[M::Hold, M::Sweep],
+            dims: &[D::Single, D::Bump],
+            beams: &[B::Fan, B::Scan, B::Split],
+            counts: &[0, 1],
+            every: &[1, 2],
         },
         Section::Groove => Allowed {
-            heads: &HEADS,
-            dims: &[D::Chase8, D::Chase16, D::Alternate, D::Wave, D::OutsideIn],
-            shapes: &SHAPES,
-            lasers: &LASERS,
-            washes: &WASHES,
-            density: &[2, 3],
+            leads: &LEADS,
+            supports: &SUPPORTS,
+            presets: &[P::Centre, P::Fan, P::Cross, P::Down, P::Audience],
+            syms: &SYMS,
+            heads: &[M::Swap, M::Hold],
+            dims: &[D::Bump, D::Backbeat, D::Chase8, D::PairChase],
+            beams: &[B::Converge, B::Split, B::Cross, B::Scan, B::Chase, B::Fan],
+            counts: &[0, 1, 2],
+            every: &[0, 1],
         },
         Section::BuildUp => Allowed {
-            heads: &[H::TiltWave, H::Mirror, H::Circle, H::Crossfire],
-            dims: &[D::Chase8, D::Chase16, D::OutsideIn],
-            shapes: &[S::Fan, S::Tunnel, S::Single],
-            lasers: &[L::Sweep, L::Scan, L::Rotate],
-            washes: &[W::Chase, W::Breathe],
-            density: &[2, 3],
+            leads: &[L::Heads, L::Lasers, L::TrussLasers],
+            supports: &[S::None, S::Lasers, S::Heads],
+            presets: &[P::Ceiling, P::Fan, P::Cross, P::Centre],
+            syms: &[Y::Ripple, Y::Mirror, Y::Fan],
+            heads: &[M::Swap],
+            dims: &[D::Chase8, D::PairChase, D::Chase16],
+            beams: &[B::Scan, B::Chase, B::Split],
+            counts: &[1, 2],
+            every: &[0, 1],
         },
         Section::Drop => Allowed {
-            heads: &[H::FanOut, H::Crossfire, H::Circle, H::Mirror, H::Ballyhoo],
-            dims: &[D::All, D::Chase16, D::Alternate, D::Wave],
-            shapes: &[S::Fan, S::Tunnel, S::Wave, S::Sheet],
-            lasers: &LASERS,
-            washes: &WASHES,
-            density: &[3],
+            leads: &[L::Heads, L::Lasers],
+            supports: &[S::Heads, S::Lasers, S::None],
+            presets: &[P::Fan, P::Cross, P::Centre, P::Down, P::Audience],
+            syms: &SYMS,
+            heads: &[M::Swap],
+            dims: &[D::Backbeat, D::Bump, D::Chase16, D::PairChase],
+            beams: &[B::Converge, B::Split, B::Cross, B::Tunnel, B::Chase],
+            counts: &[1, 2, 3],
+            every: &[0, 1],
         },
         Section::Breakdown => Allowed {
-            heads: &[H::Ballyhoo, H::TiltWave, H::Mirror],
-            dims: &[D::Wave, D::OutsideIn],
-            shapes: &[S::Sheet, S::Wave, S::Fan],
-            lasers: &[L::Sweep, L::Scan],
-            washes: &[W::Drift, W::Breathe],
-            density: &[1, 2],
-        },
-        Section::Outro => Allowed {
-            heads: &[H::Ballyhoo, H::Mirror, H::TiltWave],
-            dims: &[D::Wave, D::Alternate],
-            shapes: &[S::Single, S::Fan, S::Sheet],
-            lasers: &[L::Sweep, L::Rotate],
-            washes: &[W::Drift, W::Breathe],
-            density: &[1, 2],
+            leads: &[L::Heads, L::TrussLasers],
+            supports: &[S::None, S::Wash],
+            presets: &[P::Down, P::Fan, P::Centre, P::Ceiling],
+            syms: &[Y::Mirror, Y::Fan],
+            heads: &[M::Sweep, M::Hold],
+            dims: &[D::Single],
+            beams: &[B::Fan, B::Scan, B::Split],
+            counts: &[0, 1],
+            every: &[2],
         },
     }
 }
@@ -210,56 +296,79 @@ fn pick<T: Copy>(xs: &[T], h: u64) -> T {
 /// Per-section levels: (dimmer scale, motion speed scale, haze scale).
 pub(crate) fn section_scales(section: Section) -> (f32, f32, f32) {
     match section {
-        Section::Intro => (0.6, 0.6, 0.95),
-        Section::Groove => (0.85, 1.0, 1.0),
-        Section::Breakdown => (0.45, 0.35, 1.35),
-        Section::BuildUp => (0.8, 1.0, 1.05),
+        Section::Intro => (0.7, 0.6, 0.95),
+        Section::Groove => (0.9, 1.0, 1.0),
+        Section::Breakdown => (0.6, 0.35, 1.35),
+        Section::BuildUp => (0.9, 1.0, 1.05),
         Section::Drop => (1.0, 1.2, 1.15),
-        Section::Outro => (0.55, 0.6, 1.0),
+        Section::Outro => (0.65, 0.6, 1.0),
     }
 }
 
+fn ix<T: PartialEq>(xs: &[T], x: &T) -> u8 {
+    xs.iter().position(|v| v == x).unwrap_or(0) as u8
+}
+
 impl Look {
-    /// Number of differing behaviour fields, weighted (the anti-repetition distance).
-    pub fn distance(&self, o: &Look) -> f32 {
-        let d = |b: bool, w: f32| if b { w } else { 0.0 };
-        d(self.head != o.head, 2.0)
-            + d(self.dim != o.dim, 1.5)
-            + d(self.shape != o.shape, 1.5)
-            + d(self.truss_shape != o.truss_shape, 1.0)
-            + d(self.laser != o.laser, 1.0)
-            + d(self.wash != o.wash, 0.5)
-            + d(self.rotate != o.rotate, 0.5)
-            + d(self.color_swap != o.color_swap, 0.5)
-            + d(self.whip_lasers != o.whip_lasers, 0.25)
-            + d(self.density != o.density, 0.5)
+    /// Beams per laser projector.
+    pub fn beam_count(&self) -> usize {
+        usize::from(BEAMS[usize::from(self.beams).min(BEAMS.len() - 1)])
     }
 
-    /// A compact code (for metrics): every field's index.
-    pub fn code(&self) -> [u8; 10] {
-        let ix = |v: usize| v as u8;
+    /// Beats between moves.
+    pub fn every_beats(&self) -> u32 {
+        u32::from(EVERY[usize::from(self.every).min(EVERY.len() - 1)])
+    }
+
+    /// Does this look light the lasers (as lead or support)?
+    pub fn lasers_active(&self) -> bool {
+        self.lead != Lead::Heads || self.support == Support::Lasers
+    }
+
+    /// Does this look light the heads (as lead or support)?
+    pub fn heads_active(&self) -> bool {
+        self.lead == Lead::Heads || self.support == Support::Heads
+    }
+
+    /// Weighted number of differing behaviour fields (the anti-repetition distance).
+    pub fn distance(&self, o: &Look) -> f32 {
+        let d = |b: bool, w: f32| if b { w } else { 0.0 };
+        d(self.lead != o.lead, 2.0)
+            + d(self.support != o.support, 1.0)
+            + d(self.presets[0] != o.presets[0], 1.0)
+            + d(self.presets[1] != o.presets[1], 0.75)
+            + d(self.sym != o.sym, 1.0)
+            + d(self.head != o.head, 1.0)
+            + d(self.dim != o.dim, 1.5)
+            + d(self.beam != o.beam, 1.5)
+            + d(self.beams != o.beams, 0.25)
+            + d(self.every != o.every, 0.5)
+            + d(self.rotate != o.rotate, 0.5)
+            + d(self.color_swap != o.color_swap, 0.25)
+    }
+
+    /// A compact code (for metrics): every field's index (sizes in [`CODE_SIZES`]).
+    pub fn code(&self) -> [u8; 12] {
         [
-            ix(HEADS.iter().position(|x| *x == self.head).unwrap_or(0)),
-            ix(DIMS.iter().position(|x| *x == self.dim).unwrap_or(0)),
-            ix(SHAPES.iter().position(|x| *x == self.shape).unwrap_or(0)),
-            ix(SHAPES
-                .iter()
-                .position(|x| *x == self.truss_shape)
-                .unwrap_or(0)),
-            ix(LASERS.iter().position(|x| *x == self.laser).unwrap_or(0)),
-            ix(WASHES.iter().position(|x| *x == self.wash).unwrap_or(0)),
+            ix(&LEADS, &self.lead),
+            ix(&SUPPORTS, &self.support),
+            ix(&PRESETS, &self.presets[0]),
+            ix(&PRESETS, &self.presets[1]),
+            ix(&SYMS, &self.sym),
+            ix(&HEADS, &self.head),
+            ix(&DIMS, &self.dim),
+            ix(&BEAM_MOVES, &self.beam),
+            self.beams,
+            self.every,
             self.rotate,
             u8::from(self.color_swap),
-            u8::from(self.whip_lasers),
-            self.density,
         ]
     }
 
-    /// One-hot style descriptor (for the lab's repetition score).
+    /// One-hot descriptor (for the lab's repetition score).
     pub fn descriptor(&self) -> Vec<f32> {
         let mut v = Vec::new();
-        let c = self.code();
-        for (field, n) in c.iter().zip([6usize, 6, 5, 5, 4, 3, 4, 2, 2, 4]) {
+        for (field, n) in self.code().iter().zip(CODE_SIZES) {
             for k in 0..n {
                 v.push(if usize::from(*field) == k { 1.0 } else { 0.0 });
             }
@@ -267,20 +376,22 @@ impl Look {
         v
     }
 
-    /// A short name, e.g. `circle/chase16/tunnel`.
+    /// A short name, e.g. `heads+lasers/fan>cross/mirror/swap/backbeat/converge/b8/e1/r0`.
     pub fn name(&self) -> String {
         format!(
-            "{:?}/{:?}/{:?}+{:?}/{:?}/{:?}/r{}{}{}d{}",
+            "{:?}+{:?}/{:?}>{:?}/{:?}/{:?}/{:?}/{:?}/b{}/e{}/r{}{}",
+            self.lead,
+            self.support,
+            self.presets[0],
+            self.presets[1],
+            self.sym,
             self.head,
             self.dim,
-            self.shape,
-            self.truss_shape,
-            self.laser,
-            self.wash,
+            self.beam,
+            self.beam_count(),
+            self.every_beats(),
             self.rotate,
             if self.color_swap { "s" } else { "" },
-            if self.whip_lasers { "w" } else { "" },
-            self.density
         )
         .to_lowercase()
     }
@@ -288,42 +399,67 @@ impl Look {
     fn fresh(a: &Allowed, h: u64) -> Look {
         let g = |k: u64| hash2(h, k);
         Look {
-            head: pick(a.heads, g(1)),
-            dim: pick(a.dims, g(2)),
-            shape: pick(a.shapes, g(3)),
-            truss_shape: pick(a.shapes, g(4)),
-            laser: pick(a.lasers, g(5)),
-            wash: pick(a.washes, g(6)),
-            rotate: (g(7) % 4) as u8,
-            color_swap: g(8) & 1 == 1,
-            whip_lasers: g(9) & 1 == 1,
-            density: pick(a.density, g(10)),
+            lead: pick(a.leads, g(1)),
+            support: pick(a.supports, g(2)),
+            presets: [pick(a.presets, g(3)), pick(a.presets, g(4))],
+            sym: pick(a.syms, g(5)),
+            head: pick(a.heads, g(6)),
+            dim: pick(a.dims, g(7)),
+            beam: pick(a.beams, g(8)),
+            beams: pick(a.counts, g(9)),
+            every: pick(a.every, g(10)),
+            rotate: (g(11) % 4) as u8,
+            color_swap: g(12) & 1 == 1,
         }
     }
 
-    /// Replace anything the section doesn't allow.
+    /// Replace anything the section doesn't allow, and keep the look coherent (a support group is never
+    /// the lead's own kind; two presets differ).
     fn conform(mut self, a: &Allowed, h: u64) -> Look {
         let g = |k: u64| hash2(h, k ^ 0xC0);
+        if !a.leads.contains(&self.lead) {
+            self.lead = pick(a.leads, g(1));
+        }
+        if !a.supports.contains(&self.support) {
+            self.support = pick(a.supports, g(2));
+        }
+        for (k, p) in self.presets.iter_mut().enumerate() {
+            if !a.presets.contains(p) {
+                *p = pick(a.presets, g(3 + k as u64));
+            }
+        }
+        if self.presets[0] == self.presets[1] {
+            let i = a
+                .presets
+                .iter()
+                .position(|p| *p == self.presets[0])
+                .unwrap_or(0);
+            self.presets[1] = a.presets[(i + 1) % a.presets.len()];
+        }
+        if !a.syms.contains(&self.sym) {
+            self.sym = pick(a.syms, g(5));
+        }
         if !a.heads.contains(&self.head) {
-            self.head = pick(a.heads, g(1));
+            self.head = pick(a.heads, g(6));
         }
         if !a.dims.contains(&self.dim) {
-            self.dim = pick(a.dims, g(2));
+            self.dim = pick(a.dims, g(7));
         }
-        if !a.shapes.contains(&self.shape) {
-            self.shape = pick(a.shapes, g(3));
+        if !a.beams.contains(&self.beam) {
+            self.beam = pick(a.beams, g(8));
         }
-        if !a.shapes.contains(&self.truss_shape) {
-            self.truss_shape = pick(a.shapes, g(4));
+        if !a.counts.contains(&self.beams) {
+            self.beams = pick(a.counts, g(9));
         }
-        if !a.lasers.contains(&self.laser) {
-            self.laser = pick(a.lasers, g(5));
+        if !a.every.contains(&self.every) {
+            self.every = pick(a.every, g(10));
         }
-        if !a.washes.contains(&self.wash) {
-            self.wash = pick(a.washes, g(6));
-        }
-        if !a.density.contains(&self.density) {
-            self.density = pick(a.density, g(7));
+        let clash = match self.lead {
+            Lead::Heads => self.support == Support::Heads,
+            _ => self.support == Support::Lasers,
+        };
+        if clash {
+            self.support = Support::None;
         }
         self
     }
@@ -333,16 +469,18 @@ impl Look {
         for k in 0..n as u64 {
             let g = hash2(h, 100 + k);
             let v = hash2(g, 7);
-            match g % 9 {
-                0 => self.head = pick(a.heads, v),
-                1 => self.dim = pick(a.dims, v),
-                2 => self.shape = pick(a.shapes, v),
-                3 => self.truss_shape = pick(a.shapes, v),
-                4 => self.laser = pick(a.lasers, v),
-                5 => self.wash = pick(a.washes, v),
-                6 => self.rotate = (self.rotate + 1 + (v % 3) as u8) % 4,
-                7 => self.color_swap = !self.color_swap,
-                _ => self.whip_lasers = !self.whip_lasers,
+            match g % 11 {
+                0 => self.lead = pick(a.leads, v),
+                1 => self.support = pick(a.supports, v),
+                2 => self.presets[0] = pick(a.presets, v),
+                3 => self.presets[1] = pick(a.presets, v),
+                4 => self.sym = pick(a.syms, v),
+                5 => self.head = pick(a.heads, v),
+                6 => self.dim = pick(a.dims, v),
+                7 => self.beam = pick(a.beams, v),
+                8 => self.beams = pick(a.counts, v),
+                9 => self.every = pick(a.every, v),
+                _ => self.color_swap = !self.color_swap,
             }
         }
         // Every evolution rotates the fixture groups a step too.
@@ -393,7 +531,7 @@ impl Memory {
         } else {
             0.0
         };
-        let n_mut = 1 + (nov * 3.0).round() as usize;
+        let n_mut = 2 + (nov * 3.0).round() as usize;
         let mut best: Option<(f32, Look)> = None;
         for k in 0..24u64 {
             let h = hash2(seed, k);
@@ -412,12 +550,14 @@ impl Memory {
                 .map(|m| m.distance(&cand))
                 .fold(f32::INFINITY, f32::min)
                 .min(6.0);
+            // Variety comes from switching which groups and moves are active: reward a change of lead,
+            // dimmer pattern or beam move from the current look.
+            let fresh_groups = if cand.lead != cur.lead { 1.2 } else { 0.0 }
+                + if cand.beam != cur.beam { 0.6 } else { 0.0 }
+                + if cand.dim != cur.dim { 0.4 } else { 0.0 };
             let score = mind * (0.5 + nov)
-                - if fresh {
-                    0.0
-                } else {
-                    cur.distance(&cand) * (1.0 - nov) * 0.3
-                }
+                + fresh_groups
+                + 0.15 * cur.distance(&cand)
                 + unit(hash2(h, 99)) * 0.4
                 - if mind == 0.0 { 10.0 } else { 0.0 };
             if best.is_none_or(|(s, _)| score > s) {
@@ -462,9 +602,21 @@ mod tests {
             let next = mem.choose(&cur, sec, i % 10 == 0, (i % 7) as f32 / 6.0, i);
             assert_ne!(next, cur);
             let a = allowed(sec);
-            assert!(a.heads.contains(&next.head) && a.density.contains(&next.density));
+            assert!(a.leads.contains(&next.lead) && a.dims.contains(&next.dim));
+            assert!(a.beams.contains(&next.beam));
+            assert_ne!(next.presets[0], next.presets[1]);
+            assert!(!(next.lead == Lead::Heads && next.support == Support::Heads));
             mem.remember(cur, 6);
             cur = next;
+        }
+    }
+
+    #[test]
+    fn descriptor_matches_code_sizes() {
+        let l = Look::default();
+        assert_eq!(l.descriptor().len(), CODE_SIZES.iter().sum::<usize>());
+        for (c, n) in l.code().iter().zip(CODE_SIZES) {
+            assert!(usize::from(*c) < n);
         }
     }
 

@@ -314,6 +314,15 @@ That reads as "PNGs flashing up". Phase 14 replaces them with a **persistent lig
      `DeskStatus` gains `drive`, `calm`, `budget`, `dip` and `surges`. The rig is lit by a music-driven density
      budget (dark fixtures off). A pre-drop dip comes before the full-rig surge on drops and sub returns.
      Custom preset slots still override the show colours.
+   - **14F (done, docs/PHASE14F.md): dark stage, hits, coordinated moves, beam lasers.** Supersedes the 14B
+     "always moving" modulators (shake, twitch, idle wander, overshoot): fixtures are dark by default and
+     bumped by hits / chases per look (`DimPattern`); they sit at named presets and move as a group on beats
+     with eased, monotone moves (`physics::Glide`); lasers use `LaserShape::Beams` (converge / separate, split,
+     cross, scan ripple, rig-wide beam chase via `mask`, bass-driven tunnel). A look is a lead group + at most
+     one support group. New `[show.desk]` keys `move_beats`, `galvo_move_beats`, `ripple_beats`, `hold_beats`,
+     `tunnel_spread`; the wobble / idle keys are retired (fields kept for old settings files). No osc-core
+     rig contract change. `osc-lab show` adds lit mean/p90, duty, wobble, coordination, frozen 2-bar windows
+     and the beam-move share.
 3. **14E: the panel's Show tab** (style, rig layout Club/Arena/Minimal, movement, energy, fog, quality, edge intensity), with colour presets mapped onto fixtures. Then tuning on the 7 tracks.
 
 **Aliveness metrics (`osc-lab show`):**
@@ -321,6 +330,9 @@ That reads as "PNGs flashing up". Phase 14 replaces them with a **persistent lig
 - correlation of motion with the audio features;
 - a repetition score (how similar the looks are across 16-bar windows);
 - the share of frames where every light is static (should be ≈ 0 outside breakdowns).
+- Phase 14F: lit count (mean / p90) per section, duty cycle, wobble (> 4 Hz aim velocity; ≈ 0 between
+  moves), group coordination, frozen 2-bar windows (static frames are fine now: a dark, still stage is the
+  default), and the share of converge / separate / split / chase laser moves.
 
 ### How Claude should run this
 - **Claude Code runs natively on Windows** (not WSL): WASAPI loopback and Win32 overlay windows can't be tested from WSL.

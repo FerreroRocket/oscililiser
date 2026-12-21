@@ -1,8 +1,10 @@
-//! Desk tests: determinism, bounds, physics, modulators, event pushes, memory, edge mode, layouts, fuzz.
+//! Desk tests: determinism, bounds, physics, hits and chases, preset moves, laser beam moves, memory, edge
+//! mode, layouts, colours, fuzz.
 
 use super::*;
 use osc_core::config::RigLayout;
-use osc_core::{Envelope, PaletteColors};
+use osc_core::rig::MAX_LASER_RAYS;
+use osc_core::{Contour, Envelope, PaletteColors};
 
 const FPS: f64 = 60.0;
 const BPM: f32 = 174.0;
@@ -184,96 +186,15 @@ fn heads_never_exceed_max_speed() {
 }
 
 #[test]
-fn head_dimmers_follow_the_mids() {
-    let mut d = Desk::new(&cfg(), 16.0 / 9.0);
-    let (mut xs, mut ys) = (Vec::new(), Vec::new());
-    for i in 0..3600u64 {
-        let t = i as f64 / FPS;
-        let m = 0.5 + 0.45 * (t * 1.3).sin() as f32;
-        let r = d.update(t, &state(t, m, 0.3, Section::Drop), &[], &colors(), false);
-        let heads: Vec<f32> = r.fixtures[..usize::from(r.count)]
-            .iter()
-            .filter(|f| f.kind == FixtureKind::MovingHead)
-            .map(|f| f.intensity)
-            .collect();
-        if i > 120 {
-            xs.push(m);
-            ys.push(heads.iter().sum::<f32>() / heads.len() as f32);
-        }
-    }
-    let r = corr(&xs, &ys);
-    assert!(r > 0.6, "head dimmer vs mids correlation {r}");
-}
-
-#[test]
-fn floor_lasers_follow_the_bass_and_tunnel_follows_bass() {
-    let mut d = Desk::new(&cfg(), 16.0 / 9.0);
-    let (mut xs, mut ys) = (Vec::new(), Vec::new());
-    for i in 0..3600u64 {
-        let t = i as f64 / FPS;
-        let b = 0.5 + 0.45 * (t * 0.9).sin() as f32;
-        let r = d.update(t, &state(t, 0.3, b, Section::Groove), &[], &colors(), false);
-        let fl: Vec<f32> = r.fixtures[..usize::from(r.count)]
-            .iter()
-            .filter(|f| f.kind == FixtureKind::Laser && f.position[1] < 0.0)
-            .map(|f| f.intensity)
-            .collect();
-        if i > 120 {
-            xs.push(b);
-            ys.push(fl.iter().sum::<f32>() / fl.len() as f32);
-        }
-    }
-    assert!(corr(&xs, &ys) > 0.6, "{}", corr(&xs, &ys));
-}
-
-fn corr(x: &[f32], y: &[f32]) -> f32 {
-    let n = x.len() as f32;
-    let (mx, my) = (x.iter().sum::<f32>() / n, y.iter().sum::<f32>() / n);
-    let (mut sxy, mut sxx, mut syy) = (0.0, 0.0, 0.0);
-    for (a, b) in x.iter().zip(y) {
-        sxy += (a - mx) * (b - my);
-        sxx += (a - mx) * (a - mx);
-        syy += (b - my) * (b - my);
-    }
-    sxy / (sxx * syy).sqrt().max(1e-9)
-}
-
-#[test]
-fn snare_hits_head_dimmers_within_one_frame() {
-    let c = cfg_full();
-    let mut d = Desk::new(&c, 16.0 / 9.0);
-    let quiet = |t| state(t, 0.0, 0.0, Section::Groove);
-    let mut last = RigState::default();
-    for i in 0..300u64 {
-        let t = i as f64 / FPS;
-        last = d.update(t, &quiet(t), &[], &colors(), false);
-    }
-    let head_max = |r: &RigState| {
-        r.fixtures[..usize::from(r.count)]
-            .iter()
-            .filter(|f| f.kind == FixtureKind::MovingHead)
-            .map(|f| f.intensity)
-            .fold(0.0f32, f32::max)
-    };
-    let before = head_max(&last);
-    let t = 300.0 / FPS;
-    let hit = d.update(t, &quiet(t), &[ev(EventKind::Snare, t)], &colors(), false);
-    let t2 = 301.0 / FPS;
-    let after = d.update(t2, &quiet(t2), &[], &colors(), false);
-    let peak = head_max(&hit);
-    // (Phase 14E: pushes are softened by up to 40 % in calm music.)
-    let soft = 1.0 - 0.4 * d.status().calm;
-    assert!(
-        peak >= c.show.desk.snare_push * 0.85 * soft,
-        "{before} -> {peak}"
-    );
-    assert!(peak > before + 0.3);
-    assert!(head_max(&after) <= peak, "the peak is on the hit frame");
-}
-
-#[test]
 fn pattern_hit_slot_lights_the_same_fixture() {
-    let mut d = Desk::new(&cfg_full(), 16.0 / 9.0);
+    let mut d = pinned(
+        &cfg_full(),
+        Look {
+            lead: Lead::Heads,
+            dim: DimPattern::Single,
+            ..Look::default()
+        },
+    );
     let spb = 60.0 / f64::from(BPM);
     let bar = 4.0 * spb;
     let mut chosen = Vec::new();
@@ -320,10 +241,7 @@ fn pattern_hit_slot_lights_the_same_fixture() {
     }
     assert_eq!(chosen.len(), 5);
     assert!(chosen.iter().all(|&k| k == chosen[0]), "{chosen:?}");
-    assert!(
-        looks.windows(2).any(|w| w[0] != w[1]),
-        "looks changed meanwhile"
-    );
+    assert_eq!(looks.len(), 5);
 }
 
 #[test]
@@ -432,29 +350,6 @@ fn layout_switches_live() {
 }
 
 #[test]
-fn never_static_even_in_silence() {
-    let mut d = Desk::new(&cfg(), 16.0 / 9.0);
-    let mut prev: Option<RigState> = None;
-    for i in 0..600u64 {
-        let t = i as f64 / FPS;
-        let s = MusicState {
-            time: t,
-            silent: true,
-            ..MusicState::default()
-        };
-        let r = d.update(t, &s, &[], &colors(), false);
-        if let Some(p) = prev {
-            let moved = r.fixtures[..usize::from(r.count)]
-                .iter()
-                .zip(&p.fixtures)
-                .any(|(a, b)| angle(a.direction, b.direction) > 1e-5);
-            assert!(moved, "frame {i} is static");
-        }
-        prev = Some(r);
-    }
-}
-
-#[test]
 fn sound_rule_tints_the_pushed_fixtures() {
     let mut c = cfg();
     let preset = osc_core::ColorPreset {
@@ -468,7 +363,14 @@ fn sound_rule_tints_the_pushed_fixtures() {
     c.color.presets.insert("red_snare".into(), preset);
     c.color.preset = "red_snare".into();
     assert!(c.color.active().is_some());
-    let mut d = Desk::new(&c, 16.0 / 9.0);
+    let mut d = pinned(
+        &c,
+        Look {
+            lead: Lead::Heads,
+            dim: DimPattern::Backbeat,
+            ..Look::default()
+        },
+    );
     for i in 0..60u64 {
         let t = i as f64 / FPS;
         d.update(
@@ -784,64 +686,6 @@ fn custom_preset_slots_override_the_show_colours() {
 }
 
 #[test]
-fn the_budget_lights_fewer_fixtures_in_a_breakdown_than_in_a_drop() {
-    let c = cfg();
-    let n = build_layout(c.show.layout, 16.0 / 9.0).len() as f32;
-    let bd = mean_lit(&c, 8.0, true, |t| state(t, 0.5, 0.2, Section::Breakdown));
-    let intro = mean_lit(&c, 8.0, false, |t| state(t, 0.4, 0.2, Section::Intro));
-    let mut drop = 0.0;
-    {
-        let mut d = Desk::new(&c, 16.0 / 9.0);
-        let mut k = 0.0;
-        for i in 0..(6.0 * FPS) as u64 {
-            let t = i as f64 / FPS;
-            let mut evs = groove_events(i);
-            if i == 10 {
-                evs.push(ev(EventKind::DropStart, t));
-            }
-            let r = d.update(
-                t,
-                &state(t, 0.7, 0.8, Section::Drop),
-                &evs,
-                &colors(),
-                false,
-            );
-            if t > 1.0 && t < 4.0 {
-                drop += lit(&r).len() as f32;
-                k += 1.0;
-            }
-        }
-        drop /= k;
-    }
-    assert!((1.0..=4.0).contains(&bd), "breakdown lit {bd}");
-    assert!((1.0..=4.0).contains(&intro), "intro lit {intro}");
-    assert!(drop >= 0.9 * n, "the drop is the full rig: {drop} of {n}");
-}
-
-#[test]
-fn dark_fixtures_are_off_not_idling() {
-    let c = cfg();
-    let mut d = Desk::new(&c, 16.0 / 9.0);
-    let mut r = RigState::default();
-    for i in 0..(6.0 * FPS) as u64 {
-        let t = i as f64 / FPS;
-        r = d.update(
-            t,
-            &state(t, 0.4, 0.2, Section::Intro),
-            &groove_events(i),
-            &colors(),
-            false,
-        );
-    }
-    let on = r.fixtures[..usize::from(r.count)]
-        .iter()
-        .filter(|f| f.intensity > 0.0)
-        .count();
-    assert!(on <= 4, "{on} fixtures glowing in an intro");
-    assert!(on >= 1, "an ambient fixture stays on");
-}
-
-#[test]
 fn calm_music_gets_fewer_and_slower_lights_than_busy_music() {
     let c = cfg();
     // Halcyon-like: high flow, low harshness, little jitter, 130 BPM, no onset streams.
@@ -896,7 +740,7 @@ fn the_rig_dips_before_the_drop_and_explodes_on_it() {
     let drop_t = 8.0 * bar;
     let (mut mid, mut nm) = (0.0, 0.0);
     let (mut pre, mut np) = (0.0, 0.0);
-    let (mut post, mut nq) = (0.0, 0.0);
+    let mut post_peak = 0.0f32;
     for i in 0..((drop_t + 2.0 * bar) * FPS) as u64 {
         let t = i as f64 / FPS;
         let tension = (0.3 + 0.6 * t / drop_t).min(0.95) as f32;
@@ -921,17 +765,25 @@ fn the_rig_dips_before_the_drop_and_explodes_on_it() {
             pre += x;
             np += 1.0;
         }
-        if (drop_t + 0.05..drop_t + bar).contains(&t) {
-            post += x;
-            nq += 1.0;
+        if (drop_t..drop_t + bar).contains(&t) {
+            post_peak = post_peak.max(x);
         }
     }
-    let (mid, pre, post) = (mid / nm, pre / np, post / nq);
+    let (mid, pre) = (mid / nm, pre / np);
     assert!(
         pre < 0.25 * mid,
         "the rig pulls down before the drop: {pre} vs {mid}"
     );
-    assert!(post > 1.3 * mid, "and explodes on it: {post} vs {mid}");
+    // Phase 14F: the drop is a full-rig hit on its downbeat (not a rig left on).
+    assert!(
+        post_peak > 2.0 * mid,
+        "and explodes on it: {post_peak} vs {mid}"
+    );
+    let n = build_layout(c.show.layout, 16.0 / 9.0).len() as f32;
+    assert!(
+        post_peak > 0.7 * n,
+        "the whole rig hits: {post_peak} of {n}"
+    );
 }
 
 #[test]
@@ -943,4 +795,537 @@ fn budget_curve_interpolates() {
     assert!((budget_share(&c, 1.0) - 1.0).abs() < 1e-6);
     assert!((budget_share(&c, f32::NAN) - 0.1).abs() < 1e-6);
     assert!((budget_share(&[], 0.4) - 0.4).abs() < 1e-6);
+}
+
+// ------------------------------------------------------------------------------------------ Phase 14F
+
+/// A desk in a groove with `look` pinned (it never evolves).
+fn pinned(c: &Config, look: Look) -> Desk {
+    let mut d = Desk::new(c, 16.0 / 9.0);
+    d.look = look;
+    d.section = Section::Groove;
+    d.look_len = u32::MAX;
+    d
+}
+
+/// The synthetic groove's drum hits only (no sweeps or sub returns).
+fn drums(frame: u64) -> Vec<Event> {
+    groove_events(frame)
+        .into_iter()
+        .filter(|e| matches!(e.kind, EventKind::Kick | EventKind::Snare | EventKind::Hat))
+        .collect()
+}
+
+/// Run `d` from frame `from` for `n` frames in a groove; `evs` gives each frame's events.
+fn drive(
+    d: &mut Desk,
+    from: u64,
+    n: u64,
+    mids: f32,
+    evs: impl Fn(u64) -> Vec<Event>,
+) -> Vec<RigState> {
+    (from..from + n)
+        .map(|i| {
+            let t = i as f64 / FPS;
+            d.update(
+                t,
+                &state(t, mids, 0.5, Section::Groove),
+                &evs(i),
+                &colors(),
+                false,
+            )
+        })
+        .collect()
+}
+
+fn lit_f(r: &RigState) -> usize {
+    r.fixtures[..usize::from(r.count)]
+        .iter()
+        .filter(|f| f.intensity > 0.1)
+        .count()
+}
+
+fn kind_of(d: &Desk, g: &[Group]) -> Vec<usize> {
+    d.sorted(g)
+}
+
+#[test]
+fn dark_by_default_without_hits() {
+    // A groove with no onsets and no pads, and silence: after the release, every fixture is at exactly 0.
+    for silent in [false, true] {
+        let mut d = Desk::new(&cfg(), 16.0 / 9.0);
+        let rigs: Vec<RigState> = (0..(4.0 * FPS) as u64)
+            .map(|i| {
+                let t = i as f64 / FPS;
+                let mut s = state(t, 0.0, 0.0, Section::Groove);
+                s.silent = silent;
+                d.update(t, &s, &[], &colors(), false)
+            })
+            .collect();
+        for r in &rigs[(1.0 * FPS) as usize..] {
+            for f in &r.fixtures[..usize::from(r.count)] {
+                assert_eq!(f.intensity, 0.0, "silent {silent}: {:?} glows", f.kind);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hit_lights_the_right_fixtures_and_they_return_to_zero() {
+    let c = cfg();
+    // Backbeat: a snare lights the whole lead group (the heads), nothing else.
+    let mut d = pinned(
+        &c,
+        Look {
+            lead: Lead::Heads,
+            support: Support::None,
+            dim: DimPattern::Backbeat,
+            ..Look::default()
+        },
+    );
+    drive(&mut d, 0, 120, 0.0, |_| vec![]);
+    let heads = kind_of(&d, &[Group::Heads]);
+    let t = 120.0 / FPS;
+    let r = drive(&mut d, 120, 1, 0.0, |_| vec![ev(EventKind::Snare, t)])[0];
+    for (i, f) in r.fixtures[..usize::from(r.count)].iter().enumerate() {
+        if heads.contains(&i) {
+            assert!(f.intensity > 0.5, "head {i} snaps on: {}", f.intensity);
+        } else {
+            assert_eq!(f.intensity, 0.0, "{:?} {i} stays dark", f.kind);
+        }
+    }
+    let after = drive(&mut d, 121, (0.6 * FPS) as u64, 0.0, |_| vec![]);
+    let last = after.last().unwrap();
+    assert!(
+        last.fixtures.iter().all(|f| f.intensity == 0.0),
+        "back to black"
+    );
+    // A quick decay: under half within 80 ms.
+    assert!(after[4].fixtures[heads[0]].intensity < 0.5 * r.fixtures[heads[0]].intensity);
+
+    // Bump: a kick lights only the centre pair of heads.
+    let mut d = pinned(
+        &c,
+        Look {
+            lead: Lead::Heads,
+            dim: DimPattern::Bump,
+            ..Look::default()
+        },
+    );
+    drive(&mut d, 0, 120, 0.0, |_| vec![]);
+    let r = drive(&mut d, 120, 1, 0.0, |_| vec![ev(EventKind::Kick, t)])[0];
+    let on: Vec<usize> = (0..usize::from(r.count))
+        .filter(|&i| r.fixtures[i].intensity > 0.1)
+        .collect();
+    assert_eq!(on, vec![heads[2], heads[3]], "the centre pair");
+}
+
+#[test]
+fn moves_have_no_overshoot() {
+    // Step every head from one preset to another and watch the pan: it must settle without overshooting
+    // by more than 2 % of the step (an eased move overshoots by 0).
+    let c = cfg();
+    let mut d = pinned(
+        &c,
+        Look {
+            lead: Lead::Heads,
+            head: HeadMove::Hold,
+            presets: [HeadPreset::Down, HeadPreset::Fan],
+            sym: Sym::Mirror,
+            ..Look::default()
+        },
+    );
+    let pan = |r: &RigState, i: usize| {
+        let v = r.fixtures[i].direction;
+        v[0].atan2(-v[2])
+    };
+    let before = drive(&mut d, 0, 120, 0.0, |_| vec![]);
+    d.look.presets = [HeadPreset::Fan, HeadPreset::Down];
+    let after = drive(&mut d, 120, 120, 0.0, |_| vec![]);
+    for i in kind_of(&d, &[Group::Heads]) {
+        let (a, b) = (
+            pan(before.last().unwrap(), i),
+            pan(after.last().unwrap(), i),
+        );
+        let step = b - a;
+        assert!(step.abs() > 0.3, "head {i} moved {step}");
+        let over = after
+            .iter()
+            .map(|r| (pan(r, i) - b) * step.signum())
+            .fold(f32::MIN, f32::max);
+        assert!(
+            over <= 0.02 * step.abs(),
+            "head {i} overshoots {over} of {step}"
+        );
+        // Monotone: never moves backwards.
+        for w in after.windows(2) {
+            assert!((pan(&w[1], i) - pan(&w[0], i)) * step.signum() >= -1e-5);
+        }
+        // And still between moves.
+        let tail = &after[60..];
+        assert!(
+            tail.windows(2)
+                .all(|w| w[0].fixtures[i].direction == w[1].fixtures[i].direction)
+        );
+    }
+}
+
+#[test]
+fn heads_move_as_a_group_on_the_beat() {
+    let c = cfg();
+    let spb = 60.0 / f64::from(BPM);
+    for sym in [Sym::Mirror, Sym::Unison, Sym::Fan, Sym::Ripple] {
+        let mut d = pinned(
+            &c,
+            Look {
+                lead: Lead::Heads,
+                head: HeadMove::Swap,
+                presets: [HeadPreset::Fan, HeadPreset::Cross],
+                sym,
+                every: 1,
+                ..Look::default()
+            },
+        );
+        let rigs = drive(&mut d, 0, (8.0 * 4.0 * spb * FPS) as u64, 0.3, drums);
+        let heads = kind_of(&d, &[Group::Heads]);
+        // The frame each head starts each move.
+        let starts = |i: usize| -> Vec<usize> {
+            let mut v = Vec::new();
+            let mut was = false;
+            for (k, w) in rigs.windows(2).enumerate() {
+                let m = w[0].fixtures[i].direction != w[1].fixtures[i].direction;
+                if m && !was {
+                    v.push(k);
+                }
+                was = m;
+            }
+            v
+        };
+        let s0 = starts(heads[0]);
+        assert!(s0.len() >= 10, "{sym:?}: moves every 2 beats: {}", s0.len());
+        for (n, &i) in heads.iter().enumerate() {
+            let si = starts(i);
+            assert_eq!(
+                si.len(),
+                s0.len(),
+                "{sym:?}: head {n} makes the same moves: {si:?} vs {s0:?}"
+            );
+            for (a, b) in si.iter().zip(&s0) {
+                let lag = a.abs_diff(*b) as f64 / FPS;
+                let max = if sym == Sym::Ripple {
+                    // An even ripple: at most a 16th per head along the truss.
+                    0.0625 * spb * 5.0 + 1.5 / FPS
+                } else {
+                    1.0 / FPS
+                };
+                assert!(lag <= max, "{sym:?}: head {n} starts {lag} s apart");
+            }
+        }
+        // Moves start on beats.
+        for &k in &s0 {
+            let beats = (k + 1) as f64 / FPS / spb;
+            let off = (beats - beats.round()).abs();
+            let ok = sym == Sym::Ripple || off * spb < 1.5 / FPS;
+            assert!(ok, "{sym:?}: a move starts off the beat ({beats})");
+        }
+        if sym == Sym::Mirror {
+            // Mirror pairs: equal and opposite pans about the centre.
+            let r = rigs.last().unwrap();
+            let pan = |i: usize| {
+                let v = r.fixtures[i].direction;
+                v[0].atan2(-v[2])
+            };
+            for (k, (&l, &r)) in heads.iter().zip(heads.iter().rev()).enumerate().take(3) {
+                let (a, b) = (pan(l), pan(r));
+                assert!((a + b).abs() < 1e-3, "pair {k}: {a} vs {b}");
+            }
+        }
+    }
+}
+
+/// The closest distance from point `p` to the ray from `o` along unit `d`.
+fn ray_dist(o: [f32; 3], d: [f32; 3], p: [f32; 3]) -> f32 {
+    let v = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
+    let t = (v[0] * d[0] + v[1] * d[1] + v[2] * d[2]).max(0.0);
+    let q = [v[0] - d[0] * t, v[1] - d[1] * t, v[2] - d[2] * t];
+    len(q)
+}
+
+fn rays(f: &Fixture) -> Vec<[f32; 3]> {
+    let mut out = [[0.0; 3]; osc_core::rig::MAX_LASER_RAYS];
+    let n = osc_core::rig::laser_rays(f, &mut out);
+    out[..n].to_vec()
+}
+
+#[test]
+fn lasers_converge_on_the_focus_then_separate() {
+    let c = cfg();
+    let mut d = pinned(
+        &c,
+        Look {
+            lead: Lead::Lasers,
+            beam: BeamMove::Converge,
+            beams: 2,
+            every: 1,
+            ..Look::default()
+        },
+    );
+    let spb = 60.0 / f64::from(BPM);
+    let lasers = kind_of(&d, &[Group::FloorLasers, Group::TrussLasers]);
+    let (mut converged, mut separated) = (0, 0);
+    let mut i = 0u64;
+    while i < (12.0 * 4.0 * spb * FPS) as u64 {
+        let r = drive(&mut d, i, 1, 0.3, drums)[0];
+        i += 1;
+        // Check once each move has landed (a quarter beat after the move boundary).
+        let beat = i as f64 / FPS / spb;
+        if (beat.fract() - 0.5).abs() > 0.5 / (spb * FPS) || beat < 1.0 {
+            continue;
+        }
+        let focus = FOCI[(usize::from(d.look.rotate) + (d.look_bars / 4) as usize) % FOCI.len()];
+        if d.beam_k % 2 == 0 {
+            for &k in &lasers {
+                let f = &r.fixtures[k];
+                for b in rays(f) {
+                    let dist = ray_dist(f.position, b, focus);
+                    assert!(dist < 0.03, "laser {k} beam misses the focus by {dist} m");
+                }
+            }
+            converged += 1;
+        } else {
+            for &k in &lasers {
+                let rs = rays(&r.fixtures[k]);
+                let spread = angle(rs[0], *rs.last().unwrap());
+                assert!(spread > 0.5, "laser {k} separates: {spread}");
+            }
+            separated += 1;
+        }
+    }
+    assert!(converged >= 3 && separated >= 3, "{converged} {separated}");
+    assert!(d.status().beam_moves[BM_CONVERGE] >= 3);
+    assert!(d.status().beam_moves[BM_SEPARATE] >= 3);
+}
+
+#[test]
+fn one_beam_splits_into_an_even_fan() {
+    let c = cfg();
+    let mut d = pinned(
+        &c,
+        Look {
+            lead: Lead::FloorLasers,
+            beam: BeamMove::Split,
+            beams: 1,
+            every: 1,
+            ..Look::default()
+        },
+    );
+    let spb = 60.0 / f64::from(BPM);
+    let laser = kind_of(&d, &[Group::FloorLasers])[0];
+    let rigs = drive(
+        &mut d,
+        0,
+        (4.0 * 4.0 * spb * FPS) as u64,
+        0.3,
+        groove_events,
+    );
+    let (mut one, mut fan) = (false, false);
+    let mut prev_state = u64::MAX;
+    let mut states = Vec::new();
+    for (k, r) in rigs.iter().enumerate() {
+        let beat = (k + 1) as f64 / FPS / spb;
+        if (beat.fract() - 0.5).abs() > 0.5 / (spb * FPS) {
+            continue;
+        }
+        let rs = rays(&r.fixtures[laser]);
+        assert_eq!(rs.len(), 5);
+        let gaps: Vec<f32> = rs.windows(2).map(|w| angle(w[0], w[1])).collect();
+        let total: f32 = gaps.iter().sum();
+        if total < 1e-3 {
+            one = true;
+        } else {
+            // Evenly spread.
+            let m = total / gaps.len() as f32;
+            assert!(gaps.iter().all(|g| (g - m).abs() < 0.08 * m), "{gaps:?}");
+            assert!(total > 0.4, "{total}");
+            fan = true;
+        }
+        let st = u64::from(total >= 1e-3);
+        if st != prev_state {
+            states.push(st);
+            prev_state = st;
+        }
+    }
+    assert!(one && fan, "collapsed {one}, fanned {fan}");
+    assert!(
+        states.len() >= 4,
+        "it splits and collapses again and again: {states:?}"
+    );
+    // The move between is eased, not a jump: the fan opens over several frames.
+    let spreads: Vec<f32> = rigs
+        .iter()
+        .map(|r| {
+            let rs = rays(&r.fixtures[laser]);
+            angle(rs[0], *rs.last().unwrap())
+        })
+        .collect();
+    let max_step = spreads
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0f32, f32::max);
+    let full = spreads.iter().copied().fold(0.0f32, f32::max);
+    assert!(max_step < 0.6 * full, "{max_step} of {full} in one frame");
+}
+
+#[test]
+fn the_beam_chase_steps_on_16ths() {
+    let c = cfg();
+    let mut d = pinned(
+        &c,
+        Look {
+            lead: Lead::TrussLasers,
+            beam: BeamMove::Chase,
+            beams: 2,
+            rotate: 0,
+            ..Look::default()
+        },
+    );
+    let spb = 60.0 / f64::from(BPM);
+    let lasers = kind_of(&d, &[Group::TrussLasers]);
+    let nb = d.look.beam_count();
+    let rigs = drive(
+        &mut d,
+        0,
+        (2.0 * 4.0 * spb * FPS) as u64,
+        0.3,
+        groove_events,
+    );
+    // The chase position across the rig: projector (left to right) × beam.
+    let pos = |r: &RigState| -> (usize, usize) {
+        let lit: Vec<usize> = lasers
+            .iter()
+            .enumerate()
+            .filter(|&(_, &k)| r.fixtures[k].laser.mask != 0)
+            .map(|(p, &k)| p * nb + r.fixtures[k].laser.mask.trailing_zeros() as usize)
+            .collect();
+        let beams: u32 = lasers
+            .iter()
+            .map(|&k| r.fixtures[k].laser.mask.count_ones())
+            .sum();
+        (lit.first().copied().unwrap_or(usize::MAX), beams as usize)
+    };
+    let mut changes = 0;
+    for (k, w) in rigs.windows(2).enumerate().skip(30) {
+        let ((a, _), (b, nbeams)) = (pos(&w[0]), pos(&w[1]));
+        assert_eq!(nbeams, 1, "one beam at a time across the rig");
+        // Only the projector with the beam is lit.
+        let on = lasers
+            .iter()
+            .filter(|&&i| w[1].fixtures[i].intensity > 0.0)
+            .count();
+        assert_eq!(on, 1, "frame {k}: one projector lit");
+        if a != b {
+            changes += 1;
+            let s16 = (k + 1) as f64 / FPS / (spb / 4.0);
+            assert!(
+                (s16 - s16.round()).abs() * spb / 4.0 < 1.5 / FPS,
+                "at 16th {s16}"
+            );
+            assert_eq!(a.abs_diff(b), 1, "neighbours: {a} -> {b}");
+        }
+    }
+    assert!(changes >= 24, "{changes}");
+    // The fans themselves hold still.
+    let (r, p) = (rigs.last().unwrap(), &rigs[rigs.len() - 10]);
+    for &k in &lasers {
+        assert_eq!(r.fixtures[k].laser.beams, p.fixtures[k].laser.beams);
+    }
+}
+
+#[test]
+fn the_tunnel_opens_with_the_bass() {
+    let c = cfg();
+    let mut d = pinned(
+        &c,
+        Look {
+            lead: Lead::FloorLasers,
+            beam: BeamMove::Tunnel,
+            ..Look::default()
+        },
+    );
+    let laser = kind_of(&d, &[Group::FloorLasers])[0];
+    let spread = |d: &mut Desk, from: u64, bass: f32| {
+        let mut r = RigState::default();
+        for i in from..from + 120 {
+            let t = i as f64 / FPS;
+            r = d.update(
+                t,
+                &state(t, 0.3, bass, Section::Groove),
+                &[],
+                &colors(),
+                false,
+            );
+        }
+        assert_eq!(r.fixtures[laser].laser.shape, LaserShape::Tunnel);
+        r.fixtures[laser].laser.spread
+    };
+    let lo = spread(&mut d, 0, 0.05);
+    let hi = spread(&mut d, 120, 0.9);
+    let lo2 = spread(&mut d, 240, 0.05);
+    assert!(hi > lo + 0.3 && hi > lo2 + 0.3, "{lo} {hi} {lo2}");
+}
+
+#[test]
+fn a_groove_is_mostly_dark_and_never_frozen() {
+    let c = cfg();
+    let spb = 60.0 / f64::from(BPM);
+    let mut d = Desk::new(&c, 16.0 / 9.0);
+    let n = (32.0 * 4.0 * spb * FPS) as u64;
+    let rigs = drive(&mut d, 0, n, 0.5, groove_events);
+    let mut counts: Vec<usize> = rigs[(8.0 * FPS) as usize..].iter().map(lit_f).collect();
+    let mean = counts.iter().sum::<usize>() as f32 / counts.len() as f32;
+    counts.sort_unstable();
+    let median = counts[counts.len() / 2];
+    assert!(
+        mean <= 3.5 && median <= 3,
+        "lit mean {mean}, median {median}"
+    );
+    // Something changes in every 2-bar window.
+    let w = (2.0 * 4.0 * spb * FPS) as usize;
+    for (k, win) in rigs.chunks(w).enumerate() {
+        let changed = win.windows(2).any(|p| p[0] != p[1]);
+        assert!(changed, "2-bar window {k} is frozen");
+    }
+}
+
+#[test]
+fn drops_hit_the_full_rig_on_downbeats_and_backbeats_not_continuously() {
+    let c = cfg();
+    let n_fix = build_layout(c.show.layout, 16.0 / 9.0).len();
+    let spb = 60.0 / f64::from(BPM);
+    let mut d = Desk::new(&c, 16.0 / 9.0);
+    let mut lits = Vec::new();
+    for i in 0..(5.0 * 4.0 * spb * FPS) as u64 {
+        let t = i as f64 / FPS;
+        let mut evs = groove_events(i);
+        if i == 10 {
+            evs.push(ev(EventKind::DropStart, t));
+        }
+        let r = d.update(
+            t,
+            &state(t, 0.7, 0.8, Section::Drop),
+            &evs,
+            &colors(),
+            false,
+        );
+        if t > 4.0 * spb && t < 4.0 * 4.0 * spb {
+            lits.push(lit_f(&r));
+        }
+    }
+    let full = lits.iter().filter(|&&k| k == n_fix).count();
+    let mean = lits.iter().sum::<usize>() as f32 / lits.len() as f32;
+    assert!(full > 0, "full-rig hits");
+    assert!(
+        mean < 0.5 * n_fix as f32,
+        "but not left on: mean {mean} of {n_fix}"
+    );
 }

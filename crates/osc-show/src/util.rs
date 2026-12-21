@@ -21,20 +21,6 @@ pub(crate) fn unit(h: u64) -> f32 {
     (h >> 40) as f32 / (1u64 << 24) as f32
 }
 
-/// Smooth 1D value noise, -1..1, continuous in `x` (C1: smoothstep between lattice values).
-pub(crate) fn vnoise(seed: u64, x: f64) -> f32 {
-    if !x.is_finite() {
-        return 0.0;
-    }
-    let i = x.floor();
-    let f = (x - i) as f32;
-    let k = i as i64 as u64;
-    let a = unit(hash2(seed, k)) * 2.0 - 1.0;
-    let b = unit(hash2(seed, k.wrapping_add(1))) * 2.0 - 1.0;
-    let s = f * f * (3.0 - 2.0 * f);
-    a + (b - a) * s
-}
-
 /// `x` if finite, clamped to `lo..=hi`; else `or`.
 pub(crate) fn fin(x: f32, lo: f32, hi: f32) -> f32 {
     if x.is_finite() {
@@ -113,17 +99,6 @@ mod tests {
             let d = dir_from(p, t);
             let (p2, t2) = aim_at([0.0; 3], d);
             assert!(wrap_pi(p2 - p).abs() < 1e-4 && (t2 - t).abs() < 1e-4);
-        }
-    }
-
-    #[test]
-    fn noise_is_continuous_and_bounded() {
-        let mut prev = vnoise(7, 0.0);
-        for i in 1..2000 {
-            let x = vnoise(7, i as f64 * 0.01);
-            assert!((-1.0..=1.0).contains(&x));
-            assert!((x - prev).abs() < 0.05);
-            prev = x;
         }
     }
 }
