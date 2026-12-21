@@ -220,7 +220,7 @@ fn display(panel: &mut Panel, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         crt_label(ui, "> SHOW ", GREEN)
-            .on_hover_text("show.style: how the light show is drawn (more on the Show tab)");
+            .on_hover_text("show.style: how the light show is drawn\n(the Show tab has the rest: where the lights go, look, quality)");
         for c in crate::show::STYLES {
             ui.add_space(6.0);
             if crt_radio(ui, style == c.value, c.label)

@@ -1269,11 +1269,12 @@ impl RigPlacement {
                 sides: s(0, 0, 0, 0),
             },
             RigLayout::Club => RigPlacement::default(),
+            // The full 24: a second (front) truss of heads and blinders, and a head on each side tower.
             RigLayout::Arena => RigPlacement {
-                top: s(8, 2, 0, 2),
-                front: s(4, 0, 4, 0),
-                floor: s(4, 4, 0, 2),
-                sides: s(1, 0, 1, 0),
+                top: s(6, 2, 0, 0),
+                front: s(2, 0, 4, 0),
+                floor: s(4, 2, 0, 2),
+                sides: s(1, 0, 0, 0),
             },
         }
     }
@@ -2052,6 +2053,27 @@ mod tests {
         assert_eq!(
             c.flash.max_per_second, 3.0,
             "photosensitivity default is 3 flashes/s"
+        );
+    }
+
+    #[test]
+    fn every_rig_preset_validates() {
+        for l in [RigLayout::Minimal, RigLayout::Club, RigLayout::Arena] {
+            let mut c = default_config();
+            c.show.rig = RigPlacement::preset(l);
+            c.validate().unwrap_or_else(|e| panic!("{l:?}: {e}"));
+        }
+        assert_eq!(
+            RigPlacement::preset(RigLayout::Club),
+            default_config().show.rig
+        );
+        assert!(
+            RigPlacement::preset(RigLayout::Minimal).total()
+                < RigPlacement::preset(RigLayout::Club).total()
+        );
+        assert!(
+            RigPlacement::preset(RigLayout::Club).total()
+                < RigPlacement::preset(RigLayout::Arena).total()
         );
     }
 

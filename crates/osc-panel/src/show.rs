@@ -1,6 +1,6 @@
-//! Phase 14E: the Show tab. The light show's style (illustrated cards), the rig layout (with a top-down
-//! schematic from [`osc_show::build_layout`]), the look sliders and the stage quality. Every control writes
-//! one `show.*` key through [`Panel::apply`]; the visualiser applies `show.*` live.
+//! Phase 14E: the Show tab. The light show's style (illustrated cards), the rig (Phase 14G: the placement
+//! editor in [`crate::rig`]), the look sliders and the stage quality. Every control writes `show.*` keys
+//! through [`Panel::apply`]; the visualiser applies `show.*` live.
 //!
 //! The pure part (keys, options, ranges, clamps, which style uses which control, the status-line tier)
 //! is at the top and unit-tested; the drawing is below it.
@@ -9,8 +9,6 @@ use crate::app::Panel;
 use crate::backend::{Settings, SettingsExt};
 use crate::theme::*;
 use egui::{Color32, Mesh, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
-use osc_core::config::RigLayout;
-use osc_core::rig::FixtureKind;
 use toml::Value;
 
 // ------------------------------------------------------------------------------------- model
@@ -219,25 +217,6 @@ pub fn reported_tier(message: &str) -> Option<String> {
         .map(|t| (*t).to_string())
 }
 
-fn layout_of(value: &str) -> RigLayout {
-    match value {
-        "minimal" => RigLayout::Minimal,
-        "arena" => RigLayout::Arena,
-        _ => RigLayout::Club,
-    }
-}
-
-/// (heads, lasers, washes) in a layout.
-pub fn fixture_counts(layout: &str) -> (usize, usize, usize) {
-    let specs = osc_show::build_layout(layout_of(layout), 16.0 / 9.0);
-    let n = |k| specs.iter().filter(|s| s.kind == k).count();
-    (
-        n(FixtureKind::MovingHead),
-        n(FixtureKind::Laser),
-        n(FixtureKind::Wash),
-    )
-}
-
 // ------------------------------------------------------------------------------------- UI
 
 /// Text size inside the Show tab's CRT panes.
@@ -282,7 +261,7 @@ pub fn ui(panel: &mut Panel, ui: &mut Ui) {
     let y = top.min_rect().bottom() + 2.0;
 
     let gap = 10.0;
-    let lw = ((area.width() - gap) * 0.47).floor();
+    let lw = ((area.width() - gap) * 0.62).floor();
     let left = Rect::from_min_max(pos2(area.left(), y), pos2(area.left() + lw, area.bottom()));
     let right = Rect::from_min_max(pos2(left.right() + gap, y), area.max);
 
@@ -291,9 +270,9 @@ pub fn ui(panel: &mut Panel, ui: &mut Ui) {
             .max_rect(left)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    // The schematic takes what the QUALITY box leaves (the restart bar can shrink the page).
-    let plan_h = (left.height() - 250.0).clamp(60.0, 140.0);
-    group_box(&mut l, "RIG", |ui| {
+    // The stage diagram takes what the QUALITY box leaves (the restart bar can shrink the page).
+    let plan_h = (left.height() - 205.0).clamp(crate::rig::GRID_H, 190.0);
+    group_box(&mut l, "RIG  (where the lights go)", |ui| {
         crt_pane(ui, 0.0, |ui| rig(panel, ui, &style, plan_h))
     });
     l.add_space(2.0);
@@ -413,7 +392,7 @@ fn style_tooltip(v: &str) -> &'static str {
 // ---------------------------------------------------------------- thumbnails
 
 /// An additive colour (premultiplied, alpha 0) at brightness `k`.
-fn add(c: Color32, k: f32) -> Color32 {
+pub(crate) fn add(c: Color32, k: f32) -> Color32 {
     let k = k.clamp(0.0, 1.0);
     Color32::from_rgba_premultiplied(
         (f32::from(c.r()) * k) as u8,
@@ -428,7 +407,7 @@ fn at(r: Rect, x: f32, y: f32) -> Pos2 {
 }
 
 /// A light cone from `apex` to the segment `a`–`b`, bright at the lens, fading out.
-fn cone(p: &egui::Painter, apex: Pos2, a: Pos2, b: Pos2, c: Color32, k: f32) {
+pub(crate) fn cone(p: &egui::Painter, apex: Pos2, a: Pos2, b: Pos2, c: Color32, k: f32) {
     let mut m = Mesh::default();
     let mid = pos2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
     let core = apex.lerp(mid, 0.55);
@@ -467,8 +446,9 @@ fn beam(p: &egui::Painter, a: Pos2, b: Pos2, c: Color32, w: f32) {
 
 const MAGENTA: Color32 = Color32::from_rgb(0xff, 0x40, 0xc8);
 const CYAN: Color32 = Color32::from_rgb(0x40, 0xc8, 0xff);
-const WARM: Color32 = Color32::from_rgb(0xff, 0xb8, 0x50);
+pub(crate) const WARM: Color32 = Color32::from_rgb(0xff, 0xb8, 0x50);
 const LASER: Color32 = Color32::from_rgb(0x50, 0xff, 0x70);
+pub(crate) const CYAN_SOFT: Color32 = Color32::from_rgb(0x60, 0xd8, 0xff);
 
 fn truss(p: &egui::Painter, r: Rect, y: f32) {
     let a = at(r, 0.06, y);
@@ -645,182 +625,9 @@ fn thumb_classic(p: &egui::Painter, r: Rect) {
 
 // ---------------------------------------------------------------- rig
 
-fn rig(panel: &mut Panel, ui: &mut Ui, style: &str, plan_h: f32) {
-    let cur = panel.settings.str_at(LAYOUT);
+fn rig(panel: &mut Panel, ui: &mut Ui, style: &str, diagram_h: f32) {
     let on = applies(style, LAYOUT);
-    ui.horizontal(|ui| {
-        for c in LAYOUTS {
-            let (h, l, w) = fixture_counts(c.value);
-            let tip = format!(
-                "show.layout = \"{}\"\n{}: {h} moving heads, {l} lasers, {w} washes",
-                c.value, c.blurb
-            );
-            if crt_radio(ui, c.value == cur, c.label)
-                .on_hover_text(tip)
-                .clicked()
-                && c.value != cur
-            {
-                choose(panel, LAYOUT, c.value);
-            }
-            ui.add_space(6.0);
-        }
-    });
-    ui.add_space(3.0);
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(w, plan_h), Sense::hover());
-    schematic(ui.painter(), rect, &cur, on);
-    let (h, l, wa) = fixture_counts(&cur);
-    let line = if on {
-        format!("{h} heads · {l} lasers · {wa} washes  (top-down)")
-    } else {
-        unused_note(style, LAYOUT).to_string()
-    };
-    crt_label_sized(ui, &line, DIM, 16.0);
-}
-
-/// A top-down plan of the rig: the screen at the top, the viewer at the bottom.
-fn schematic(p: &egui::Painter, r: Rect, layout: &str, on: bool) {
-    let specs = osc_show::build_layout(layout_of(layout), 16.0 / 9.0);
-    let half_w = osc_core::rig::SCREEN_HEIGHT * 0.5 * 16.0 / 9.0;
-    let k = if on { 1.0 } else { 0.45 };
-    let fade = |c: Color32| c.gamma_multiply(k);
-    // screen
-    let screen = Rect::from_min_max(
-        pos2(r.left() + r.width() * 0.08, r.top() + 2.0),
-        pos2(r.right() - r.width() * 0.08, r.top() + 7.0),
-    );
-    p.rect_filled(screen, 0.0, fade(FAINT.gamma_multiply(2.0)));
-    p.rect_stroke(
-        screen,
-        0.0,
-        Stroke::new(1.0, fade(DIM)),
-        egui::StrokeKind::Inside,
-    );
-    p.text(
-        pos2(r.center().x, screen.bottom() + 1.0),
-        egui::Align2::CENTER_TOP,
-        "SCREEN",
-        crt(14.0),
-        fade(DIM),
-    );
-    // viewer
-    let legend_h = 16.0;
-    let eye = pos2(r.center().x, r.bottom() - legend_h - 7.0);
-    p.add(egui::Shape::convex_polygon(
-        vec![
-            eye + vec2(0.0, -5.0),
-            eye + vec2(5.0, 4.0),
-            eye + vec2(-5.0, 4.0),
-        ],
-        fade(DIM),
-        Stroke::NONE,
-    ));
-    p.text(
-        eye + vec2(9.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        "YOU",
-        crt(14.0),
-        fade(DIM),
-    );
-    // depth: z = 0 (screen) .. -1.6 (front)
-    let z_max = 1.6;
-    let map = |x: f32, z: f32| {
-        pos2(
-            r.center().x + (x / half_w) * r.width() * 0.44,
-            screen.bottom() + 8.0 + (-z / z_max) * (r.height() - 30.0 - legend_h),
-        )
-    };
-    // trusses under the moving-head rows
-    let mut zs: Vec<f32> = specs
-        .iter()
-        .filter(|s| s.kind == FixtureKind::MovingHead)
-        .map(|s| s.position[2])
-        .collect();
-    zs.dedup();
-    for z in zs {
-        let xs = specs
-            .iter()
-            .filter(|s| s.kind == FixtureKind::MovingHead && s.position[2] == z)
-            .map(|s| s.position[0]);
-        let (lo, hi) = xs.fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
-        let a = map(lo, z) - vec2(8.0, 0.0);
-        let b = map(hi, z) + vec2(8.0, 0.0);
-        p.line_segment(
-            [a, b],
-            Stroke::new(3.0, fade(Color32::from_rgb(0x2a, 0x40, 0x30))),
-        );
-    }
-    for s in &specs {
-        let c = map(s.position[0], s.position[2]);
-        let on_truss = s.position[1] > 0.0;
-        let col = fade(match s.kind {
-            FixtureKind::MovingHead => GREEN_HOT,
-            FixtureKind::Laser => LASER,
-            _ => AMBER,
-        });
-        // aim tick: pan 0 faces the viewer (down the plan)
-        let d = vec2(s.home_pan.sin(), s.home_pan.cos()) * 12.0;
-        p.line_segment([c, c + d], Stroke::new(1.0, col.gamma_multiply(0.6)));
-        let fill = if on_truss { col } else { CRT_BG };
-        let st = Stroke::new(1.2, col);
-        match s.kind {
-            FixtureKind::MovingHead => {
-                p.circle(c, 4.5, fill, st);
-            }
-            FixtureKind::Laser => {
-                p.add(egui::Shape::convex_polygon(
-                    vec![c + vec2(0.0, -5.5), c + vec2(5.0, 4.0), c + vec2(-5.0, 4.0)],
-                    fill,
-                    st,
-                ));
-            }
-            _ => {
-                let q = Rect::from_center_size(c, vec2(8.0, 8.0));
-                p.rect_filled(q, 0.0, fill);
-                p.rect_stroke(q, 0.0, st, egui::StrokeKind::Inside);
-            }
-        }
-    }
-    // legend
-    let ly = r.bottom() - 6.0;
-    let mut x = r.left() + 6.0;
-    let item = |x: &mut f32, label: &str, kind: u8, col: Color32| {
-        let c = pos2(*x + 4.0, ly);
-        let col = fade(col);
-        match kind {
-            0 => {
-                p.circle(c, 3.5, col, Stroke::NONE);
-            }
-            1 => {
-                p.add(egui::Shape::convex_polygon(
-                    vec![c + vec2(0.0, -4.5), c + vec2(4.0, 3.0), c + vec2(-4.0, 3.0)],
-                    col,
-                    Stroke::NONE,
-                ));
-            }
-            _ => {
-                p.rect_filled(Rect::from_center_size(c, vec2(7.0, 7.0)), 0.0, col);
-            }
-        }
-        let g = p.text(
-            pos2(*x + 11.0, ly),
-            egui::Align2::LEFT_CENTER,
-            label,
-            crt(14.0),
-            fade(DIM),
-        );
-        *x = g.right() + 8.0;
-    };
-    item(&mut x, "head", 0, GREEN_HOT);
-    item(&mut x, "laser", 1, LASER);
-    item(&mut x, "wash", 2, AMBER);
-    p.text(
-        pos2(r.right() - 4.0, ly),
-        egui::Align2::RIGHT_CENTER,
-        "hollow = floor",
-        crt(14.0),
-        fade(DIM),
-    );
+    crate::rig::editor(panel, ui, on, unused_note(style, LAYOUT), diagram_h);
 }
 
 // ---------------------------------------------------------------- quality
@@ -930,12 +737,7 @@ fn look(panel: &mut Panel, ui: &mut Ui, style: &str) {
                 panel.search.clear();
             }
             ui.add_space(6.0);
-            crt_label_sized(
-                ui,
-                "everything else: Advanced > show",
-                FAINT.gamma_multiply(2.6),
-                16.0,
-            );
+            crt_label_sized(ui, "more: Advanced > show", FAINT.gamma_multiply(2.6), 16.0);
         });
     }
 }
@@ -1075,10 +877,18 @@ mod tests {
 
     #[test]
     fn layouts_have_fixtures() {
-        let (h0, l0, _) = fixture_counts("minimal");
-        let (h1, l1, w1) = fixture_counts("club");
-        let (h2, l2, w2) = fixture_counts("arena");
-        assert!(h0 > 0 && l0 > 0);
-        assert!(h0 + l0 < h1 + l1 + w1 && h1 + l1 + w1 < h2 + l2 + w2);
+        // Each layout choice is a rig preset with lights, growing Minimal < Club < Arena.
+        let totals: Vec<usize> = LAYOUTS
+            .iter()
+            .map(|c| {
+                let l = crate::rig::PRESETS
+                    .into_iter()
+                    .find(|l| crate::rig::preset_name(*l).0 == c.value)
+                    .unwrap();
+                osc_core::config::RigPlacement::preset(l).total()
+            })
+            .collect();
+        assert!(totals[0] > 0);
+        assert!(totals[0] < totals[1] && totals[1] < totals[2]);
     }
 }

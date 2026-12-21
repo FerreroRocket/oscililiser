@@ -10,7 +10,6 @@ publish.workspace = true
 [dependencies]
 osc-core = { path = "../osc-core" }
 osc-settings = { path = "../osc-settings" }
-osc-show = { path = "../osc-show" }
 anyhow.workspace = true
 toml.workspace = true
 egui = { workspace = true, features = ["default_fonts"] }

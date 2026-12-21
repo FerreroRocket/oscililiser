@@ -2439,7 +2439,6 @@ dependencies = [
  "egui-winit",
  "osc-core",
  "osc-settings",
- "osc-show",
  "png 0.18.1",
  "pollster",
  "toml",
