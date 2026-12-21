@@ -287,7 +287,195 @@ pub fn wash(t: f64) -> RigState {
     rig_with(&f, 0.3, 0.8)
 }
 
+/// Phase 14G: a blinder (flash lamp) at `pos`, aimed at the default camera with a small per-lamp spread.
+pub fn blinder(id: u8, pos: Vec3, level: f32) -> Fixture {
+    let to_cam = [-pos[0], -pos[1], -4.5 - pos[2]];
+    let s = (f32::from(id) * 1.7).sin() * 0.04;
+    Fixture {
+        kind: FixtureKind::Blinder,
+        id,
+        position: pos,
+        direction: norm([to_cam[0] / 3.2 + s, to_cam[1] / 3.2 - s, to_cam[2] / 3.2]),
+        color: [1.0, 0.8, 0.55],
+        intensity: level,
+        beam_angle: 0.6,
+        softness: 0.5,
+        ..Fixture::default()
+    }
+}
+
+/// The front truss row of `n` blinders (y 0.8, z −1.3, the 14G-1 layout), with a twinkly mix of levels.
+pub fn blinder_row(first_id: u8, n: usize, t: f64, levels: &[f32]) -> Vec<Fixture> {
+    (0..n)
+        .map(|i| {
+            let x = if n > 1 {
+                -1.25 + 2.5 * i as f32 / (n - 1) as f32
+            } else {
+                0.0
+            };
+            // The desk's twinkle: a small fast shimmer of the level (±15 %).
+            let tw = 1.0 + 0.15 * ((t as f32 * 37.0 + i as f32 * 2.3).sin());
+            blinder(
+                first_id + i as u8,
+                [x, 0.8, -1.3],
+                levels[i % levels.len()] * tw,
+            )
+        })
+        .collect()
+}
+
+/// Floor heads (y −0.9, z −1.1) shooting up through the haze in a mirrored fan.
+pub fn floor_heads(first_id: u8, n: usize, t: f64, color: [f32; 3]) -> Vec<Fixture> {
+    (0..n)
+        .map(|i| {
+            let u = if n > 1 {
+                i as f32 / (n - 1) as f32 * 2.0 - 1.0
+            } else {
+                0.0
+            };
+            let sway = 0.12 * (t as f32 * 0.8).sin();
+            head(
+                first_id + i as u8,
+                [u * 1.2, -0.9, -1.1],
+                [-u * 0.35 + sway * u.signum(), 1.0, 0.25 - 0.2 * u.abs()],
+                color,
+                0.1,
+                0.25,
+            )
+        })
+        .collect()
+}
+
+/// Some dim back-truss heads for context.
+pub fn back_heads(first_id: u8, color: [f32; 3], level: f32) -> Vec<Fixture> {
+    [-1.4f32, -0.5, 0.5, 1.4]
+        .iter()
+        .enumerate()
+        .map(|(i, &x)| {
+            let mut f = head(
+                first_id + i as u8,
+                [x, 0.92, -0.5],
+                [-x * 0.3, -1.0, -0.35],
+                color,
+                0.12,
+                0.3,
+            );
+            f.intensity = level;
+            f
+        })
+        .collect()
+}
+
+/// 14G-2 scenes: `blinders` (a lit row of 8 over dim heads), `floor` (floor heads aimed up), `rig24`
+/// (the 24-fixture perf rig: 6 top heads, 2 washes, 2 top lasers, 8 blinders, 4 floor heads, 2 floor
+/// lasers; `rig24_dark` with the blinders at 0) and `blinders_dark` (the row at level 0).
+pub fn rig_14g(name: &str, t: f64) -> Option<RigState> {
+    Some(match name {
+        "blinders" => {
+            let mut f = blinder_row(0, 8, t, &[1.0, 0.55, 0.85, 0.3, 0.3, 0.85, 0.55, 1.0]);
+            f.extend(back_heads(8, [0.25, 0.45, 1.0], 0.6));
+            rig_with(&f, 0.4, 0.0)
+        }
+        "blinders_dark" => {
+            let mut f = blinder_row(0, 8, t, &[0.0]);
+            f.extend(back_heads(8, [0.25, 0.45, 1.0], 0.6));
+            rig_with(&f, 0.4, 0.0)
+        }
+        "floor" => {
+            let mut f = floor_heads(0, 4, t, [0.2, 0.75, 1.0]);
+            f.extend(back_heads(4, [1.0, 0.25, 0.8], 0.5));
+            rig_with(&f, 0.4, 0.2)
+        }
+        "rig24" | "rig24_dark" => {
+            let mut f = back_heads(0, [0.3, 0.55, 1.0], 1.0);
+            f.push(head(
+                4,
+                [-2.0, 0.92, -0.5],
+                [0.5, -1.0, -0.3],
+                [1.0, 0.3, 0.8],
+                0.1,
+                0.3,
+            ));
+            f.push(head(
+                5,
+                [2.0, 0.92, -0.5],
+                [-0.5, -1.0, -0.3],
+                [1.0, 0.3, 0.8],
+                0.1,
+                0.3,
+            ));
+            let mut w1 = head(
+                6,
+                [-0.9, 0.92, -0.5],
+                [0.2, -1.0, -0.2],
+                [1.0, 0.5, 0.1],
+                0.7,
+                0.9,
+            );
+            w1.kind = FixtureKind::Wash;
+            let mut w2 = head(
+                7,
+                [0.9, 0.92, -0.5],
+                [-0.2, -1.0, -0.2],
+                [1.0, 0.5, 0.1],
+                0.7,
+                0.9,
+            );
+            w2.kind = FixtureKind::Wash;
+            f.extend([w1, w2]);
+            let fan = LaserPattern {
+                shape: LaserShape::Fan,
+                count: 24,
+                spread: 0.9,
+                ..LaserPattern::default()
+            };
+            f.push(laser(
+                8,
+                [-0.3, 0.92, -0.5],
+                [0.0, -0.3, -1.0],
+                [0.1, 1.0, 0.2],
+                fan,
+            ));
+            f.push(laser(
+                9,
+                [0.3, 0.92, -0.5],
+                [0.0, -0.3, -1.0],
+                [0.1, 1.0, 0.2],
+                fan,
+            ));
+            let levels: &[f32] = if name == "rig24" {
+                &[1.0, 0.5, 0.8, 0.3]
+            } else {
+                &[0.0]
+            };
+            f.extend(blinder_row(10, 8, t, levels));
+            f.extend(floor_heads(18, 4, t, [0.2, 0.75, 1.0]));
+            f.push(laser(
+                22,
+                [-0.6, -0.9, -1.0],
+                [0.0, 0.4, -1.0],
+                [1.0, 0.1, 0.1],
+                fan,
+            ));
+            f.push(laser(
+                23,
+                [0.6, -0.9, -1.0],
+                [0.0, 0.4, -1.0],
+                [1.0, 0.1, 0.1],
+                fan,
+            ));
+            rig_with(&f, 0.4, 0.1)
+        }
+        // No fixtures: the stage pass doesn't run (the perf baseline).
+        "none" => rig_with(&[], 0.4, 0.0),
+        _ => return None,
+    })
+}
+
 pub fn rig_for(name: &str, t: f64) -> RigState {
+    if let Some(r) = rig_14g(name, t) {
+        return r;
+    }
     match name {
         "fans" => fans(t),
         "tunnel" => tunnel(t),
