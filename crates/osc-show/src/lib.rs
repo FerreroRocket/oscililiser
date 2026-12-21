@@ -967,7 +967,7 @@ impl Desk {
                     LaserShape::Tunnel => 0.18 + 0.5 * f.bass_slow + self.kick_imp,
                     LaserShape::Sheet => 0.9 + 0.2 * f.harsh,
                     LaserShape::Wave => 0.7 + 0.2 * f.harsh,
-                    LaserShape::Single => 0.0,
+                    LaserShape::Single | LaserShape::Beams => 0.0,
                 } + 0.4 * fan_f;
                 u.spread.step(spread.clamp(0.0, 2.6), galvo_w, dt);
                 let amp_t = match u.shape {
