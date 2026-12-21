@@ -338,6 +338,11 @@ That reads as "PNGs flashing up". Phase 14 replaces them with a **persistent lig
   front / floor / sides, the counts of spotlights / lasers / blinders / washes) replaces the fixed layouts;
   `FixtureKind::Blinder` brings back the twinkly straight-on spotlights as 3D lamps in the haze, with every
   flash onset permitted by the FlashLimiter rules.
+  14G-1 API: `Desk::update` leaves blinders dark; the Director reads `Desk::blinder_request()`, asks
+  `FlashLimiter::permit_blinder(strobe_toggle)` (shared rolling window, one onset per frame, one onset a
+  second left for the strobe, none with strobe off) and calls `Desk::resolve_blinders(&mut rig,
+  BlinderGate { enabled, granted, ceiling })`. `layout::build(&RigPlacement, aspect)`; groups `FloorHeads`,
+  `SideHeads`, `Blinders`; new `[show.desk]` keys `blinder_*`; `DeskStatus::bar_pos`.
 
 ### How Claude should run this
 - **Claude Code runs natively on Windows** (not WSL): WASAPI loopback and Win32 overlay windows can't be tested from WSL.

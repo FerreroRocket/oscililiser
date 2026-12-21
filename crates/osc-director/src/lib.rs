@@ -1304,6 +1304,18 @@ impl Director {
             let mut rig =
                 self.desk
                     .update(time, &s, &self.due, &scene_colors, self.controls.edge_mode);
+            // Phase 14G: a blinder flash is a flash (rule 6): each onset needs a permit from the
+            // FlashLimiter, sharing the strobe's rate budget; strobe off darkens every blinder.
+            let granted = self.desk.blinder_request().is_some()
+                && self.limiter.permit_blinder(self.controls.strobe_enabled);
+            self.desk.resolve_blinders(
+                &mut rig,
+                osc_show::BlinderGate {
+                    enabled: self.limiter.enabled(self.controls.strobe_enabled),
+                    granted,
+                    ceiling: self.limiter.blinder_ceiling(),
+                },
+            );
             rig.style = self.style;
             rig
         };

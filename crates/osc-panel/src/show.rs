@@ -229,7 +229,10 @@ fn layout_of(value: &str) -> RigLayout {
 
 /// (heads, lasers, washes) in a layout.
 pub fn fixture_counts(layout: &str) -> (usize, usize, usize) {
-    let specs = osc_show::build_layout(layout_of(layout), 16.0 / 9.0);
+    let specs = osc_show::build_layout(
+        &osc_core::config::RigPlacement::preset(layout_of(layout)),
+        16.0 / 9.0,
+    );
     let n = |k| specs.iter().filter(|s| s.kind == k).count();
     (
         n(FixtureKind::MovingHead),
@@ -680,7 +683,10 @@ fn rig(panel: &mut Panel, ui: &mut Ui, style: &str, plan_h: f32) {
 
 /// A top-down plan of the rig: the screen at the top, the viewer at the bottom.
 fn schematic(p: &egui::Painter, r: Rect, layout: &str, on: bool) {
-    let specs = osc_show::build_layout(layout_of(layout), 16.0 / 9.0);
+    let specs = osc_show::build_layout(
+        &osc_core::config::RigPlacement::preset(layout_of(layout)),
+        16.0 / 9.0,
+    );
     let half_w = osc_core::rig::SCREEN_HEIGHT * 0.5 * 16.0 / 9.0;
     let k = if on { 1.0 } else { 0.45 };
     let fade = |c: Color32| c.gamma_multiply(k);

@@ -94,6 +94,8 @@ pub struct FlashLimiter {
     onset_next: usize,
     pending: [Option<FlashRequest>; MAX_PENDING],
     last_time: Option<f64>,
+    /// `mono` of the last recorded onset (strobe or blinder): at most one onset per frame.
+    last_onset: f64,
 }
 
 impl FlashLimiter {
@@ -112,6 +114,7 @@ impl FlashLimiter {
             onset_next: 0,
             pending: [None; MAX_PENDING],
             last_time: None,
+            last_onset: f64::NEG_INFINITY,
         }
     }
 
@@ -157,6 +160,7 @@ impl FlashLimiter {
     }
 
     fn record_onset(&mut self, time: f64) {
+        self.last_onset = time;
         self.onsets[self.onset_next] = time;
         self.onset_next = (self.onset_next + 1) % MAX_TRACKED;
         self.onset_count = (self.onset_count + 1).min(MAX_TRACKED);
@@ -268,6 +272,42 @@ impl FlashLimiter {
     /// Last output level.
     pub fn level(&self) -> f32 {
         self.out
+    }
+
+    /// Are flashes allowed at all (the config switch AND the runtime toggle)?
+    pub fn enabled(&self, runtime: bool) -> bool {
+        runtime && self.cfg.strobe_enabled
+    }
+
+    /// Phase 14G: a permit for one blinder flash onset this frame (call after [`FlashLimiter::step`] for
+    /// the frame). A blinder flash is a flash, so it obeys the same rules and *shares the strobe's rolling
+    /// rate window*:
+    /// - never with flashes disabled (`runtime` toggle or `strobe_enabled = false`);
+    /// - never in a frame that already had an onset (strobe or blinder): one onset per frame;
+    /// - only with room in the rolling 1 s window, and blinders always leave one onset of the budget free
+    ///   for the strobe (so with `max_per_second = 1` they never flash).
+    ///
+    /// A granted permit is recorded as an onset, so the strobe sees it too.
+    pub fn permit_blinder(&mut self, runtime: bool) -> bool {
+        if !self.enabled(runtime) || self.last_onset == self.mono {
+            return false;
+        }
+        let room = self.max_onsets().saturating_sub(1);
+        if self.onsets_in_window(self.mono) < room {
+            self.record_onset(self.mono);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Phase 14G: the level ceiling for blinder flashes: `max_level` with the brightness limit on, else 1.
+    pub fn blinder_ceiling(&self) -> f32 {
+        if self.cfg.limit_brightness {
+            self.cfg.max_level
+        } else {
+            1.0
+        }
     }
 }
 
@@ -741,5 +781,81 @@ mod tests {
             prev = out;
         }
         assert!(onsets <= 3, "{onsets} onsets in 1 s across a reload");
+    }
+    /// Phase 14G: blinder permits share the strobe's rolling window, leave one onset a second for the
+    /// strobe, allow one onset per frame and none with flashes off.
+    #[test]
+    fn blinder_permits_share_the_strobe_budget() {
+        for (limit_rate, fps) in [(true, 60.0f32), (true, 144.0), (false, 60.0)] {
+            let c = FlashConfig {
+                limit_rate,
+                ..cfg()
+            };
+            let mut lim = FlashLimiter::new(&c, 0.08);
+            let dt = 1.0 / fps;
+            let mut onsets: Vec<f64> = Vec::new();
+            let mut prev = 0.0f32;
+            let mut prev_rising = false;
+            for i in 0..(fps * 10.0) as usize {
+                let t = f64::from(i as f32 * dt);
+                // A strobe request every half second, a blinder request every frame.
+                if i % (fps as usize / 2) == 0 {
+                    lim.request(FlashRequest { at: t, level: 0.8 });
+                }
+                let level = lim.step(t, dt, true, 1.0, 1.0);
+                let rising = level > prev + 1e-3;
+                let strobe_onset = rising && !prev_rising;
+                prev_rising = rising;
+                prev = level;
+                let blinder = lim.permit_blinder(true);
+                assert!(!(blinder && strobe_onset), "two onsets in one frame");
+                if strobe_onset {
+                    onsets.push(t);
+                }
+                if blinder {
+                    onsets.push(t);
+                }
+                let window = onsets.iter().filter(|&&o| o > t - 1.0 + 1e-9).count();
+                let max = if limit_rate { 3 } else { MAX_TRACKED };
+                assert!(
+                    window <= max,
+                    "{window} onsets in a second (rate {limit_rate})"
+                );
+            }
+            assert!(onsets.len() >= 10);
+        }
+        // Blinders leave room for the strobe: with nothing else, two a second, not three.
+        let mut lim = FlashLimiter::new(&cfg(), 0.08);
+        let mut granted = 0;
+        for i in 0..60 {
+            lim.step(f64::from(i) / 60.0, 1.0 / 60.0, true, 1.0, 1.0);
+            granted += usize::from(lim.permit_blinder(true));
+        }
+        assert_eq!(granted, 2);
+        // max_per_second = 1: the one onset is the strobe's.
+        let mut lim = FlashLimiter::new(
+            &FlashConfig {
+                max_per_second: 1.0,
+                ..cfg()
+            },
+            0.08,
+        );
+        lim.step(0.0, 1.0 / 60.0, true, 1.0, 1.0);
+        assert!(!lim.permit_blinder(true));
+        // Off means off: the runtime toggle or the config switch.
+        let mut lim = FlashLimiter::new(&cfg(), 0.08);
+        lim.step(0.0, 1.0 / 60.0, false, 1.0, 1.0);
+        assert!(!lim.permit_blinder(false));
+        let mut lim = FlashLimiter::new(
+            &FlashConfig {
+                strobe_enabled: false,
+                ..cfg()
+            },
+            0.08,
+        );
+        lim.step(0.0, 1.0 / 60.0, true, 1.0, 1.0);
+        assert!(!lim.permit_blinder(true));
+        assert!(!lim.enabled(true));
+        assert_eq!(FlashLimiter::new(&cfg(), 0.08).blinder_ceiling(), 0.85);
     }
 }

@@ -2055,7 +2055,15 @@ fn events_reach_the_desk_at_their_scheduled_time() {
         due.sort_by(|a, b| a.time.total_cmp(&b.time));
         queue.retain(|e| e.time > *t);
         let want = desk.update(*t, s, &due, &p.scene_colors, false);
-        assert_eq!(p.rig, want, "frame {i}");
+        // Phase 14G: blinders are lit only through the Director's FlashLimiter permits (this desk has
+        // none), so compare everything else.
+        let mut got = p.rig;
+        for f in &mut got.fixtures {
+            if f.kind == osc_core::rig::FixtureKind::Blinder {
+                f.intensity = 0.0;
+            }
+        }
+        assert_eq!(got, want, "frame {i}");
         if puff_at.is_none() && p.rig.haze.puff > 0.5 {
             puff_at = Some(i);
         }
@@ -2266,4 +2274,156 @@ fn fuzzed_show_inputs_stay_in_range() {
             assert!(p.spawns.iter().all(|s| !replaced_by_rig(s.kind)));
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------- Phase 14G
+
+/// The blinders' intensities in a frame.
+fn blinders(p: &SceneParams) -> Vec<f32> {
+    p.rig.fixtures[..usize::from(p.rig.count)]
+        .iter()
+        .filter(|f| f.kind == osc_core::rig::FixtureKind::Blinder)
+        .map(|f| f.intensity)
+        .collect()
+}
+
+/// Flash onsets per frame: a blinder snapping on (from dark, or rising by more than its twinkle can),
+/// and the strobe starting to rise.
+fn flash_onsets(frames: &[SceneParams]) -> Vec<f64> {
+    let mut out = Vec::new();
+    let mut rising = false;
+    for w in frames.windows(2) {
+        let (a, b) = (blinders(&w[0]), blinders(&w[1]));
+        if a.iter()
+            .zip(&b)
+            .any(|(x, y)| *y > 0.0 && (*x == 0.0 || y - x >= 0.3))
+        {
+            out.push(w[1].time);
+        }
+        let up = w[1].strobe.level > w[0].strobe.level + 1e-3;
+        if up && !rising {
+            out.push(w[1].time);
+        }
+        rising = up;
+    }
+    out
+}
+
+/// A drop with a busy groove (accented snares, ghost snares, hats) and impacts: blinders flash on the
+/// hits, but blinder and strobe onsets together never exceed `max_per_second` in any rolling second, and
+/// a blinder never exceeds `max_level`.
+#[test]
+fn blinders_flash_on_hits_within_the_shared_flash_budget() {
+    let cfg = stage_config();
+    assert!(
+        cfg.show.rig.front.blinders > 0,
+        "the default rig has blinders"
+    );
+    for fps in [60.0, 120.0] {
+        let mut d = Director::new(&cfg);
+        let dt = 1.0 / fps;
+        let mut frames = Vec::new();
+        let mut next_k = 0u64;
+        for i in 0..(20.0 * fps) as usize {
+            let t = i as f64 * dt;
+            let mut events = Vec::new();
+            while next_k as f64 * SIXTEENTH <= t {
+                let at = next_k as f64 * SIXTEENTH;
+                for (kind, st) in groove_events(next_k, true) {
+                    events.push(ev(kind, st, at));
+                }
+                // An impact every 4 bars.
+                if next_k % 64 == 0 {
+                    events.push(ev(EventKind::DropStart, 1.0, at));
+                    events.push(ev(EventKind::SubReturn, 1.0, at));
+                }
+                next_k += 1;
+            }
+            frames.push(d.direct(&locked(t, Section::Drop), &events, t, dt as f32));
+        }
+        let onsets = flash_onsets(&frames);
+        let lit = frames
+            .iter()
+            .filter(|p| blinders(p).iter().any(|x| *x > 0.0))
+            .count();
+        assert!(lit > 0, "{fps} fps: the blinders flash");
+        for p in &frames {
+            for x in blinders(p) {
+                assert!(x <= cfg.flash.max_level + 1e-6, "blinder level {x}");
+            }
+        }
+        for (i, &t) in onsets.iter().enumerate() {
+            let n = onsets[i..]
+                .iter()
+                .take_while(|&&o| o < t + 1.0 - 1e-9)
+                .count();
+            assert!(
+                n <= cfg.flash.max_per_second as usize,
+                "{fps} fps: {n} flash onsets (blinders + strobe) in the second from {t}"
+            );
+        }
+        // Hostile input (impacts and kicks every frame) too.
+        let mut d = Director::new(&cfg);
+        let frames = hostile(&mut d, fps, 6.0, 7);
+        let onsets = flash_onsets(&frames);
+        for (i, &t) in onsets.iter().enumerate() {
+            let n = onsets[i..]
+                .iter()
+                .take_while(|&&o| o < t + 1.0 - 1e-9)
+                .count();
+            assert!(
+                n <= cfg.flash.max_per_second as usize,
+                "hostile: {n} in a second"
+            );
+        }
+    }
+}
+
+/// Strobe off (the runtime toggle or the config switch) means no blinder flashes at all, and switching it
+/// off mid-flash darkens the lamps on that frame.
+#[test]
+fn strobe_off_means_no_blinder_flashes() {
+    let mut cfg = stage_config();
+    let mut d = Director::new(&cfg);
+    let mut c = d.controls();
+    c.strobe_enabled = false;
+    d.set_controls(c);
+    let frames = run_groove(&mut d, Section::Drop, 0.0, 8.0, true);
+    assert!(frames.iter().all(|p| blinders(p).iter().all(|x| *x == 0.0)));
+    assert!(
+        hostile(&mut d, 60.0, 3.0, 4)
+            .iter()
+            .all(|p| blinders(p).iter().all(|x| *x == 0.0))
+    );
+
+    cfg.flash.strobe_enabled = false;
+    let mut d = Director::new(&cfg);
+    assert!(
+        hostile(&mut d, 60.0, 3.0, 5)
+            .iter()
+            .all(|p| blinders(p).iter().all(|x| *x == 0.0))
+    );
+
+    // On: the same input flashes them; toggled off mid-flash, they are dark from that frame on.
+    let cfg = stage_config();
+    let mut d = Director::new(&cfg);
+    let on = hostile(&mut d, 60.0, 2.0, 6);
+    assert!(on.iter().any(|p| blinders(p).iter().any(|x| *x > 0.0)));
+    let lit_at = on
+        .iter()
+        .rposition(|p| blinders(p).iter().any(|x| *x > 0.0))
+        .unwrap_or(0);
+    let mut d = Director::new(&cfg);
+    let _ = hostile(&mut d, 60.0, (lit_at + 1) as f64 / 60.0, 6);
+    let mut c = d.controls();
+    c.strobe_enabled = false;
+    d.set_controls(c);
+    let t = (lit_at + 1) as f64 / 60.0;
+    let p = d.direct(
+        &locked(t, Section::Drop),
+        &[ev(EventKind::SubReturn, 1.0, t)],
+        t,
+        1.0 / 60.0,
+    );
+    assert!(blinders(&p).iter().all(|x| *x == 0.0));
 }

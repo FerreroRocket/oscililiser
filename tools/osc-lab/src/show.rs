@@ -52,6 +52,13 @@ struct Frame {
     harsh: f32,
     /// The analyser's section (what the music is doing).
     music: Section,
+    /// Phase 14G: the desk's bar position and beat lock.
+    bar_pos: f64,
+    locked: bool,
+    /// Phase 14G: an event became due (reached the desk) this frame.
+    hit: bool,
+    /// The FlashLimiter's strobe level.
+    strobe: f32,
 }
 
 /// Per-track metrics.
@@ -101,6 +108,18 @@ struct Metrics {
     beam_share: f64,
     /// Phase 14F: laser beam moves per bar.
     beam_moves_per_bar: f64,
+    /// Phase 14G: share of head move starts within 15 ms of a grid point (8th) or a hit, while locked;
+    /// and the same over the whole track (unlocked: hits only).
+    on_grid: (f64, f64),
+    /// Phase 14G: share of lit-head time with angular speed < 0.05 rad/s.
+    hold_still: f64,
+    /// Phase 14G: share of dimmer rises (≥ 0.2 in a frame) within one frame of an event.
+    hit_sync: f64,
+    /// Phase 14G: head move starts per head per bar.
+    head_moves_per_bar: f64,
+    /// Phase 14G: blinder flash onsets per minute, and the most flash onsets (blinders + strobe) in any
+    /// rolling second.
+    blinders: (f64, usize),
 }
 
 fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metrics> {
@@ -118,7 +137,7 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
     }
     let mut director = Director::new(&cfg);
     director.set_view(ASPECT, false);
-    let groups: Vec<Group> = build_layout(config.show.layout, ASPECT)
+    let groups: Vec<Group> = build_layout(&config.show.rig, ASPECT)
         .iter()
         .map(|s| s.group)
         .collect();
@@ -134,6 +153,9 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
     // Drops as the analyser reports them (DropStart / SubReturn, 4 s debounce): what the show reacts to.
     let mut heard_drops: Vec<f64> = Vec::new();
     let mut last_used = 0;
+    // Phase 14G: hit times (events that drive lights) not yet due, as the Director schedules them.
+    let mut pending_hits: Vec<f64> = Vec::new();
+    let mut hit_times: Vec<f64> = Vec::new();
     for i in 0..n {
         let t = i as f64 / fps;
         fresh.clear();
@@ -157,6 +179,21 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
                 None => done = true,
             }
         }
+        for e in &fresh {
+            if is_hit(&e.kind) {
+                pending_hits.push(if e.time.is_finite() { e.time } else { t });
+            }
+        }
+        let before = pending_hits.len();
+        pending_hits.retain(|&h| {
+            if h <= t {
+                hit_times.push(h.max(t - 1.0 / fps));
+                false
+            } else {
+                true
+            }
+        });
+        let hit = pending_hits.len() < before;
         let scene = director.direct(&state, &fresh, t, (1.0 / fps) as f32);
         let rig = scene.rig;
         let st = director.desk_status();
@@ -184,8 +221,13 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
             loud: state.loudness.slow,
             harsh: state.harshness.slow,
             music: state.section,
+            bar_pos: st.bar_pos,
+            locked: st.locked,
+            hit,
+            strobe: scene.strobe.level,
         });
     }
+    hit_times.sort_by(|a, b| a.total_cmp(b));
     let looks_used = director.desk_status().looks_used;
     let dir = out.join(&name);
     std::fs::create_dir_all(&dir)?;
@@ -220,6 +262,7 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
     let mut m = metrics(name, &frames, &groups, looks_used, dur);
     density_metrics(&mut m, &frames, &drops, f64::from(bpm), fps);
     motion_metrics(&mut m, &frames, &groups, fps);
+    grid_metrics(&mut m, &frames, &hit_times, fps);
     let st = director.desk_status();
     let total: u32 = st.beam_moves.iter().sum();
     if total > 0 {
@@ -254,8 +297,13 @@ fn corr(x: &[f64], y: &[f64]) -> f64 {
     sxy / (sxx * syy).sqrt().max(1e-12)
 }
 
+/// Angle between two unit vectors, from the chord (precise for small angles, unlike `acos` of an f32 dot).
 fn angle(a: Vec3, b: Vec3) -> f64 {
-    f64::from((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).clamp(-1.0, 1.0)).acos()
+    let d: f64 = (0..3)
+        .map(|i| (f64::from(a[i]) - f64::from(b[i])).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    2.0 * (d * 0.5).min(1.0).asin()
 }
 
 /// Moving average over `w` samples (centred).
@@ -451,6 +499,11 @@ fn metrics(name: String, frames: &[Frame], groups: &[Group], looks_used: u32, du
         frozen_2bar: f64::NAN,
         beam_share: f64::NAN,
         beam_moves_per_bar: f64::NAN,
+        on_grid: (f64::NAN, f64::NAN),
+        hold_still: f64::NAN,
+        hit_sync: f64::NAN,
+        head_moves_per_bar: f64::NAN,
+        blinders: (f64::NAN, 0),
     }
 }
 
@@ -753,6 +806,131 @@ fn motion_metrics(m: &mut Metrics, frames: &[Frame], groups: &[Group], fps: f64)
     m.frozen_2bar = win.iter().filter(|w| !w.1).count() as f64 / win.len().max(1) as f64;
 }
 
+/// Phase 14G: events that light or move things (drum hits, onsets, accents), not bookkeeping.
+fn is_hit(k: &osc_core::EventKind) -> bool {
+    use osc_core::EventKind as K;
+    !matches!(
+        k,
+        K::Silence
+            | K::Resume
+            | K::SectionChange { .. }
+            | K::BuildUpStart
+            | K::BreakdownStart
+            | K::SweepEnd
+    )
+}
+
+/// Any of the sorted `times` within `lo..=hi`?
+fn any_in(times: &[f64], lo: f64, hi: f64) -> bool {
+    let i = times.partition_point(|&x| x < lo);
+    times.get(i).is_some_and(|&x| x <= hi)
+}
+
+/// Phase 14G: on-grid move starts, hold-still and hit-synced dimmer rises.
+/// - A head *move start* is a frame where its aim changes after a frame where it didn't. The move began
+///   between the two frames, so it is on the grid when an 8th-note grid point of the desk's clock (while
+///   locked) or a hit lies within [previous frame − 15 ms, this frame + 15 ms].
+/// - *hold still*: lit head-frames (dimmer × master > `LIT_F`) whose angular speed is < 0.05 rad/s.
+/// - *hit sync*: dimmer rises of ≥ 0.2 in one frame (any fixture) on a frame where an event became due or
+///   the frame after.
+fn grid_metrics(m: &mut Metrics, frames: &[Frame], hits: &[f64], fps: f64) {
+    let nfix = frames.first().map_or(0, |f| usize::from(f.rig.count));
+    let tol = 0.015;
+    // 8th grid points of the desk's clock (interpolated between frames).
+    let mut grid = Vec::new();
+    for p in frames.windows(2) {
+        let (x0, x1) = (p[0].bar_pos * 8.0, p[1].bar_pos * 8.0);
+        if p[1].locked && x1.floor() > x0.floor() && x1 > x0 {
+            let g = x0.floor() + 1.0;
+            grid.push(p[0].t + (g - x0) / (x1 - x0) * (p[1].t - p[0].t));
+        }
+    }
+    let (mut starts_l, mut on_l, mut starts, mut on) = (0usize, 0usize, 0usize, 0usize);
+    let (mut lit, mut still) = (0usize, 0usize);
+    let (mut rises, mut synced) = (0usize, 0usize);
+    let mut heads = 0usize;
+    for k in 0..nfix {
+        let is_head = frames[0].rig.fixtures[k].kind == FixtureKind::MovingHead;
+        heads += usize::from(is_head);
+        let mut was = true;
+        for (i, p) in frames.windows(2).enumerate() {
+            let (a, b) = (&p[0].rig.fixtures[k], &p[1].rig.fixtures[k]);
+            let lv = |f: &Frame, x: &osc_core::rig::Fixture| x.intensity * f.rig.master;
+            if lv(&p[1], b) - lv(&p[0], a) >= 0.2 {
+                rises += 1;
+                synced += usize::from(p[1].hit || p[0].hit);
+            }
+            if !is_head {
+                continue;
+            }
+            let ang = angle(a.direction, b.direction);
+            if lv(&p[1], b) > LIT_F {
+                lit += 1;
+                still += usize::from(ang * fps < 0.05);
+            }
+            let moving = ang > 1e-6;
+            if moving && !was && i > 0 {
+                let (lo, hi) = (p[0].t - tol, p[1].t + tol);
+                let h = any_in(hits, lo, hi);
+                starts += 1;
+                on += usize::from(h || any_in(&grid, lo, hi));
+                if !(h || any_in(&grid, lo, hi)) && std::env::var_os("OSC_GRID_DEBUG").is_some() {
+                    eprintln!(
+                        "off-grid move start: fixture {k} at {:.3} s (locked {})",
+                        p[1].t, p[1].locked
+                    );
+                }
+                if p[1].locked {
+                    starts_l += 1;
+                    on_l += usize::from(h || any_in(&grid, lo, hi));
+                }
+            }
+            was = moving;
+        }
+    }
+    let r = |a: usize, b: usize| {
+        if b == 0 {
+            f64::NAN
+        } else {
+            a as f64 / b as f64
+        }
+    };
+    m.on_grid = (r(on_l, starts_l), r(on, starts));
+    m.hold_still = r(still, lit);
+    m.hit_sync = r(synced, rises);
+    let bars = frames.last().map_or(0.0, |f| f.bar_pos).max(1.0);
+    m.head_moves_per_bar = starts as f64 / heads.max(1) as f64 / bars;
+    // Flash onsets: a blinder rising by more than its twinkle can (≥ 0.3, or from dark), and the strobe
+    // starting to rise.
+    let mut onsets: Vec<f64> = Vec::new();
+    let mut blinder_onsets = 0usize;
+    let mut rising = false;
+    for p in frames.windows(2) {
+        let b = (0..nfix).any(|k| {
+            let (a, b) = (&p[0].rig.fixtures[k], &p[1].rig.fixtures[k]);
+            b.kind == FixtureKind::Blinder
+                && b.intensity > 0.0
+                && (a.intensity == 0.0 || b.intensity - a.intensity >= 0.3)
+        });
+        let up = p[1].strobe > p[0].strobe + 1e-3;
+        if b {
+            blinder_onsets += 1;
+            onsets.push(p[1].t);
+        }
+        if up && !rising {
+            onsets.push(p[1].t);
+        }
+        rising = up;
+    }
+    onsets.sort_by(|a, b| a.total_cmp(b));
+    let max_1s = (0..onsets.len())
+        .map(|i| onsets[i..].partition_point(|&t| t < onsets[i] + 1.0))
+        .max()
+        .unwrap_or(0);
+    let mins = frames.last().map_or(1.0, |f| f.t / 60.0).max(1e-3);
+    m.blinders = (blinder_onsets as f64 / mins, max_1s);
+}
+
 fn rgb(c: [f32; 3], k: f32) -> RGBColor {
     let m = c[0].max(c[1]).max(c[2]).max(1e-3);
     let s = |x: f32| ((x / m).clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 * k.clamp(0.0, 1.0)) as u8;
@@ -1035,6 +1213,33 @@ pub fn run(config: &Config, audio: &Path, out: &Path, fps: f64, only: Option<&st
             f2(m.frozen_2bar),
             f2(m.beam_share),
             f2(m.beam_moves_per_bar),
+        )?;
+    }
+    writeln!(
+        md,
+        "\n## Locked moves (Phase 14G)\n\n\
+         on_grid = share of head move starts within 15 ms of an 8th-note grid point or a hit (locked / whole track). \
+         hold_still = share of lit-head time with angular speed < 0.05 rad/s. hit_sync = share of dimmer rises \
+         (≥ 0.2 in a frame) within one frame of an event. moves = head move starts per head per bar. \
+         blinders = blinder flash onsets per minute / the most flash onsets (blinders + strobe) in a rolling second.\n"
+    )?;
+    writeln!(
+        md,
+        "| track | on_grid locked / all | hold_still | hit_sync | moves/head/bar | blinders /min / max per s |"
+    )?;
+    writeln!(md, "|---|---:|---:|---:|---:|---:|")?;
+    for m in &ms {
+        writeln!(
+            md,
+            "| {} | {} / {} | {} | {} | {} | {} / {} |",
+            m.name,
+            f2(m.on_grid.0),
+            f2(m.on_grid.1),
+            f2(m.hold_still),
+            f2(m.hit_sync),
+            f2(m.head_moves_per_bar),
+            f1(m.blinders.0),
+            m.blinders.1,
         )?;
     }
     let act = |pat: &str| {

@@ -460,7 +460,7 @@ washes = 0
 
 [show.desk]                    # Phase 14B/14F: the lighting desk (moves, hits, choreography). Lights are dark unless the music lights them.
 head_max_speed = 9.0           # moving-head max angular speed: a move is stretched so it never goes faster, rad/s
-move_beats = 0.25              # a head's move between presets takes this many beats, then it holds still
+move_beats = 0.5               # a head's move takes this many beats (whole 8ths: it starts on an 8th, lands on the beat), then holds still
 galvo_move_beats = 0.125       # a laser beam's move (converge, split, cross, scan) takes this many beats
 galvo_hz = 7.0                 # laser tunnel opening smoothing, Hz
 ripple_beats = 0.0625          # ripple moves: each head / beam starts this many beats after its neighbour
@@ -498,6 +498,15 @@ dip_beats = 2.0                # …this many beats before it…
 dip_depth = 0.97               # …this deep (1 = blackout), then explodes on the drop
 color_phrase_bars = 8          # show colours step every this many bars (and on every look change)
 wash_level = 0.55              # wash / uplight level (they light large areas: deep and low), 0..1
+# Phase 14G: blinders (flash lamps facing you). Every flash needs a permit from the FlashLimiter's rules:
+# strobe off = no blinder flashes, and they share the max_per_second budget with the strobe.
+blinder_accent = 0.75          # a snare (or, when busy, a hat / onset / pattern hit) this strong flashes a lamp, 0..1
+blinder_level = 0.9            # blinder flash level, 0..1 (impacts: 1; [flash] max_level caps both)
+blinder_decay_ms = 120.0       # a blinder flash fades to black over about this long, ms
+blinder_twinkle = 0.15         # a lit lamp shimmers by up to ± this share (a small sparkle, never a flicker), 0..0.15
+blinder_gap_ms = 450.0         # at least this long between blinder flashes the desk asks for (impacts excepted), ms
+blinder_min_drive = 0.2        # blinders flash only while the show is driven at least this hard, 0..1
+blinder_color = [1.0, 0.8, 0.55]  # blinder colour, warm tungsten white (linear RGB; a preset's Spotlight colour overrides it)
 
 # Phase 14E: show colours per built-in palette (linear RGB, 1–4 per group). The desk alternates and chases
 # through them. A custom colour preset's Lasers / SplitLaser, SpotBeam / Spotlight and Accent override them.

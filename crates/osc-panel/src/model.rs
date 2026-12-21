@@ -142,7 +142,10 @@ pub fn key_group(section: &str, key: &str) -> Option<(usize, &'static str)> {
     }
     let has = |pats: &[&str]| pats.iter().any(|p| key.contains(p));
     // Match order matters (e.g. `tint_hold_ms` is colour, not choreography's `*_hold_bars`).
-    let i = if has(&["_drive", "calm_", "budget", "surge", "dip_"]) {
+    let i = if has(&["blinder"]) {
+        // Phase 14G: blinder flashes are hit-driven accents.
+        3
+    } else if has(&["_drive", "calm_", "budget", "surge", "dip_"]) {
         6
     } else if has(&["head_", "galvo", "pan", "tilt", "inertia", "overshoot"]) {
         0
@@ -696,6 +699,7 @@ mod tests {
         assert_eq!(g("wash_release_ms"), "Dimmers");
         assert_eq!(g("kick_push"), "Event pushes");
         assert_eq!(g("tunnel_kick"), "Event pushes");
+        assert_eq!(g("blinder_gap_ms"), "Event pushes");
         assert_eq!(g("shake_rad"), "Modulators");
         assert_eq!(g("look_min_bars"), "Choreography");
         assert_eq!(g("drop_hold_bars"), "Choreography");
