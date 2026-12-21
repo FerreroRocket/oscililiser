@@ -6,12 +6,10 @@ Updated 2026-12-21, after the v0.3.0 release.
 - **Latest release:** v0.3.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.3.0
   - It has a portable zip and an Inno Setup installer, built from the `release` branch.
   - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets).
-- **Working branch:** `phase-14-light-show`. Everything is merged here. It is identical to `release` except for this
-  docs tidy-up.
-- **`main` is stale.** It only has phases 0–2. All phase PRs (#3–#18) are still open and stacked (#18 → #17 → … → #4 → main).
-  - CI is green on #18.
-  - The user hasn't asked to merge them. If asked, merge bottom-up into main, or squash-merge #18's head into main after
-    checking with the user.
+- **`main` is current.** On 2026-12-21 all phase PRs (#3–#18) were merged by fast-forwarding `main`. Start new work from `main`:
+  one branch and one PR (base `main`) per phase.
+- **Licence:** GPL-3.0 (the user's choice). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
+  "-or-later".
 - **Version:** root `Cargo.toml` is at 0.3.0. Bump it for the next release.
 
 ## What the app does now (brief)

@@ -16,4 +16,4 @@ for Phase 0 feasibility results.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE).
+GPL-3.0, see [LICENSE](LICENSE).

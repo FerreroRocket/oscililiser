@@ -18,7 +18,7 @@ pub fn ui(panel: &mut Panel, ui: &mut Ui) {
         crt_label(
             ui,
             &format!(
-                "  v{}  ::  analog oscilloscope x 90s rave lightshow  ::  (c) the oscililiser authors, MIT",
+                "  v{}  ::  analog oscilloscope x 90s rave lightshow  ::  (c) the oscililiser authors, GPL-3.0",
                 env!("CARGO_PKG_VERSION")
             ),
             GREEN,
