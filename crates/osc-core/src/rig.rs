@@ -20,8 +20,15 @@ use serde::{Deserialize, Serialize};
 
 /// Height of the scope screen in world metres (its width is this × the output aspect ratio).
 pub const SCREEN_HEIGHT: f32 = 2.4;
-/// The most fixtures in a rig (the renderer's uniform/storage sizes depend on it).
-pub const MAX_FIXTURES: usize = 24;
+/// The recommended most fixtures in a rig (the performance target). Only advice: the panel shows it and
+/// warns above it, and nothing is refused.
+pub const RECOMMENDED_FIXTURES: usize = 24;
+/// Hard capacity (the renderer's storage buffers are this big): every kind at
+/// [`crate::config::RigPlacement::MAX_PER_KIND`] in every position, side towers counted twice. A valid
+/// `[show.rig]` can't exceed it.
+pub const MAX_FIXTURES: usize = 4 * 5 * crate::config::RigPlacement::MAX_PER_KIND as usize;
+// `RigState::count` and `Fixture::id` are u8.
+const _: () = assert!(MAX_FIXTURES <= u8::MAX as usize);
 /// The most rays one laser projector emits per frame (see [`laser_rays`]).
 pub const MAX_LASER_RAYS: usize = 48;
 /// The most individually aimed beams in a [`LaserShape::Beams`] laser (and bits in `LaserPattern::mask`).
@@ -214,12 +221,13 @@ impl Default for Camera {
 }
 
 /// Everything the renderer needs to draw the light show this frame.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RigState {
     /// How to draw it.
     pub style: ShowStyle,
-    /// Fixtures. Only the first `count` are valid; any of those may be `Off`.
-    pub fixtures: [Fixture; MAX_FIXTURES],
+    /// Fixtures (at least `count`, at most [`MAX_FIXTURES`]). Only the first `count` are valid; any of
+    /// those may be `Off`.
+    pub fixtures: Vec<Fixture>,
     /// Number of valid fixtures.
     pub count: u8,
     /// Haze.
@@ -234,7 +242,7 @@ impl Default for RigState {
     fn default() -> Self {
         RigState {
             style: ShowStyle::Stage,
-            fixtures: [Fixture::default(); MAX_FIXTURES],
+            fixtures: vec![Fixture::default(); RECOMMENDED_FIXTURES],
             count: 0,
             haze: Haze::default(),
             camera: Camera::default(),

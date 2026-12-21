@@ -128,13 +128,36 @@ struct Pending {
     ease: bool,
 }
 
+/// A set of fixtures, by index into `RigState::fixtures`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LampSet([u64; 4]);
+
+const _: () = assert!(MAX_FIXTURES <= 4 * 64);
+
+impl LampSet {
+    /// Add fixture `i` (< [`MAX_FIXTURES`]).
+    pub fn insert(&mut self, i: usize) {
+        self.0[i / 64] |= 1 << (i % 64);
+    }
+
+    /// Whether fixture `i` is in the set.
+    pub fn contains(&self, i: usize) -> bool {
+        self.0.get(i / 64).is_some_and(|w| w & (1 << (i % 64)) != 0)
+    }
+
+    /// Whether the set is empty.
+    pub fn is_empty(&self) -> bool {
+        self.0 == [0; 4]
+    }
+}
+
 /// Phase 14G: a blinder flash onset the desk wants this frame. The Director asks its FlashLimiter rules
 /// for a permit ([`Desk::blinder_request`], then [`Desk::resolve_blinders`]); a denied request leaves the
 /// lamps dark.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BlinderRequest {
-    /// Which fixtures (bit `i` = `RigState::fixtures[i]`, all of them blinders) flash.
-    pub lamps: u32,
+    /// Which fixtures (all of them blinders) flash.
+    pub lamps: LampSet,
     /// Peak level, 0..1.
     pub level: f32,
 }
@@ -766,7 +789,7 @@ impl Desk {
             self.blinder_chase = 0;
         } else if let (true, Some(r)) = (gate.granted, req) {
             for (i, u) in self.units.iter_mut().enumerate().take(n) {
-                if u.is_blinder() && r.lamps & (1 << i) != 0 {
+                if u.is_blinder() && r.lamps.contains(i) {
                     u.blink = u.blink.max(r.level.clamp(0.0, 1.0));
                 }
             }
@@ -1711,11 +1734,10 @@ impl Desk {
                 * if quiet_sec { 1.0 + slow } else { 1.0 };
             let gap_ok = time - self.blinder_last >= f64::from(gap);
             let lively = self.drive >= c.blinder_min_drive && music_on;
-            let mut lamps = 0u32;
+            let mut lamps = LampSet::default();
             let mut level = 0.0f32;
-            let bit = |k: usize| 1u32 << blinders[k];
             if cue == Some(BlinderCue::All) {
-                lamps = blinders.iter().fold(0, |m, &i| m | 1 << i);
+                blinders.iter().for_each(|&i| lamps.insert(i));
                 level = 1.0;
                 self.blinder_chase = 0;
             } else if gap_ok && lively && hits.any && self.blinder_chase > 0 {
@@ -1728,24 +1750,25 @@ impl Desk {
                 } else {
                     nb - 1 - k
                 };
-                lamps = bit(k.min(nb - 1));
+                lamps.insert(blinders[k.min(nb - 1)]);
                 level = c.blinder_level;
             } else if gap_ok && lively {
                 match cue {
                     Some(BlinderCue::Pair { seed, level: l }) => {
                         let np = nb.div_ceil(2);
                         let k = (seed % np as u64) as usize;
-                        lamps = bit(np - 1 - k) | bit(nb - np + k);
+                        lamps.insert(blinders[np - 1 - k]);
+                        lamps.insert(blinders[nb - np + k]);
                         level = l;
                     }
                     Some(BlinderCue::Single { seed, level: l }) => {
-                        lamps = bit((seed % nb as u64) as usize);
+                        lamps.insert(blinders[(seed % nb as u64) as usize]);
                         level = l;
                     }
                     _ => {}
                 }
             }
-            if lamps != 0 && level > DARK {
+            if !lamps.is_empty() && level > DARK {
                 self.blinder_last = time;
                 self.blinder_req = Some(BlinderRequest {
                     lamps,
@@ -1917,7 +1940,8 @@ impl Desk {
         // ---- output
         let mut rig = RigState {
             style: self.show.style,
-            count: self.units.len().min(MAX_FIXTURES) as u8,
+            fixtures: vec![Fixture::default(); self.units.len()],
+            count: self.units.len() as u8, // `layout::build` keeps it within MAX_FIXTURES
             master: if edge_mode {
                 fin(self.show.edge_intensity, 0.0, 1.0)
             } else {

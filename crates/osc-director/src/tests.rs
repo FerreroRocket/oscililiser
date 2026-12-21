@@ -2024,7 +2024,7 @@ fn classic_is_unchanged_and_the_rig_styles_only_drop_the_replaced_accents() {
             let mut a = c.clone();
             a.spawns = kept;
             a.sweeps.intensity = 0.0;
-            a.rig = p.rig;
+            a.rig = p.rig.clone();
             assert_eq!(&a, p, "{style:?} at t {}", c.time);
         }
     }
@@ -2057,7 +2057,7 @@ fn events_reach_the_desk_at_their_scheduled_time() {
         let want = desk.update(*t, s, &due, &p.scene_colors, false);
         // Phase 14G: blinders are lit only through the Director's FlashLimiter permits (this desk has
         // none), so compare everything else.
-        let mut got = p.rig;
+        let mut got = p.rig.clone();
         for f in &mut got.fixtures {
             if f.kind == osc_core::rig::FixtureKind::Blinder {
                 f.intensity = 0.0;

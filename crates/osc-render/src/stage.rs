@@ -396,7 +396,9 @@ impl StagePack {
         self.cones.clear();
         self.rays.clear();
         self.scratch.clear();
-        let fixtures = &rig.fixtures[..(rig.count as usize).min(MAX_FIXTURES)];
+        let fixtures = &rig.fixtures[..(rig.count as usize)
+            .min(rig.fixtures.len())
+            .min(MAX_FIXTURES)];
 
         for f in fixtures {
             if f.intensity <= 0.0 || !finite3(f.position) || !finite3(f.direction) {
@@ -892,7 +894,7 @@ mod tests {
         laser_rays(&rig.fixtures[1], &mut dirs);
         assert_eq!(&a.rays[0].dir[..3], &dirs[0]);
         // Hybrid: the lasers are vectors, so the stage pass keeps the heads and drops the rays.
-        let mut hybrid = rig;
+        let mut hybrid = rig.clone();
         hybrid.style = ShowStyle::Hybrid;
         assert!(stage_wanted(&hybrid) && !stage_draws_lasers(&hybrid) && stage_draws_lasers(&rig));
         a.build(

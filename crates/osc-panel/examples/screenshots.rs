@@ -208,7 +208,7 @@ fn rig(off: &mut Offscreen, out: &Path, t: Option<f64>) {
         &off.render(&mut p, SIZE, 3, vec![], t),
     );
 
-    // Custom and full: floor blinders instead of top washes, a head on each side tower (24 = the cap).
+    // Custom and full: floor blinders instead of top washes, a head on each side tower (24 = the recommended maximum).
     let mut p = panel();
     p.tab = Tab::Show;
     for (k, v) in [
@@ -220,6 +220,18 @@ fn rig(off: &mut Offscreen, out: &Path, t: Option<f64>) {
     }
     save(
         &out.join("panel_rig_custom_full.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+
+    // Over the recommended maximum: amber total and note, + still works.
+    for (k, v) in [
+        ("show.rig.top.spotlights", 12),
+        ("show.rig.floor.lasers", 6),
+    ] {
+        p.apply(k, Value::Integer(v)).unwrap();
+    }
+    save(
+        &out.join("panel_rig_over_recommended.png"),
         &off.render(&mut p, SIZE, 3, vec![], t),
     );
 

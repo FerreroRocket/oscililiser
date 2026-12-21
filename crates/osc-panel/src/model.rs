@@ -145,12 +145,12 @@ pub fn fallback_help(s: &Setting) -> Option<String> {
     let slot = crate::rig::SLOTS.iter().find(|x| x.key == slot)?;
     let kind = crate::rig::KINDS.iter().find(|k| k.key == s.key)?;
     Some(format!(
-        "{}: {}. Position: {}. 0..{}, at most {} fixtures in all (the Show tab has an editor).",
+        "{}: {}. Position: {}. 0..{}, {} fixtures in all is the recommended maximum (the Show tab has an editor).",
         kind.label,
         kind.blurb,
         slot.blurb.to_lowercase(),
         osc_core::config::RigPlacement::MAX_PER_KIND,
-        osc_core::rig::MAX_FIXTURES
+        osc_core::rig::RECOMMENDED_FIXTURES
     ))
 }
 

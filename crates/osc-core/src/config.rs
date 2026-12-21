@@ -1230,7 +1230,7 @@ impl RigSlot {
 /// `floor` = along the bottom of the stage, aimed up; `sides` = a tower each side of the screen
 /// (mirrored: the counts are per side, so they count twice). Each position spreads its fixtures evenly
 /// across its width, kinds interleaved symmetrically. At most [`RigPlacement::MAX_PER_KIND`] of a kind
-/// per slot and [`crate::rig::MAX_FIXTURES`] in all.
+/// per slot; more than [`crate::rig::RECOMMENDED_FIXTURES`] in all is allowed but not recommended (slower).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RigPlacement {
@@ -1269,7 +1269,7 @@ impl RigPlacement {
                 sides: s(0, 0, 0, 0),
             },
             RigLayout::Club => RigPlacement::default(),
-            // The full 24: a second (front) truss of heads and blinders, and a head on each side tower.
+            // The recommended 24: a second (front) truss of heads and blinders, and a head on each side tower.
             RigLayout::Arena => RigPlacement {
                 top: s(6, 2, 0, 0),
                 front: s(2, 0, 4, 0),
@@ -1948,13 +1948,6 @@ impl Config {
                     ));
                 }
             }
-        }
-        if sh.rig.total() > crate::rig::MAX_FIXTURES {
-            errs.push(format!(
-                "show.rig has {} fixtures (sides count twice); at most {}",
-                sh.rig.total(),
-                crate::rig::MAX_FIXTURES
-            ));
         }
         let d = &sh.desk;
         for (name, x, lo, hi) in [

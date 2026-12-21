@@ -418,15 +418,20 @@ fn rig_editor_writes_valid_toml_to_the_real_store() {
         assert_eq!(p.simple_error, None, "{l:?}");
         frames(&mut p, 1);
     }
-    // Arena is the full 24: every + is blocked, the grid still draws.
-    let full = rig::placement(p.settings());
-    assert!(rig::full(&full));
+    // Arena is the recommended 24: more can still be added, and the grid still draws.
+    let arena = rig::placement(p.settings());
+    assert!(!rig::over_recommended(&arena));
     for si in 0..4 {
         for ki in 0..4 {
             rig::step(&mut p, si, ki, 1);
         }
     }
-    assert_eq!(rig::placement(p.settings()), full);
+    let over = rig::placement(p.settings());
+    assert_eq!(over.total(), arena.total() + 20);
+    assert!(rig::over_recommended(&over));
+    frames(&mut p, 1);
+    rig::apply_preset(&mut p, RigLayout::Minimal);
+    rig::apply_preset(&mut p, RigLayout::Arena);
     // A custom edit: one fewer front spotlight, one more floor blinder.
     rig::step(&mut p, 1, 0, -1);
     rig::step(&mut p, 2, 2, 1);
