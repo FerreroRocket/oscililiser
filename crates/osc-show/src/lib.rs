@@ -100,6 +100,8 @@ pub struct DeskStatus {
     pub beam_moves: [u32; 7],
     /// Phase 14G: the desk's bar position (bars, with the fraction; its grid follows this).
     pub bar_pos: f64,
+    /// Phase 14G-1b: scheduled head moves so far, and how many the desk lit.
+    pub head_moves: (u32, u32),
 }
 
 /// How a group's show colours are spread over its fixtures (Phase 14E).
@@ -164,6 +166,11 @@ struct Unit {
     /// Sustained level (holds) and its target this frame.
     hold: f32,
     hold_t: f32,
+    /// Phase 14G-1b: a lit move: the head glows from its move's start until the end of this window
+    /// (landing + a held beat or two), at `glow_lvl`; `glow` is the envelope.
+    glow: f32,
+    glow_win: (f64, f64),
+    glow_lvl: f32,
     /// Lasers: a move holds the laser on until then.
     lit_until: f64,
     /// Phase 14G: heads: the span (start, end) of the current or next scheduled move, seconds.
@@ -207,6 +214,9 @@ impl Unit {
             lit_until: f64::NEG_INFINITY,
             span: (f64::NEG_INFINITY, f64::NEG_INFINITY),
             blink: 0.0,
+            glow: 0.0,
+            glow_win: (f64::NEG_INFINITY, f64::NEG_INFINITY),
+            glow_lvl: 0.0,
             bx: [Glide::at(0.0); MAX_BEAMS],
             by: [Glide::at(0.0); MAX_BEAMS],
             bwant: [(0.0, 0.0); MAX_BEAMS],
@@ -254,16 +264,16 @@ impl Unit {
     /// Phase 14G: a pattern hit (drum bumps, chases): like [`Unit::bump`], but a head in the middle of a
     /// move stays dark (moves happen in the dark; the light lands with the head).
     fn hit(&mut self, amount: f32, tint: Option<Rgb>, time: f64) {
-        if !self.in_move(time) {
+        if !self.dark_move(time) {
             self.bump(amount, tint);
         }
     }
 
     /// Phase 14G: a head's deliberate move: from rest at `at` (a grid point or a hit), eased, lasting `dur`,
     /// then dead still.
-    fn move_to(&mut self, pan: f32, tilt: f32, at: f64, dur: f32) {
+    fn move_to(&mut self, pan: f32, tilt: f32, at: f64, dur: f32) -> bool {
         if (pan - self.want.0).abs() < 1e-4 && (tilt - self.want.1).abs() < 1e-4 {
-            return;
+            return false;
         }
         self.want = (pan, tilt);
         self.pend = Some(Pending {
@@ -274,6 +284,12 @@ impl Unit {
             ease: true,
         });
         self.span = (at, at + f64::from(dur));
+        true
+    }
+
+    /// Phase 14G-1b: an *unlit* head in a move (a dark repositioning): pattern hits skip it.
+    fn dark_move(&self, time: f64) -> bool {
+        self.in_move(time) && !(time >= self.glow_win.0 - 1e-6 && time < self.glow_win.1)
     }
 
     /// Outward pan sign (towards this fixture's side of the stage, whichever way it faces).
@@ -363,6 +379,18 @@ impl Unit {
             }
         }
     }
+}
+
+/// Phase 14G-1b: how this frame's head moves are lit.
+#[derive(Debug, Clone, Copy)]
+struct LitMove {
+    /// Lit moves allowed now (music playing in a groove, build or drop).
+    ok: bool,
+    /// Held lit this long after landing. Seconds.
+    hold_s: f64,
+    level: f32,
+    /// Most heads one move lights.
+    cap: usize,
 }
 
 /// A sweeping sound in progress.
@@ -525,6 +553,9 @@ pub struct Desk {
     blinder_scale: f32,
     blinder_time: f64,
     snare_times: [f64; 4],
+    /// Phase 14G-1b: head moves so far, and how many of them were lit.
+    head_moves: u32,
+    lit_head_moves: u32,
 }
 
 impl Desk {
@@ -606,6 +637,8 @@ impl Desk {
             blinder_scale: 0.0,
             blinder_time: 0.0,
             snare_times: [f64::NEG_INFINITY; 4],
+            head_moves: 0,
+            lit_head_moves: 0,
         }
     }
 
@@ -668,6 +701,7 @@ impl Desk {
             surges: self.surges,
             beam_moves: self.beam_moves,
             bar_pos: self.bar_pos,
+            head_moves: (self.head_moves, self.lit_head_moves),
         }
     }
 
@@ -1117,11 +1151,9 @@ impl Desk {
         };
         let build_tilt = 0.5 * (build * 4.0).floor() / 4.0;
         let step_s = 0.5 * beat_s;
-        let section_min = match self.section {
-            Section::Drop => 1,
-            Section::BuildUp => 2,
-            _ => 4,
-        };
+        // Phase 14G-1b: a lit move every bar at most (the truss and the floor heads take turns, so each
+        // group moves every other bar and holds lit in between).
+        let section_min = 4;
         let head_every = if look.head == HeadMove::Sweep {
             8
         } else {
@@ -1143,6 +1175,18 @@ impl Desk {
             (1.5 * longest / (vmax.max(0.01) * step_s)).ceil() as i64
         };
         let heads_busy = self.units.iter().any(|u| u.busy(time));
+        // Phase 14G-1b: moves in a groove, build or drop are *lit*: the moving group glows from the move's
+        // start, through the landing, and holds lit for `head_hold_beats`, then fades.
+        let lit_sections =
+            |k: Section| matches!(k, Section::Groove | Section::Drop | Section::BuildUp);
+        let lit_ok = music_on && lit_sections(self.section) && lit_sections(state.section);
+        let lit = LitMove {
+            ok: lit_ok,
+            hold_s: f64::from(c.head_hold_beats.max(0.0) * beat_s),
+            level: c.head_glow * sec_level,
+            // A group of up to 6 always moves and lights whole (coordinated); bigger ones by mirrored pairs.
+            cap: ((self.budget * c.head_lit_share.clamp(0.0, 1.0)).round() as usize).max(6),
+        };
         // The converge snaps at the hit; the fan-out waits for the next grid point (or hit).
         let impact_due = impact != 2 || hits.any || (self.locked && step8_x);
         if impact != self.impact_moved && impact_due {
@@ -1151,9 +1195,22 @@ impl Desk {
                 let targets = self.head_targets(self.head_k, impact, edge, build_tilt, phrase4);
                 let n = if impact == 1 { 1 } else { base_steps };
                 let n = n.max(steps_for(&targets, &self.units));
+                // On a hit: now. On a grid point: exactly when it was (between frames).
+                let at = if hits.any || !(self.locked && step8_x) {
+                    time
+                } else {
+                    time - ((beat_pos * 2.0).fract()) * f64::from(step_s)
+                };
+                let mut moved = Vec::new();
                 for (ui, p, t, _) in targets {
-                    self.units[ui].move_to(p, t, time, n as f32 * step_s);
+                    if self.units[ui].move_to(p, t, at, n as f32 * step_s) {
+                        moved.push(ui);
+                    }
                 }
+                // An impact is a featured hit: in a groove, build or drop its moves are lit too (for the
+                // move only, no hold, so the rig doesn't stay up).
+                let featured = LitMove { hold_s: 0.0, ..lit };
+                self.light_move(self.head_k, &moved, &featured);
             }
         } else if impact == 0 && (music_on || pad_on) && !heads_busy {
             if self.locked {
@@ -1176,14 +1233,21 @@ impl Desk {
                             self.head_k = k;
                             self.last_head_land = land;
                             self.last_head_move = at;
+                            let set = self.lit_set(k, &lit);
+                            let mut moved = Vec::new();
                             for (ui, p, t, d) in targets {
-                                self.units[ui].move_to(
-                                    p,
-                                    t,
-                                    at + f64::from(f32::from(d) * step_s),
-                                    n as f32 * step_s,
-                                );
+                                if set.contains(&ui)
+                                    && self.units[ui].move_to(
+                                        p,
+                                        t,
+                                        at + f64::from(f32::from(d) * step_s),
+                                        n as f32 * step_s,
+                                    )
+                                {
+                                    moved.push(ui);
+                                }
                             }
+                            self.light_move(k, &moved, &lit);
                         }
                     }
                 }
@@ -1198,14 +1262,21 @@ impl Desk {
                     .min(2 * head_every);
                 self.head_k = k;
                 self.last_head_move = time;
+                let set = self.lit_set(k, &lit);
+                let mut moved = Vec::new();
                 for (ui, p, t, d) in targets {
-                    self.units[ui].move_to(
-                        p,
-                        t,
-                        time + f64::from(f32::from(d) * step_s),
-                        n as f32 * step_s,
-                    );
+                    if set.contains(&ui)
+                        && self.units[ui].move_to(
+                            p,
+                            t,
+                            time + f64::from(f32::from(d) * step_s),
+                            n as f32 * step_s,
+                        )
+                    {
+                        moved.push(ui);
+                    }
                 }
+                self.light_move(k, &moved, &lit);
             }
         }
         // Washes don't move (edge mode steers them out once); blinders face the camera.
@@ -1628,7 +1699,17 @@ impl Desk {
             if fill && hits.any && self.blinder_chase == 0 && cue != Some(BlinderCue::All) {
                 self.blinder_chase = nb as u32;
             }
-            let gap_ok = time - self.blinder_last >= f64::from(c.blinder_gap_ms.max(0.0) / 1000.0);
+            // Calm music and quiet sections flash rarely; dnb drops stay lively.
+            let slow = c.blinder_calm_slow.max(0.0);
+            let quiet_sec = matches!(
+                state.section,
+                Section::Intro | Section::Breakdown | Section::Outro
+            );
+            let gap = c.blinder_gap_ms.max(0.0) / 1000.0
+                * (1.0 + slow * calm)
+                * (1.0 + slow * (0.7 - self.drive).max(0.0))
+                * if quiet_sec { 1.0 + slow } else { 1.0 };
+            let gap_ok = time - self.blinder_last >= f64::from(gap);
             let lively = self.drive >= c.blinder_min_drive && music_on;
             let mut lamps = 0u32;
             let mut level = 0.0f32;
@@ -1684,6 +1765,26 @@ impl Desk {
             u.advance(time, dt);
             if u.hold < DARK && u.hold_t > 0.0 && !hits.any && !quiet {
                 u.hold_t = 0.0;
+            }
+            // Lit moves: the glow fades up over ~70 ms (snaps on with a hit), and releases like a hold.
+            let glow_t = if time >= u.glow_win.0 - 1e-6 && time < u.glow_win.1 {
+                u.glow_lvl
+            } else {
+                0.0
+            };
+            u.glow = if glow_t > u.glow && hits.any {
+                glow_t
+            } else {
+                dimmer(
+                    u.glow,
+                    glow_t,
+                    0.07,
+                    c.dimmer_release_ms.max(1.0) / 1000.0 * (1.0 + calm),
+                    dt,
+                )
+            };
+            if u.glow < DARK && glow_t == 0.0 {
+                u.glow = 0.0;
             }
             u.blink *= decay(blink_tau, dt);
             if u.blink < DARK {
@@ -1846,9 +1947,13 @@ impl Desk {
             } else {
                 1.0
             };
-            let mut intensity =
-                (u.flash.max(u.hold) * (1.0 - self.dip) * wash * u.fade * energy * centre)
-                    .clamp(0.0, 1.0);
+            let mut intensity = (u.flash.max(u.hold).max(u.glow)
+                * (1.0 - self.dip)
+                * wash
+                * u.fade
+                * energy
+                * centre)
+                .clamp(0.0, 1.0);
             // Blinders stay dark here: only `resolve_blinders` lights them (with a FlashLimiter permit).
             if intensity < DARK || (u.is_laser() && u.mask == 0) || u.is_blinder() {
                 intensity = 0.0;
@@ -1916,6 +2021,65 @@ impl Desk {
         rig
     }
 
+    /// Phase 14G-1b: which heads take move `k`. Head moves are *seen*: only the group that will be lit
+    /// moves (the rest hold still, dark). The truss heads (top, front, sides) and the floor heads take turns
+    /// (call and response); a look led by the lasers moves only the floor heads, every other turn. A group
+    /// larger than the cap lights mirrored pairs, rotating from the centre out. Outside grooves, builds
+    /// and drops (or with no music) nothing moves.
+    fn lit_set(&self, k: u64, lit: &LitMove) -> Vec<usize> {
+        if !lit.ok {
+            return Vec::new();
+        }
+        let truss = self.sorted(&[Group::Heads, Group::NearHeads, Group::SideHeads]);
+        let floor = self.sorted(&[Group::FloorHeads]);
+        #[allow(clippy::if_same_then_else)]
+        let members = if !self.look.heads_active() {
+            // Supporting a laser look: the floor heads every other turn, the truss every fourth.
+            match k % 4 {
+                1 | 3 if !floor.is_empty() => floor,
+                0 => truss,
+                _ => Vec::new(),
+            }
+        } else if floor.is_empty() || (!truss.is_empty() && k % 2 == 0) {
+            truss
+        } else {
+            floor
+        };
+        let n = members.len();
+        if n <= lit.cap {
+            return members;
+        }
+        let np = n.div_ceil(2);
+        let m = lit.cap.div_ceil(2).min(np);
+        let o = ((k / 2) as usize) % np;
+        let mut v = Vec::new();
+        for j in 0..m {
+            let p = (o + j) % np;
+            v.push(members[np - 1 - p]);
+            v.push(members[n - np + p]);
+        }
+        v.dedup();
+        v
+    }
+
+    /// Phase 14G-1b: light the heads that took move `k`: each glows from its move's start, through the
+    /// landing, for `head_hold_beats` more, then fades.
+    fn light_move(&mut self, _k: u64, moved: &[usize], lit: &LitMove) {
+        if moved.is_empty() {
+            return;
+        }
+        self.head_moves += 1;
+        if !lit.ok {
+            return;
+        }
+        self.lit_head_moves += 1;
+        for &i in moved {
+            let u = &mut self.units[i];
+            u.glow_win = (u.span.0, u.span.1 + lit.hold_s);
+            u.glow_lvl = lit.level.clamp(0.0, 1.0);
+        }
+    }
+
     /// Phase 14G: where every moving head goes on move `k`: `(unit, pan, tilt, delay in 8ths)`. The look's
     /// preset and symmetry place the truss heads; floor heads shoot up through the haze and counter-move
     /// (their pan offsets are mirrored against the truss); a sweeping sound swings every head to its
@@ -1934,14 +2098,15 @@ impl Desk {
             1 => HeadPreset::Centre,
             2 => HeadPreset::Fan,
             _ => match look.head {
-                HeadMove::Hold => look.presets[phrase4 % 2],
-                HeadMove::Swap | HeadMove::Sweep => {
-                    look.presets[((k + phrase4 as u64) % 2) as usize]
-                }
+                // Phase 14G-1b: the truss and floor heads take turns, so each group's own move count is
+                // k / 2; a "hold" look re-aims at half that rate.
+                HeadMove::Hold => look.presets[((k / 4 + phrase4 as u64) % 2) as usize],
+                // (A phrase change would cancel every other turn here, so only "hold" uses it.)
+                HeadMove::Swap | HeadMove::Sweep => look.presets[((k / 2) % 2) as usize],
             },
         };
         // Unison looks swing the whole truss one way, then the other.
-        let swing = if k % 4 < 2 { 1.0 } else { -1.0 };
+        let swing = if (k / 2) % 4 < 2 { 1.0 } else { -1.0 };
         let mut out = Vec::new();
         for (ui, u) in self.units.iter().enumerate() {
             if !u.is_head() {
@@ -1964,7 +2129,7 @@ impl Desk {
                 w = -w;
             }
             let mut delay = if look.sym == Sym::Ripple && impact == 0 {
-                ((s.gi as u64 + k) % 2) as u8
+                ((s.gi as u64 + k / 2) % 2) as u8
             } else {
                 0
             };
@@ -1981,7 +2146,7 @@ impl Desk {
                     }),
                     HeadPreset::Fan => (s.home_pan + 0.6 * w, 0.95),
                     HeadPreset::Cross => (s.home_pan - 0.55 * w, 0.85),
-                    HeadPreset::Down => (s.home_pan + 0.05 * w, 1.4),
+                    HeadPreset::Down => (s.home_pan + 0.12 * w, 1.2),
                     HeadPreset::Audience => (s.home_pan + 0.3 * w, 0.45),
                     HeadPreset::Ceiling => (s.home_pan + 0.4 * w, 1.15),
                 }

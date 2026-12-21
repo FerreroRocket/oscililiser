@@ -507,6 +507,10 @@ blinder_twinkle = 0.15         # a lit lamp shimmers by up to ± this share (a s
 blinder_gap_ms = 450.0         # at least this long between blinder flashes the desk asks for (impacts excepted), ms
 blinder_min_drive = 0.2        # blinders flash only while the show is driven at least this hard, 0..1
 blinder_color = [1.0, 0.8, 0.55]  # blinder colour, warm tungsten white (linear RGB; a preset's Spotlight colour overrides it)
+blinder_calm_slow = 5.0        # calm music / quiet sections: the gap between blinder flashes grows by 1 + this × calm (× (1 + this) in intros, breakdowns, outros)
+head_hold_beats = 1.25         # a lit head move (grooves, builds, drops) holds lit this many beats after it lands, then fades
+head_glow = 0.8                # level of a lit head move, 0..1
+head_lit_share = 0.6           # a lit move lights at most this share of the density budget (at least a pair), 0..1
 
 # Phase 14E: show colours per built-in palette (linear RGB, 1–4 per group). The desk alternates and chases
 # through them. A custom colour preset's Lasers / SplitLaser, SpotBeam / Spotlight and Accent override them.

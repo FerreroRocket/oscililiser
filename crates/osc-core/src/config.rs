@@ -1534,6 +1534,16 @@ pub struct DeskConfig {
     /// Phase 14G: blinder colour (linear RGB; warm tungsten white). A custom preset's Spotlight colour
     /// overrides it.
     pub blinder_color: [f32; 3],
+    /// Phase 14G-1b: blinders ask less often in calm music and quiet sections: the gap between asks is
+    /// multiplied by 1 + this × calm (and by 1 + this in intros, breakdowns and outros). ≥ 0.
+    pub blinder_calm_slow: f32,
+    /// Phase 14G-1b: a lit head move holds lit this many beats after it lands, then fades.
+    pub head_hold_beats: f32,
+    /// Phase 14G-1b: level of a lit head move, 0..1.
+    pub head_glow: f32,
+    /// Phase 14G-1b: a lit move lights at most this share of the density budget's fixtures (at least
+    /// a pair), 0..1.
+    pub head_lit_share: f32,
 }
 
 impl Default for DeskConfig {
@@ -1594,6 +1604,10 @@ impl Default for DeskConfig {
             blinder_gap_ms: 450.0,
             blinder_min_drive: 0.2,
             blinder_color: [1.0, 0.8, 0.55],
+            blinder_calm_slow: 5.0,
+            head_hold_beats: 1.25,
+            head_glow: 0.8,
+            head_lit_share: 0.6,
         }
     }
 }
@@ -1985,6 +1999,10 @@ impl Config {
             ("blinder_twinkle", d.blinder_twinkle, 0.0, 0.15),
             ("blinder_gap_ms", d.blinder_gap_ms, 0.0, 10000.0),
             ("blinder_min_drive", d.blinder_min_drive, 0.0, 1.0),
+            ("blinder_calm_slow", d.blinder_calm_slow, 0.0, 20.0),
+            ("head_hold_beats", d.head_hold_beats, 0.0, 8.0),
+            ("head_glow", d.head_glow, 0.0, 1.0),
+            ("head_lit_share", d.head_lit_share, 0.0, 1.0),
         ] {
             if !(lo..=hi).contains(&x) {
                 errs.push(format!("show.desk.{name} must be in {lo}..={hi}"));
