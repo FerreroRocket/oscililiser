@@ -9,7 +9,7 @@
 //! Flags: --seconds N   stop after N seconds (default: run until Ctrl+C)
 //!        --plain       one log line per 0.5 s instead of the redrawn meter
 //!
-//! Throwaway spike: see docs/SPIKES.md.
+//! Throwaway spike: see docs/history/SPIKES.md.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

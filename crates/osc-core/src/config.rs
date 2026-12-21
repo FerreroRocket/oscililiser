@@ -1023,7 +1023,7 @@ pub struct RenderConfig {
     pub stage: StageRenderConfig,
 }
 
-/// `[render.stage]`: the look of the Phase 14 stage light (lights through haze). See docs/PHASE14A.md.
+/// `[render.stage]`: the look of the Phase 14 stage light (lights through haze). See docs/history/PHASE14A.md.
 /// Gains are relative to the renderer's calibrated defaults (1 = default).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

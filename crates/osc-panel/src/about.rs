@@ -46,8 +46,8 @@ pub fn ui(panel: &mut Panel, ui: &mut Ui) {
             for (f, what) in [
                 ("docs/PLAN.md", "the plan & contracts"),
                 ("docs/SYNC_OUT.md", "sync-out + VB-Cable"),
-                ("docs/PHASE10E.md", "impact flashes"),
-                ("docs/PHASE10D.md", "effect density gate"),
+                ("docs/history/PHASE10E.md", "impact flashes"),
+                ("docs/history/PHASE10D.md", "effect density gate"),
                 ("config/default.toml", "every key, documented"),
             ] {
                 crt_label(ui, &format!("  {f:<20} {what}"), GREEN);

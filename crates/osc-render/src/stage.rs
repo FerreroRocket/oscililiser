@@ -7,7 +7,7 @@
 //!   expanded into rays by [`osc_core::rig::laser_rays`] (clipped to the haze volume, thinned to the
 //!   tier's ray budget).
 //! - [`noise_volume`]: the tiling 3D noise texture the haze is made of (generated once).
-//! - [`StageLuminance`] and [`cap_master`]: the photosensitivity report (see docs/PHASE14A.md).
+//! - [`StageLuminance`] and [`cap_master`]: the photosensitivity report (see docs/history/PHASE14A.md).
 //!
 //! The GPU side (the scattering pass, composition, luminance read-back) is in `gpu.rs` and
 //! `shaders/stage.wgsl`.

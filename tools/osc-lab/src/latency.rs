@@ -10,7 +10,7 @@
 //!    weighted by the renderer's own envelope (`Elements::envelope`), so a spawn stamped in the past
 //!    shows how much of its attack is skipped.
 //!
-//! The capture / ring / triple-buffer / present stages can't be measured offline; see docs/PHASE10A.md.
+//! The capture / ring / triple-buffer / present stages can't be measured offline; see docs/history/PHASE10A.md.
 
 use crate::wav;
 use anyhow::{Context, Result};

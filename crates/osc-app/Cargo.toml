@@ -39,7 +39,7 @@ windows = { workspace = true, features = [
     "Win32_System_Console",
 ] }
 
-# Phase 0 spikes (examples/). Throwaway; see docs/SPIKES.md.
+# Phase 0 spikes (examples/). Throwaway; see docs/history/SPIKES.md.
 [dev-dependencies]
 cpal.workspace = true
 rtrb.workspace = true

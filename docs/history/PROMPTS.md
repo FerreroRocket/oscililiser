@@ -8,7 +8,7 @@ Start each in **plan mode** (Shift+Tab), review the plan, then let it run.
 ## Phase 0: kickoff (run in an empty folder that holds CLAUDE.md and docs/)
 
 ```
-Read CLAUDE.md, docs/PLAN.md and docs/PROMPTS.md fully before doing anything.
+Read CLAUDE.md, docs/PLAN.md and docs/history/PROMPTS.md fully before doing anything.
 
 1. Create the GitHub repo:  gh repo create oscililiser --private --source . --remote origin
    (ask me before making it public). Add a Rust .gitignore plus testdata/tracks/ and target/lab/.
@@ -23,7 +23,7 @@ Read CLAUDE.md, docs/PLAN.md and docs/PROMPTS.md fully before doing anything.
    c) edge_strips.rs: four always-on-top, click-through, no-activate, toolwindow strip windows around the primary monitor, animating
    d) dcomp_overlay.rs: attempt one fullscreen transparent overlay (wgpu DX12 with presentation_system = DxgiFromVisual
       and a premultiplied alpha mode). Record clearly whether it worked and on what adapter.
-5. Write docs/SPIKES.md with results, then open a PR.
+5. Write docs/history/SPIKES.md with results, then open a PR.
 Stop and tell me exactly how to run each spike so I can check them on my machine.
 ```
 

@@ -3,7 +3,7 @@
 //! the Phase 0 `dcomp_overlay` spike: wgpu DX12 with `DxgiFromVisual` and a premultiplied surface).
 //!
 //! Raw Win32 rather than winit: winit 0.30 rewrites the extended style when window state changes and
-//! would drop `WS_EX_NOACTIVATE` / `WS_EX_TOOLWINDOW` (see docs/SPIKES.md).
+//! would drop `WS_EX_NOACTIVATE` / `WS_EX_TOOLWINDOW` (see docs/history/SPIKES.md).
 
 use crate::Live;
 use anyhow::{Context, Result, bail};

@@ -1,7 +1,7 @@
 # Sync-out mode: zero perceived lag by delaying the audio
 
 The analysis needs time to recognise a sound: about 40 ms for a kick, 90 ms for a motif and 150 ms or
-more for a sweep (docs/PHASE10A.md). In normal mode the visuals can only react *after* that. In
+more for a sweep (docs/history/PHASE10A.md). In normal mode the visuals can only react *after* that. In
 sync-out mode the **sound** waits instead:
 
 ```

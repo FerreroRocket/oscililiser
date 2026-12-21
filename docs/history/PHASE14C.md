@@ -1,6 +1,6 @@
 # Phase 14C: the scope-style vector renderer
 
-The same `RigState` the stage pass draws as light through haze (docs/PHASE14A.md) can be drawn as **phosphor
+The same `RigState` the stage pass draws as light through haze (docs/history/PHASE14A.md) can be drawn as **phosphor
 vectors**: beam segments in the scope's own pipeline. They get the phosphor persistence (moving fixtures leave
 trails), bloom, halation and the CRT curvature, as if the electron beam drew the light show.
 

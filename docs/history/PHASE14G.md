@@ -88,7 +88,7 @@ schedule, so changes often land between hits and read as drifting.
      - `hit_sync`: share of dimmer rises within one frame of an event.
    - Targets: on_grid ≥ 0.9 when locked, hold_still ≥ 0.6, hit_sync ≥ 0.9.
    - Keep the 14F gains: dark stage, low duty, no wobble (median 0), coordination ≥ 0.79, repetition ≤ 0.3.
-3. **Blinders.** These are the old Classic spotlights (lamp-like twinkly flashes, docs/PHASE9*.md), now as
+3. **Blinders.** These are the old Classic spotlights (lamp-like twinkly flashes, docs/history/PHASE9*.md), now as
    fixtures.
    - They fire on what Classic spotlights fired on: accented snares/hats, ghost snares in busy passages,
      motifs, and impacts (all blinders as one hit).

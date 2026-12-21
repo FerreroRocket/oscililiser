@@ -15,7 +15,7 @@
 //!        --visual                  DX12 DxgiFromVisual swapchains instead of DxgiFromHwnd
 //!        --no-click-through        drop WS_EX_TRANSPARENT|WS_EX_LAYERED (diagnostic)
 //!
-//! Throwaway spike: see docs/SPIKES.md.
+//! Throwaway spike: see docs/history/SPIKES.md.
 
 mod common;
 

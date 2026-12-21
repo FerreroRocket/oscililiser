@@ -276,7 +276,7 @@ loop_max = 6
 flat_oct = 0.25                # contours whose range is below this are flat
 
 # --------------------------------------------------------------------------------------- director
-[analysis.impact]              # Phase 10E: impacts → SubReturn (docs/PHASE10E.md); relative dB, drift-free
+[analysis.impact]              # Phase 10E: impacts → SubReturn (docs/history/PHASE10E.md); relative dB, drift-free
 enabled = true
 rise_db = 12.0                 # low-end (sub+bass) rise over the previous pre_ms that makes a candidate
 pre_ms = 350.0                 # the gap window before a hit
@@ -323,7 +323,7 @@ bass_body = 30.0
 glow = 4.0
 color = 2.0
 
-[director.accents]             # Phase 8: spotlights, split lasers, busyness (see docs/PHASE8B.md)
+[director.accents]             # Phase 8: spotlights, split lasers, busyness (see docs/history/PHASE8B.md)
 busy_window_s = 2.0            # smoothing window of the hit rate (percussive events + pattern hits)
 busy_hits_per_beat = 3.0       # hits per beat that count as fully busy
 ghost_snare_max_strength = 0.55 # weaker snares are ghosts: spotlight on top of the zigzag
@@ -338,7 +338,7 @@ split_gap_beats_busy = 0.5     # ... fully busy
 split_max_per_s = 4.0          # hard cap on split lasers (hats + motifs)
 motif_gap_beats = 0.5          # min gap between split lasers of the same motif
 # Phase 9 sweeps: OFF unless a sweeping sound (SweepStart..SweepEnd) plays; then they flash on, whip fast
-# in the sound's direction and snap off (see docs/PHASE9B.md). *_min at strength 0, *_max at strength 1.
+# in the sound's direction and snap off (see docs/history/PHASE9B.md). *_min at strength 0, *_max at strength 1.
 sweep_intensity_min = 0.6
 sweep_intensity_max = 1.0
 sweep_count_min = 2.0          # beams
@@ -359,7 +359,7 @@ beam_calm_max = 0.5            # ... only while the calm mood weight is at most 
 beam_gap_beats_idle = 2.0      # min gap between spot beams (beats), quiet ... (stretched by 1 + 2·calm)
 beam_gap_beats_busy = 1.0      # ... fully busy
 beam_max_per_s = 2.0           # hard cap on spot beams
-# Phase 10D density gate (see docs/PHASE10D.md): dense music only fires accents on its strongest, on-grid hits
+# Phase 10D density gate (see docs/history/PHASE10D.md): dense music only fires accents on its strongest, on-grid hits
 gate_busy_min = 0.3            # density = busyness term (0 → 1 from this to busyness 1)…
 scatter_min = 0.36            # …times clutter: share of hits off the groove's regular slots, from this…
 scatter_max = 0.5             # …to this (a busy but regular groove stays ungated)
@@ -559,7 +559,7 @@ grain = 0.04
 chroma_aberration = 0.6        # px at 1080p
 haze = 0.2
 
-[render.stage]                 # Phase 14 stage light: fixtures shining through haze (docs/PHASE14A.md)
+[render.stage]                 # Phase 14 stage light: fixtures shining through haze (docs/history/PHASE14A.md)
 beam_gain = 1.0                # moving-head and wash beams in the haze (1 = calibrated default)
 laser_gain = 1.0               # laser beams in the haze
 lens_gain = 1.0                # the fixtures' lenses

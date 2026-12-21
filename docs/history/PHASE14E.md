@@ -1,6 +1,6 @@
 # Phase 14E-1: colour, density budget, contrast, pre-drop dip
 
-The first real-music clips (docs/PHASE14D.md) were alive but monochrome, too busy and flat: every fixture was
+The first real-music clips (docs/history/PHASE14D.md) were alive but monochrome, too busy and flat: every fixture was
 the same pale yellow-green, ~13 of the Club rig's 14 fixtures were lit in every section (calm Halcyon as
 busy as dnb), and a grey veil lifted the whole picture, so drops didn't stand out.
 

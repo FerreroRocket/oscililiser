@@ -13,7 +13,7 @@
 //!        --hwnd               use DxgiFromHwnd instead, to show the opaque baseline (diagnostic)
 //!        --low-power          prefer the integrated GPU (hybrid laptops)
 //!
-//! Throwaway spike: see docs/SPIKES.md.
+//! Throwaway spike: see docs/history/SPIKES.md.
 
 mod common;
 
@@ -277,7 +277,7 @@ mod imp {
         );
         println!(
             "        Whether the desktop showed THROUGH the overlay is a visual check: \
-             record it in docs/SPIKES.md."
+             record it in docs/history/SPIKES.md."
         );
         drop(beam);
         drop(surface);

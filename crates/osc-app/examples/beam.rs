@@ -9,7 +9,7 @@
 //! Flags: --backend dx12|vulkan|gl   (default: wgpu's choice)
 //!        --seconds N                quit after N seconds
 //!
-//! Throwaway spike: see docs/SPIKES.md.
+//! Throwaway spike: see docs/history/SPIKES.md.
 
 mod common;
 

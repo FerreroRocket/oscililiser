@@ -8,7 +8,7 @@ phosphor beams that bend with the reese, zigzags that spit off chopped amen brea
 and full-screen strobes that land on the drop. It can run fullscreen or as a thin glowing frame around your screen
 while you work.
 
-Status: early development. See [`docs/PLAN.md`](docs/PLAN.md) for the full plan and [`docs/SPIKES.md`](docs/SPIKES.md)
+Status: early development. See [`docs/PLAN.md`](docs/PLAN.md) for the full plan and [`docs/history/SPIKES.md`](docs/history/SPIKES.md)
 for Phase 0 feasibility results.
 
 > **Photosensitivity warning:** this project produces flashing images. All strobes are rate-limited

@@ -12,7 +12,7 @@
 //!   outline of its footprint ellipse. A viewer standing inside the beam sees a starburst instead.
 //! - **Lenses:** a small circle with a hot dot, brighter when the fixture faces the viewer.
 //!
-//! The segment count is bounded by [`MAX_VECTOR_SEGMENTS`] (see [`VectorStats`] and docs/PHASE14C.md for
+//! The segment count is bounded by [`MAX_VECTOR_SEGMENTS`] (see [`VectorStats`] and docs/history/PHASE14C.md for
 //! the budget): cones drop to a reduced detail level, then lasers use fewer falloff pieces, then rays are
 //! thinned evenly per laser (kept beams brightened by √(n/kept), like the stage pass).
 //!

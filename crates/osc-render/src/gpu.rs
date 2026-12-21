@@ -419,7 +419,7 @@ impl Renderer {
     }
 
     /// The latest measured stage-light luminance (a few frames late; `age` says how many). Feed it to
-    /// [`crate::stage::cap_master`] to keep the light show within the flash rules (docs/PHASE14A.md).
+    /// [`crate::stage::cap_master`] to keep the light show within the flash rules (docs/history/PHASE14A.md).
     pub fn stage_luminance(&self) -> StageLuminance {
         let mut r = self.stage.report;
         if r.age > 0 {

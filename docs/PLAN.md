@@ -154,7 +154,7 @@ Field-level docs (units, ranges) live in the source; this is the map.
 | `Section` | `music.rs` | Intro, Groove, Breakdown, BuildUp, Drop, Outro. |
 | `Waveform` | `osc-core/src/waveform.rs` | Latest 2048 raw L/R frames for the scope and XY traces (`Analyzer::waveform()`). |
 | `SceneParams` | `osc-core/src/scene.rs` | Director → renderer, one per frame: moods, palette colours, gated `BeatClock`, phosphor, beam, one struct per §3.2 element (scope, lissajous, zigzag, lasers, strobe [post-FlashLimiter], bass_body, harsh, echo), post/CRT strengths, and one-shot `spawns`. |
-| `ColorConfig`, `SceneColors`, `Spawn::color` | `osc-core/src/color.rs`, `scene.rs` | Phase 13 colour presets (`[color]`, `[color.presets.<name>]`: element colours, scope gradient, colour cycle, sound-colour rules; validated in `Config::validate` with exact paths). The Director resolves them every frame into `SceneParams::scene_colors` (linear RGB per `ElementSlot`, scope gradient stops + mode, scope tint, and the additive `varied` bitmask that keeps the built-in per-spawn colour variety of spotlights, spot beams and sweeps) and colours rule-matched spawns via `Spawn::color`. The renderer draws only from `scene_colors` (not `colors`). Helpers: `gradient_at`, `rotate_hue`, `mix_rgb`, `SoundClass::matches`, `ElementSlot::name`/`bit`. See docs/PHASE13.md. |
+| `ColorConfig`, `SceneColors`, `Spawn::color` | `osc-core/src/color.rs`, `scene.rs` | Phase 13 colour presets (`[color]`, `[color.presets.<name>]`: element colours, scope gradient, colour cycle, sound-colour rules; validated in `Config::validate` with exact paths). The Director resolves them every frame into `SceneParams::scene_colors` (linear RGB per `ElementSlot`, scope gradient stops + mode, scope tint, and the additive `varied` bitmask that keeps the built-in per-spawn colour variety of spotlights, spot beams and sweeps) and colours rule-matched spawns via `Spawn::color`. The renderer draws only from `scene_colors` (not `colors`). Helpers: `gradient_at`, `rotate_hue`, `mix_rgb`, `SoundClass::matches`, `ElementSlot::name`/`bit`. See docs/history/PHASE13.md. |
 | `Config` | `osc-core/src/config.rs` + `config/default.toml` | **Additive**: new keys allowed (also added to default.toml), existing keys keep their meaning. No numbers in code; `deny_unknown_fields` everywhere. |
 
 Time base: all times are **stream time** in seconds (input frames consumed / sample rate), never wall-clock.
@@ -248,115 +248,44 @@ Each phase is one branch and one PR. Prompts are in `PROMPTS.md`. Start every ph
 - The old flags (`--edge`, `--fullscreen`, `--windowed`, `--sync-out`, `--output`, `--capture`, `--delay`) run the visualiser directly
   and override the settings for that run.
 
-### Phase 14: the light show (rig + desk + volumetric stage)
-**Why.** The scope is alive because it is a continuous drawing of the audio. The other effects were *spawns*:
-an event places a fixed shape, plays a fixed envelope, and it disappears. They don't follow the music once
-they appear, they don't relate to each other, and they don't remember what happened before.
-That reads as "PNGs flashing up". Phase 14 replaces them with a **persistent light rig** run by a **lighting desk**.
+### Phase 14: the light show (released in v0.3.0)
+Spawned "PNG" accents are replaced by a **persistent 3D rig** run by a **lighting desk**. Detail per stage is in
+`docs/history/PHASE14A–G.md`; the current state and open issues are in `docs/HANDOFF.md`.
+- **Contract (`osc-core/src/rig.rs`):** `RigState { style, fixtures[≤24], count, haze, camera, master }`, world metres. The screen
+  is at z=0 (height `SCREEN_HEIGHT` 2.4) and the camera at (0,0,-4.5). `FixtureKind` is Laser, MovingHead, Wash or Blinder.
+  `LaserPattern` holds the shape (Fan, Tunnel, Sheet, Wave, Single, Beams), per-beam `beams[32]` and a `mask`. `ShowStyle` is
+  Stage (default), Hybrid, Scope or Classic, and Classic is bit-identical to the pre-14 output.
+- **Config:**
+  - `[show]`: style, quality, movement, energy, fog, edge_intensity.
+  - `[show.rig.top|front|floor|sides]`: `RigPlacement` counts of spotlights, lasers, blinders and washes. At most 12 of a kind per
+    slot and 24 in all; sides are mirrored, so they count twice. `layout` is only the preset last applied.
+  - `[show.desk]`: the desk's tunables.
+  - `[render.stage]`: the renderer's look.
+- **Desk (`osc-show`, pure):** owned by the Director. `Desk::update(time, &state, &due_events, &scene_colors, edge_mode) -> RigState`.
+  - The stage is dark unless the music lights it.
+  - Head moves start on the beat grid (or on hits when the beat isn't locked), are lit while they move, land on the beat and hold
+    still. Truss and floor heads take turns.
+  - Lasers converge, separate, split and chase as individual beams.
+- **Safety (rule 6):**
+  - Blinders: the Director reads `Desk::blinder_request()` and asks `FlashLimiter::permit_blinder`, which shares the strobe's rate
+    budget, allows one onset per frame and none with strobe off. It then calls `Desk::resolve_blinders`.
+  - Glare: the renderer's `stage_luminance()` feeds `Director::set_stage_luminance`, and `cap_master` can only lower the rig
+    master.
+- **Renderers (`osc-render`):** `stage.rs` is volumetric. It runs a scattering pass at tiered resolution (Low ¼, Medium ½, High),
+  with drifting haze plus ground fog, analytic cones, laser rays, blinder lamps with a starburst, and glare. `vector.rs` draws the
+  scope-style rig. In edge mode only the beams are drawn, so the desktop shows through.
+- **Panel:** the Show tab has style cards, the rig placement editor (`osc-panel/src/rig.rs`; its fixture order is cross-checked
+  against `osc_show::interleave`), quality and look sliders.
+- **Lab:** `osc-lab show` writes the desk metrics (lit/duty, wobble, coordination, repetition, on_grid, hold_still, hit_sync,
+  lit_moves, blinders/min). `osc-lab render --style/--layout/--quality` renders clips, with pre-roll from 0 s.
 
-**User decisions (2026-12-20):**
-- Stage style (real depth, fog) becomes the **default**.
-- It uses **real 3D**: fixtures on a virtual truss in front of the screen, seen in perspective.
-- **Edge mode** gets the lights too, toned down so the desktop stays visible.
-- It must run well on an **MX450** (and use the best quality any machine can manage).
-
-**Contract.** `osc-core::rig`: `RigState` in `SceneParams.rig`.
-- **Fixtures** are always present and have state: lasers, moving heads and washes. Each has a position, aim, colour, dimmer and beam angle; lasers also have a pattern.
-- **Haze** and **camera**.
-- **`ShowStyle`:** Stage (default), Hybrid, Scope, Classic (the pre-14 spawns).
-- **`laser_rays`:** one shared pure function that expands a laser pattern into rays, so both renderers draw the same thing.
-- **Strobes** stay on `strobe.level`, written only by the FlashLimiter. Stage-style glare from a beam aimed at the
-  viewer counts towards the limiter's luminance accounting (rule 6).
-
-**The desk (`osc-show`, pure and deterministic).**
-- **Fixtures** have motion physics: moving heads have inertia, a maximum speed and a slight overshoot; lasers have galvo bandwidth.
-- **Continuous modulators** drive the parameters every frame:
-  - band envelopes → dimmers;
-  - tempo → speeds;
-  - harshness → spread and shake;
-  - jitter → jitter;
-  - flow → softness;
-  - bass → tunnel radius;
-  - active streams → fan count;
-  - the sub waveform → the wave laser.
-- **Events push fixtures; they don't spawn them.**
-- **Choreography:**
-  - *Looks per section:* intro sparse beams; build with chases speeding up and tilting as tension rises; drop with everything fanning out on the downbeat; breakdown with slow haze sweeps.
-  - *Group behaviours:* chases, mirror/fan symmetry, ballyhoo, and phase offsets.
-  - *Anti-repetition memory:* recent looks are remembered, and looks evolve every 8–16 bars. Groove slots stay mapped to fixtures.
-
-**Renderers (same `RigState`).**
-- **Stage:** at half resolution or lower, a scattering pass through animated 3D haze, with analytic beam integrals. Cones for heads and washes, hard lines and sparkle for lasers, glare towards the camera. Composited in front of the scope, then bloom.
-  - Quality tiers low/medium/high/auto (auto picks by adapter and frame time). The target is 60 fps at 1080p on an MX450 at medium.
-  - Edge mode: the lights scaled by `show.edge_intensity`, with haze only near the band.
-  - **14A (done, docs/PHASE14A.md):** `osc-render::stage` + `shaders/stage.wgsl`. Additive contract change: `RenderConfig.stage`
-    (`[render.stage]` look knobs). Renderer hooks for the app: `set_stage_quality(show.quality, &adapter_info)`,
-    `report_frame_time(s)`, and `stage_luminance()` → `stage::cap_master` for the Director (rule 6).
-- **Scope:** lasers and beams drawn as phosphor vectors through the existing beam pipeline.
-- **Hybrid:** stage haze and spill, with phosphor-vector lasers.
-  - **14C (done, docs/PHASE14C.md):** `osc-render::vector` (Scope: all fixtures as vectors; Hybrid: vector lasers, and
-    `StagePack::build(.., lasers = false)`). At most `MAX_VECTOR_SEGMENTS` (2048) per frame. No contract change.
-
-**Stages and agents.**
-1. **14A, look development (stage renderer, part 1).** Volumetric pass and quality tiers, driven by hand-written test rigs. Stills and clips go to the user. ∥ **14B, the desk** (`osc-show`): fixtures, physics, modulators, cues, memory. Validated with lab metrics.
-2. **14C, scope-style vector renderer** ∥ **14D, integration**: Director → desk → `SceneParams.rig`, mapping the old accents to fixture pushes, keeping `Classic`.
-   - **14D (done, docs/PHASE14D.md):** the Director owns the `Desk`; additive API `Director::set_view(aspect, edge_mode)`,
-     `Director::set_stage_luminance(StageReport)` (rule-6 cap of `rig.master`), `Director::desk_status()`;
-     `osc_show::Desk::set_aspect`. In Stage/Hybrid/Scope the spawned lasers, split lasers, spotlights, spot beams,
-     flares and sweeps are off (the rig replaces them); Classic is bit-identical to pre-14 with an empty rig
-     (`style = Classic, count = 0`). The app wires `set_stage_quality` / `report_frame_time` / `stage_luminance`;
-     `show.*` applies live. `osc-lab render --style/--layout/--quality`.
-   - **14E-1 (done, docs/PHASE14E.md): colour, density, contrast.** Additive contract: `ShowConfig.colors`
-     (`[show.colors.<palette>]`: `ShowPalettes` / `ShowColorSet`, lasers / heads / washes, 1–4 linear-RGB
-     colours each) and new `[show.desk]` keys (`section_drive`, `loud_drive`, `tension_drive`, `calm_cut`,
-     `budget_curve`, `budget_min`, `surge_bars`, `dip_tension`, `dip_beats`, `dip_depth`,
-     `color_phrase_bars`, `wash_level`). `osc_show::Desk::set_palette` (the Director calls it every frame);
-     `DeskStatus` gains `drive`, `calm`, `budget`, `dip` and `surges`. The rig is lit by a music-driven density
-     budget (dark fixtures off). A pre-drop dip comes before the full-rig surge on drops and sub returns.
-     Custom preset slots still override the show colours.
-   - **14F (done, docs/PHASE14F.md): dark stage, hits, coordinated moves, beam lasers.** Supersedes the 14B
-     "always moving" modulators (shake, twitch, idle wander, overshoot): fixtures are dark by default and
-     bumped by hits / chases per look (`DimPattern`); they sit at named presets and move as a group on beats
-     with eased, monotone moves (`physics::Glide`); lasers use `LaserShape::Beams` (converge / separate, split,
-     cross, scan ripple, rig-wide beam chase via `mask`, bass-driven tunnel). A look is a lead group + at most
-     one support group. New `[show.desk]` keys `move_beats`, `galvo_move_beats`, `ripple_beats`, `hold_beats`,
-     `tunnel_spread`; the wobble / idle keys are retired (fields kept for old settings files). No osc-core
-     rig contract change. `osc-lab show` adds lit mean/p90, duty, wobble, coordination, frozen 2-bar windows
-     and the beam-move share.
-3. **14E: the panel's Show tab** (style, rig layout Club/Arena/Minimal, movement, energy, fog, quality, edge intensity), with colour presets mapped onto fixtures. Then tuning on the 7 tracks.
-
-**Aliveness metrics (`osc-lab show`):**
-- per-fixture parameter variance over time;
-- correlation of motion with the audio features;
-- a repetition score (how similar the looks are across 16-bar windows);
-- the share of frames where every light is static (should be ≈ 0 outside breakdowns).
-- Phase 14F: lit count (mean / p90) per section, duty cycle, wobble (> 4 Hz aim velocity; ≈ 0 between
-  moves), group coordination, frozen 2-bar windows (static frames are fine now: a dark, still stage is the
-  default), and the share of converge / separate / split / chase laser moves.
-- Phase 14G (docs/PHASE14G.md): moves start on the beat grid or on hits and then hold still (`on_grid`,
-  `hold_still`, `hit_sync`); floor spotlights; `[show.rig]` placement (`RigPlacement`: per position top /
-  front / floor / sides, the counts of spotlights / lasers / blinders / washes) replaces the fixed layouts;
-  `FixtureKind::Blinder` brings back the twinkly straight-on spotlights as 3D lamps in the haze, with every
-  flash onset permitted by the FlashLimiter rules.
-  14G-1 API: `Desk::update` leaves blinders dark; the Director reads `Desk::blinder_request()`, asks
-  `FlashLimiter::permit_blinder(strobe_toggle)` (shared rolling window, one onset per frame, one onset a
-  second left for the strobe, none with strobe off) and calls `Desk::resolve_blinders(&mut rig,
-  BlinderGate { enabled, granted, ceiling })`. `layout::build(&RigPlacement, aspect)`; groups `FloorHeads`,
-  `SideHeads`, `Blinders`; new `[show.desk]` keys `blinder_*`; `DeskStatus::bar_pos`.
-
-### How Claude should run this
-- **Claude Code runs natively on Windows** (not WSL): WASAPI loopback and Win32 overlay windows can't be tested from WSL.
-  Install the Rust MSVC toolchain, the GitHub CLI, and ffmpeg (for clip renders).
-- **Plan mode at the start of every phase**, approve the plan, then execute.
-- **Parallel tracks** after Phase 1: use git worktrees with separate Claude Code sessions (or subagents) for Track A (analysis 2→4) and Track B (renderer 5).
-  This only works because Phase 1 froze the contracts in `osc-core`. Changes to osc-core after that need a note in the PR and both tracks rebased.
-- **Closed feedback loops** are what let Claude work unsupervised: synthetic fixtures (exact), the reference eval table (numbers),
-  PNG plots and frames (Claude reads images), and mp4 clips (for the human). Every PR description includes before/after numbers or images.
-- **Human checkpoints** (feel can't be automated): end of Phase 0 (the spikes work on your PC), Phase 4 (do the jitter/flow/harshness
-  curves match what you hear on your tracks?), Phase 6 (first full visual pass), and Phase 8 (tuning sessions).
-  Tuning happens live with the debug overlay and the hot-reloaded `config/default.toml` and `.wgsl` files, with no recompile.
-- **Custom slash commands** worth adding in `.claude/commands/`: `/eval` (run the lab eval and summarise regressions),
-  `/frames <track> <times>` (render and inspect frames), `/phase <n>` (load the phase prompt and enter plan mode).
+### How Claude runs this project now
+- Development happens in Claude's Linux container on a clone of the GitHub repo (`/home/claude/osc`, remote `gh`). Builds are
+  always `--release` on 2 cores. GPU work uses software GL: `WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless`.
+- **Work split:** Claude plans and writes the osc-core contract first, then hands each stage to a background sub-agent in its own
+  git worktree. Claude then merges, verifies (fmt, clippy, tests, metrics, and looking at the rendered frames), pushes, and runs CI.
+- Windows-only paths (live capture, edge windows, the panel's child process) are tested by the user on the laptop. "Feel" is judged
+  by the user from mp4 clips.
 
 ## 5. Risks and mitigations
 | Risk | Mitigation |

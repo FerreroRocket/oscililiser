@@ -8,7 +8,7 @@ Code: `crates/osc-render/src/stage.rs` (CPU side, pure and tested), `crates/osc-
 Previews: `crates/osc-render/examples/phase14_stage.rs`. Images: `docs/img/phase14/`.
 
 **Phase 14C:** Scope and Hybrid styles (the rig as phosphor vectors, and Hybrid's stage pass without lasers) are in
-docs/PHASE14C.md.
+docs/history/PHASE14C.md.
 
 ## When it runs
 `stage::stage_wanted(rig)`: style **Stage** or **Hybrid**, `rig.count > 0` and `rig.master > 0`. Otherwise the pass
