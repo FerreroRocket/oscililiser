@@ -1,13 +1,16 @@
 ## New in 0.3.0: the light show
 The flashing effects are now a full **light show**, run by a virtual lighting operator that follows the music.
-- **A persistent rig:** moving heads, laser projectors and wash lights sit in 3D in front of the screen. They move with real inertia, follow the music every frame, and get pushed by hits rather than popping up.
+- **A persistent rig:** moving-head spotlights, laser projectors, flash lamps and wash lights sit in 3D in front of the screen. The stage stays dark until the music lights it; lasers converge, separate and split as individual beams.
 - **Choreography:** each section gets its own look. Builds speed up, there's a blackout just before each drop, and everything explodes on the drop. Breakdowns stay calm. Looks change every 8–16 bars and never repeat back-to-back.
 - **Four styles:**
   - **Stage** (new default): real beams through drifting haze, with perspective and lens glare.
   - **Hybrid:** haze plus phosphor-line lasers.
   - **Scope:** the whole rig drawn as oscilloscope vectors.
   - **Classic:** the old effects.
-- **A Show tab** to pick the style, choose the rig (Minimal/Club/Arena), and set movement, energy, fog, edge-mode intensity and quality. The Medium quality target is an MX450 at 1080p60.
+- **Pick where the lights go:** the Show tab has a stage diagram where you set how many spotlights, lasers, flash lamps and washes hang on the top truss, the front truss, the floor and the side towers (up to 24). Minimal, Club and Arena are quick-fill presets.
+- **Locked to the beat:** spotlight moves start on the beat grid, land on the beat and hold still; lights come on the frame of the hit. Floor spotlights answer the kick through the fog.
+- **Flash lamps:** the twinkly straight-on spotlights are back, now in 3D with fog glow. They share the strobe's flash budget and never flash with strobe off.
+- **A Show tab** to pick the style and set movement, energy, fog, edge-mode intensity and quality. The Medium quality target is an MX450 at 1080p60.
 - **Flash safety:** beams swinging into the camera count as flashes for the photosensitivity limiter.
 
 ## New in 0.2.0: custom colour presets
