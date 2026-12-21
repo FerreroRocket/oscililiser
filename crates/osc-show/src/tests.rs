@@ -898,7 +898,9 @@ fn dark_by_default_without_hits() {
 
 #[test]
 fn a_hit_lights_the_right_fixtures_and_they_return_to_zero() {
-    let c = cfg();
+    let mut c = cfg();
+    // Phase 14G-1b: this is about hit bumps; lit head moves (which hold a beat or two) are off here.
+    c.show.desk.head_glow = 0.0;
     // Backbeat: a snare lights the whole lead group (the heads), nothing else.
     let mut d = pinned(
         &c,
@@ -1001,7 +1003,9 @@ fn moves_have_no_overshoot() {
 #[test]
 fn heads_move_as_a_group_on_the_grid() {
     // Phase 14G (replaces "on the beat"): every head move starts on an 8th-note grid point and lands on a
-    // beat, the whole rig (truss and floor heads) moves together, and between moves the heads hold still.
+    // beat, each group (truss, floor) moves together, and between moves the heads hold still.
+    // Phase 14G-1b: moves are lit, and the truss and the floor heads take turns (call and response): a
+    // re-aim every bar, each group every other bar.
     let c = cfg();
     let spb = 60.0 / f64::from(BPM);
     let eighth = spb / 2.0;
@@ -1017,8 +1021,9 @@ fn heads_move_as_a_group_on_the_grid() {
                 ..Look::default()
             },
         );
-        let rigs = drive(&mut d, 0, (8.0 * 4.0 * spb * FPS) as u64, 0.3, drums);
-        let heads = kind_of(&d, &[Group::Heads, Group::FloorHeads]);
+        let rigs = drive(&mut d, 0, (16.0 * 4.0 * spb * FPS) as u64, 0.3, drums);
+        let truss = kind_of(&d, &[Group::Heads]);
+        let floor = kind_of(&d, &[Group::FloorHeads]);
         // The frame each head starts each move (the first moving frame) and stops (the first still one).
         let spans = |i: usize| -> Vec<(usize, usize)> {
             let mut v = Vec::new();
@@ -1036,45 +1041,62 @@ fn heads_move_as_a_group_on_the_grid() {
             }
             v
         };
-        let s0 = spans(heads[0]);
-        // A groove re-aims once a bar (4 beats): 8 bars → 7 or 8 moves.
-        assert!(
-            (6..=8).contains(&s0.len()),
-            "{sym:?}: one move per bar: {}",
-            s0.len()
-        );
-        for (n, &i) in heads.iter().enumerate() {
-            let si = spans(i);
-            assert_eq!(si.len(), s0.len(), "{sym:?}: head {n} makes the same moves");
-            for (a, b) in si.iter().zip(&s0) {
-                let lag = a.0.abs_diff(b.0) as f64 / FPS;
-                // Alternate halves: every other head one 8th later.
-                let max = if sym == Sym::Ripple {
-                    eighth + 1.0 / FPS
-                } else {
-                    1.0 / FPS
-                };
-                assert!(lag <= max, "{sym:?}: head {n} starts {lag} s apart");
+        let (st, sf) = (spans(truss[0]), spans(floor[0]));
+        // 16 bars: each group re-aims every other bar (a phrase change can make one turn a no-op).
+        for (g, v) in [("truss", &st), ("floor", &sf)] {
+            assert!((5..=8).contains(&v.len()), "{sym:?}: {g} moves {}", v.len());
+        }
+        // They take turns: no truss move overlaps a floor move.
+        for a in &st {
+            for b in &sf {
+                assert!(
+                    a.1 <= b.0 || b.1 <= a.0,
+                    "{sym:?}: truss {a:?} and floor {b:?} overlap"
+                );
             }
-            for &(a, b) in &si {
-                // The move began between frames a − 1 and a: an 8th grid point lies there.
-                let (t0, t1) = ((a - 1) as f64 / FPS, a as f64 / FPS);
-                let g = (t1 / eighth).floor() * eighth;
-                assert!(
-                    g >= t0 - 1e-6,
-                    "{sym:?}: head {n} starts off the grid at {t1}"
-                );
-                // Frame b − 1 is the first one at rest: it landed between frames b − 2 and b − 1, on a
-                // grid point (a beat for the first half).
-                let (l0, l1) = ((b - 2) as f64 / FPS, (b - 1) as f64 / FPS);
-                let gl = (l1 / eighth).floor() * eighth;
-                assert!(
-                    gl >= l0 - 1e-6,
-                    "{sym:?}: head {n} lands off the grid at {l1}"
-                );
-                if sym != Sym::Ripple {
-                    let beat = (l1 / spb).floor() * spb;
-                    assert!(beat >= l0 - 1e-6, "{sym:?}: lands off the beat at {l1}");
+        }
+        // Every move is lit while it runs.
+        for &(a, b) in &st {
+            let mid = (a + b) / 2;
+            assert!(
+                rigs[mid].fixtures[truss[0]].intensity > 0.3,
+                "{sym:?}: a dark move"
+            );
+        }
+        for (heads, s0) in [(&truss, &st), (&floor, &sf)] {
+            for (n, &i) in heads.iter().enumerate() {
+                let si = spans(i);
+                assert_eq!(si.len(), s0.len(), "{sym:?}: head {n} makes the same moves");
+                for (a, b) in si.iter().zip(s0.iter()) {
+                    let lag = a.0.abs_diff(b.0) as f64 / FPS;
+                    // Alternate halves: every other head one 8th later.
+                    let max = if sym == Sym::Ripple {
+                        eighth + 1.0 / FPS
+                    } else {
+                        1.0 / FPS
+                    };
+                    assert!(lag <= max, "{sym:?}: head {n} starts {lag} s apart");
+                }
+                for &(a, b) in &si {
+                    // The move began between frames a − 1 and a: an 8th grid point lies there.
+                    let (t0, t1) = ((a - 1) as f64 / FPS, a as f64 / FPS);
+                    let g = (t1 / eighth).floor() * eighth;
+                    assert!(
+                        g >= t0 - 1e-6,
+                        "{sym:?}: head {n} starts off the grid at {t1}"
+                    );
+                    // Frame b − 1 is the first one at rest: it landed between frames b − 2 and b − 1, on a
+                    // grid point (a beat for the first half).
+                    let (l0, l1) = ((b - 2) as f64 / FPS, (b - 1) as f64 / FPS);
+                    let gl = (l1 / eighth).floor() * eighth;
+                    assert!(
+                        gl >= l0 - 1e-6,
+                        "{sym:?}: head {n} lands off the grid at {l1}"
+                    );
+                    if sym != Sym::Ripple {
+                        let beat = (l1 / spb).floor() * spb;
+                        assert!(beat >= l0 - 1e-6, "{sym:?}: lands off the beat at {l1}");
+                    }
                 }
             }
         }
@@ -1333,8 +1355,10 @@ fn a_groove_is_mostly_dark_and_never_frozen() {
     let mean = counts.iter().sum::<usize>() as f32 / counts.len() as f32;
     counts.sort_unstable();
     let median = counts[counts.len() / 2];
+    // Phase 14G-1b: lit head moves (a group lit through its move and a beat or two after) raise this from
+    // ≤ 3.5: a groove lights a group at a time, about a third of the 22-fixture rig at most.
     assert!(
-        mean <= 3.5 && median <= 3,
+        mean <= 7.0 && median <= 7,
         "lit mean {mean}, median {median}"
     );
     // Something changes in every 2-bar window.
@@ -1588,6 +1612,19 @@ fn synthetic_music_moves_on_the_grid_holds_still_and_hits_in_sync() {
             r(still, lit) >= 0.6,
             "busy {busy}: hold_still {}",
             r(still, lit)
+        );
+        // Phase 14G-1b: the moves are seen: most are lit, and the heads are lit a fair share of the time
+        // (not dark, not always on).
+        let (moves, lit_moves) = d.status().head_moves;
+        assert!(
+            r(lit_moves as usize, moves as usize) >= 0.7,
+            "busy {busy}: lit moves {lit_moves} of {moves}"
+        );
+        let head_frames = heads.len() * (rigs.len() - 1);
+        let duty = r(lit, head_frames);
+        assert!(
+            (0.15..=0.5).contains(&duty),
+            "busy {busy}: head duty {duty}"
         );
         assert!(
             r(synced, rises) >= 0.9,

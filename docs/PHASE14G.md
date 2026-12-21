@@ -524,3 +524,91 @@ Other changes outside the 14G-1 file list:
 - slower, bigger moves: raise `move_beats`;
 - fewer blinders: raise `blinder_gap_ms`, `blinder_accent` or `blinder_min_drive`;
 - longer blinder tails: raise `blinder_decay_ms`.
+
+### 14G-1b: the head moves are seen
+
+Review: on Disconnect 41–50 s the moving heads were barely seen. Head duty was 0.05, and because heads
+re-aimed in the dark, the deliberate moves were never visible.
+
+**What changed** (osc-show; new `[show.desk]` keys):
+- **Lit moves.** In grooves, builds and drops a head move is lit:
+  - the moving group glows from the grid point where the move starts, through the eased sweep and the
+    landing on the beat;
+  - it holds lit for `head_hold_beats` (1.25), then fades with the dimmer release;
+  - the glow fades up over about 70 ms, or snaps on when a hit lands on that frame, so `hit_sync` holds;
+  - its level is `head_glow` (0.8).
+- **Only the lit group moves.** The others hold still, dark.
+- **The groups take turns (call and response).** One re-aim per bar at most: the truss heads (top, front,
+  sides) on even turns, the floor heads (counter-moving, aimed up through the haze) on odd turns.
+  - In a look led by the lasers, the floor heads still take every other turn and the truss every fourth.
+  - A group of up to 6 moves and lights whole. Bigger groups (Arena) go by mirrored pairs, rotating
+    (`head_lit_share` of the density budget).
+- **No moves where they can't be seen.** Intros and breakdowns have no head moves at all.
+- **Impacts.** Converge and fan-out moves are lit for the move only (no hold), and the fan-out starts
+  exactly on the grid point. Pattern hits still skip a head in an *unlit* move.
+- **Preset alternation.** `Swap` alternates per group turn (a phrase change no longer cancels a turn), and
+  `Hold` re-aims at half that rate. The floor heads' "Down" (straight up) preset is now 1.2 rad, not 1.4,
+  so the beam visibly leans into the haze.
+- **Calm blinders.** The gap between blinder asks is multiplied by:
+  - (1 + `blinder_calm_slow` × calm);
+  - (1 + `blinder_calm_slow` × max(0, 0.7 − drive));
+  - (1 + `blinder_calm_slow`) in intros, breakdowns and outros.
+  `blinder_calm_slow` is 5.
+- **osc-lab show:**
+  - new metrics: `head duty` per section, and `lit moves` (the share of head moves whose mean
+    dimmer × master during the move is > 0.3);
+  - a hit now also counts at the frame the desk saw it.
+- **osc-lab render** pre-rolls the analysis and the Director from 0 s without rendering (`--no-preroll`
+  to skip). Without it, a clip started the desk cold in an intro look. This was why earlier clips at 41 s
+  showed a different show from the one `osc-lab show` measured.
+
+**Metrics** (before = merged `phase-14-light-show` 0ead02d; after = 14G-1b; `osc-lab show`, 60 fps):
+
+| track | head duty groove / drop / breakdown | lit moves | lit groove mean / p90 | lit drop mean / p90 | hold_still | on_grid (locked) | hit_sync | coord | rep | blinders /min |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Disconnect | 0.05 / 0.05 / 0.00 → **0.32 / 0.38 / 0.12** | 0.03 → **0.98** | 2.23 / 3 → 4.83 / 9 | 1.74 / 4 → 4.98 / 9 | 0.74 → 0.68 | 1.00 → 1.00 | 0.99 → 0.99 | 0.93 → 0.93 | 0.29 → 0.29 | 49.5 → 44.8 |
+| Breathe | 0.07 / 0.05 / 0.00 → **0.35 / 0.34 / 0.01** | 0.01 → **0.97** | 2.42 / 4 → 5.14 / 9 | 1.39 / 3 → 4.29 / 8 | 0.81 → 0.71 | 1.00 → 1.00 | 0.98 → 0.98 | 0.79 → 0.87 | 0.39 → 0.37 | 43.0 → 35.7 |
+| Halcyon | 0.06 / – / 0.01 → **0.30 / – / 0.02** | 0.01 → **0.97** | 2.16 / 4 → 4.55 / 8 | – | 0.96 → 0.75 | 1.00 → 1.00 | 1.00 → 1.00 | 0.85 → 0.88 | 0.24 → 0.24 | 52.8 → **14.2** |
+| Thunder | 0.18 / 0.08 / 0.06 → **0.46 / 0.37 / 0.09** | 0.01 → **0.88** | 3.33 / 11 → 6.07 / 11 | 1.92 / 4 → 4.80 / 9 | 0.78 → 0.74 | 1.00 → 1.00 | 1.00 → 1.00 | 0.88 → 0.91 | 0.24 → 0.22 | 50.5 → 45.2 |
+
+Against the targets:
+- **Head duty in grooves and drops:** 0.30–0.40, except Thunder's groove at **0.46** (a little over 0.40;
+  its looks are mostly led by the heads, with backbeat bumps on top).
+- **Breakdown and intro:** ≤ 0.12.
+- **Lit moves:** 0.88–0.98 (target ≥ 0.7).
+- **Lit drop p90:** 8–9 of 22. **Lit groove mean:** 4.6–6.1.
+- **Kept:** hold_still ≥ 0.68, on_grid = 1.00, hit_sync ≥ 0.98, wobble median 0, coordination ≥ 0.87.
+- **Blinders:** dnb keeps 36–45 a minute; Halcyon is down to 14.2 a minute. Safety is unchanged (≤ 3
+  flash onsets per second, the permit API is unchanged).
+- **Repetition:** ≤ 0.29, except Breathe's 0.37, which was 0.39 before.
+
+**Look check:** `docs/img/phase14/14g/desk_1b_disconnect_41-45.png` (Disconnect 41–45 s, 4 frames a
+second, software GL, Medium):
+- the truss heads sweep out into a mirrored fan on a grid point, land and hold lit;
+- the floor heads answer, crossing up through the haze against the truss;
+- lasers and blinders sit on top.
+
+The earlier 41–45 s clip (before the pre-roll) showed only lamps and lasers.
+
+**Tests:**
+- `heads_move_as_a_group_on_the_grid`: over 16 bars each group re-aims 5–8 times. Truss and floor moves
+  never overlap, every move is lit mid-move, and the grid, landing and mirror checks are kept.
+- `synthetic_music_moves_on_the_grid_holds_still_and_hits_in_sync` adds lit moves ≥ 0.7 and a head duty of
+  0.15–0.5.
+- `a_groove_is_mostly_dark…`: the bound is now mean ≤ 7, median ≤ 7 (was 3.5 / 3); a group is now lit
+  through its move and hold.
+- `a_hit_lights_the_right_fixtures…` turns lit moves off (`head_glow = 0`): it tests bumps.
+
+**Tunables:**
+- `head_hold_beats` 1.25;
+- `head_glow` 0.8;
+- `head_lit_share` 0.6;
+- `blinder_calm_slow` 5.
+
+**What to look for:**
+- the spotlight beams sweep as a group from one position to the next, land on the beat and hold;
+- then the floor beams answer from below.
+
+**Tweaks:**
+- fewer lit heads: lower `head_hold_beats` or `head_glow`;
+- busier or calmer blinders: adjust `blinder_calm_slow`.

@@ -45,6 +45,10 @@ pub struct RenderArgs {
     /// Seconds rendered before the first output frame, so phosphor trails have history.
     #[arg(long, default_value_t = 3.0)]
     history: f64,
+    /// Don't pre-roll the analysis and the Director (no rendering) from 0 s up to the history, so the light
+    /// show starts in the state the music put it in (Phase 14G-1b; the pre-roll is on by default).
+    #[arg(long)]
+    no_preroll: bool,
     /// Synthetic-waveform knobs for features.csv input (default: the built-in config/fake_player.toml).
     #[arg(long)]
     player: Option<PathBuf>,
@@ -412,6 +416,19 @@ pub fn render(args: RenderArgs, mut config: Config) -> Result<()> {
         }
     );
 
+    // Pre-roll (no rendering): the analysis and the Director (its desk, looks and clocks) run from 0 s, so
+    // the clip shows the show as it is at that point of the track.
+    if !args.no_preroll {
+        let mut n = 0i64;
+        loop {
+            let t = n as f64 * dt;
+            if t >= frame_at(-warmup) - 1e-9 {
+                break;
+            }
+            let _ = driver.scene(&mut source, t, dt as f32);
+            n += 1;
+        }
+    }
     // Warm-up: build real phosphor history before the first output frame.
     let t0 = Instant::now();
     let mut warm_frames = 0u32;

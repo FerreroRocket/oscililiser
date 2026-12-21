@@ -120,6 +120,10 @@ struct Metrics {
     /// Phase 14G: blinder flash onsets per minute, and the most flash onsets (blinders + strobe) in any
     /// rolling second.
     blinders: (f64, usize),
+    /// Phase 14G-1b: head duty (share of head-frames lit above `LIT_F`) per analyser section.
+    head_duty: [f64; 6],
+    /// Phase 14G-1b: share of head moves whose mean dimmer × master during the move is > 0.3.
+    lit_moves: f64,
 }
 
 fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metrics> {
@@ -187,7 +191,9 @@ fn run_track(config: &Config, path: &Path, fps: f64, out: &Path) -> Result<Metri
         let before = pending_hits.len();
         pending_hits.retain(|&h| {
             if h <= t {
+                // When it sounded, and the frame the desk saw it.
                 hit_times.push(h.max(t - 1.0 / fps));
+                hit_times.push(t);
                 false
             } else {
                 true
@@ -504,6 +510,8 @@ fn metrics(name: String, frames: &[Frame], groups: &[Group], looks_used: u32, du
         hit_sync: f64::NAN,
         head_moves_per_bar: f64::NAN,
         blinders: (f64::NAN, 0),
+        head_duty: [f64::NAN; 6],
+        lit_moves: f64::NAN,
     }
 }
 
@@ -849,7 +857,10 @@ fn grid_metrics(m: &mut Metrics, frames: &[Frame], hits: &[f64], fps: f64) {
     let (mut lit, mut still) = (0usize, 0usize);
     let (mut rises, mut synced) = (0usize, 0usize);
     let mut heads = 0usize;
+    let mut duty = [(0usize, 0usize); 6];
+    let (mut moves, mut lit_moves) = (0usize, 0usize);
     for k in 0..nfix {
+        let mut in_move: Option<(f64, usize)> = None;
         let is_head = frames[0].rig.fixtures[k].kind == FixtureKind::MovingHead;
         heads += usize::from(is_head);
         let mut was = true;
@@ -864,11 +875,27 @@ fn grid_metrics(m: &mut Metrics, frames: &[Frame], hits: &[f64], fps: f64) {
                 continue;
             }
             let ang = angle(a.direction, b.direction);
+            let sec = (p[1].music as usize).min(5);
+            duty[sec].1 += 1;
             if lv(&p[1], b) > LIT_F {
                 lit += 1;
+                duty[sec].0 += 1;
                 still += usize::from(ang * fps < 0.05);
             }
             let moving = ang > 1e-6;
+            match (moving, in_move.as_mut()) {
+                (true, Some(m)) => {
+                    m.0 += f64::from(lv(&p[1], b));
+                    m.1 += 1;
+                }
+                (true, None) => in_move = Some((f64::from(lv(&p[1], b)), 1)),
+                (false, Some(m)) => {
+                    moves += 1;
+                    lit_moves += usize::from(m.0 / m.1 as f64 > 0.3);
+                    in_move = None;
+                }
+                (false, None) => {}
+            }
             if moving && !was && i > 0 {
                 let (lo, hi) = (p[0].t - tol, p[1].t + tol);
                 let h = any_in(hits, lo, hi);
@@ -896,6 +923,10 @@ fn grid_metrics(m: &mut Metrics, frames: &[Frame], hits: &[f64], fps: f64) {
         }
     };
     m.on_grid = (r(on_l, starts_l), r(on, starts));
+    for (o, (a, b)) in m.head_duty.iter_mut().zip(duty) {
+        *o = r(a, b);
+    }
+    m.lit_moves = r(lit_moves, moves);
     m.hold_still = r(still, lit);
     m.hit_sync = r(synced, rises);
     let bars = frames.last().map_or(0.0, |f| f.bar_pos).max(1.0);
@@ -1221,17 +1252,20 @@ pub fn run(config: &Config, audio: &Path, out: &Path, fps: f64, only: Option<&st
          on_grid = share of head move starts within 15 ms of an 8th-note grid point or a hit (locked / whole track). \
          hold_still = share of lit-head time with angular speed < 0.05 rad/s. hit_sync = share of dimmer rises \
          (≥ 0.2 in a frame) within one frame of an event. moves = head move starts per head per bar. \
-         blinders = blinder flash onsets per minute / the most flash onsets (blinders + strobe) in a rolling second.\n"
+         blinders = blinder flash onsets per minute / the most flash onsets (blinders + strobe) in a rolling second. \
+         head duty = share of head-frames lit (> {LIT_F}) per analyser section (groove / drop / breakdown / intro). \
+         lit moves = share of head moves with mean dimmer × master > 0.3 during the move.\n"
     )?;
     writeln!(
         md,
-        "| track | on_grid locked / all | hold_still | hit_sync | moves/head/bar | blinders /min / max per s |"
+        "| track | on_grid locked / all | hold_still | hit_sync | moves/head/bar | blinders /min / max per s | head duty G / D / B / I | lit moves |"
     )?;
-    writeln!(md, "|---|---:|---:|---:|---:|---:|")?;
+    writeln!(md, "|---|---:|---:|---:|---:|---:|---:|---:|")?;
     for m in &ms {
+        let hd = |s: Section| f2(m.head_duty[s as usize]);
         writeln!(
             md,
-            "| {} | {} / {} | {} | {} | {} | {} / {} |",
+            "| {} | {} / {} | {} | {} | {} | {} / {} | {} / {} / {} / {} | {} |",
             m.name,
             f2(m.on_grid.0),
             f2(m.on_grid.1),
@@ -1240,6 +1274,11 @@ pub fn run(config: &Config, audio: &Path, out: &Path, fps: f64, only: Option<&st
             f2(m.head_moves_per_bar),
             f1(m.blinders.0),
             m.blinders.1,
+            hd(Section::Groove),
+            hd(Section::Drop),
+            hd(Section::Breakdown),
+            hd(Section::Intro),
+            f2(m.lit_moves),
         )?;
     }
     let act = |pat: &str| {
