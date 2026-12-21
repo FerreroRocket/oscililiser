@@ -24,6 +24,8 @@ pub const SCREEN_HEIGHT: f32 = 2.4;
 pub const MAX_FIXTURES: usize = 24;
 /// The most rays one laser projector emits per frame (see [`laser_rays`]).
 pub const MAX_LASER_RAYS: usize = 48;
+/// The most individually aimed beams in a [`LaserShape::Beams`] laser (and bits in `LaserPattern::mask`).
+pub const MAX_BEAMS: usize = 32;
 /// Samples in a laser's custom `wave` shape (e.g. the live sub waveform).
 pub const LASER_WAVE_LEN: usize = 32;
 
@@ -75,6 +77,10 @@ pub enum LaserShape {
     Wave,
     /// A single beam (its spread is ignored).
     Single,
+    /// Individually aimed beams: `beams[..count]` are each beam's own direction (unit vectors, world
+    /// space). The desk moves every beam independently, so beams can converge on a point, separate, cross
+    /// and chase. `direction`, `spread`, `rotation`, `phase` and `amplitude` are ignored.
+    Beams,
 }
 
 /// The parameters of a laser projector's pattern. All angles are radians, relative to the aim.
@@ -94,6 +100,11 @@ pub struct LaserPattern {
     pub amplitude: f32,
     /// Custom displacement samples for `Wave`, -1..1.
     pub wave: [f32; LASER_WAVE_LEN],
+    /// `Beams` only: each beam's direction (unit, world space). Only the first `count` are used.
+    pub beams: [Vec3; MAX_BEAMS],
+    /// Which beams are lit: bit `i` is beam `i` (for any shape). Beams from index 32 up are always lit.
+    /// Use it for beam chases and blinks. `u32::MAX` = all lit.
+    pub mask: u32,
 }
 
 impl Default for LaserPattern {
@@ -106,6 +117,8 @@ impl Default for LaserPattern {
             phase: 0.0,
             amplitude: 0.0,
             wave: [0.0; LASER_WAVE_LEN],
+            beams: [[0.0, 0.0, 1.0]; MAX_BEAMS],
+            mask: u32::MAX,
         }
     }
 }
@@ -300,9 +313,16 @@ pub fn laser_rays(f: &Fixture, out: &mut [Vec3; MAX_LASER_RAYS]) -> usize {
     let amp = p.amplitude.clamp(0.0, 0.5);
     let count = match p.shape {
         LaserShape::Single => 1,
+        LaserShape::Beams => n.min(MAX_BEAMS),
         _ => n,
     };
-    for (i, o) in out.iter_mut().enumerate().take(count) {
+    let mut written = 0;
+    for i in 0..count {
+        if i < 32 && p.mask & (1 << i) == 0 {
+            continue;
+        }
+        let o = &mut out[written];
+        written += 1;
         // Position across the pattern, -0.5..0.5 (fan) or 0..1 (tunnel).
         let s = if count > 1 {
             i as f32 / (count - 1) as f32 - 0.5
@@ -311,6 +331,7 @@ pub fn laser_rays(f: &Fixture, out: &mut [Vec3; MAX_LASER_RAYS]) -> usize {
         };
         *o = match p.shape {
             LaserShape::Single => axis,
+            LaserShape::Beams => normalize(p.beams[i]),
             LaserShape::Fan => dir(s * spread, 0.0),
             LaserShape::Sheet => dir(s * spread, amp * (tau * (s * 1.5 + p.phase)).sin()),
             LaserShape::Wave => {
@@ -327,7 +348,7 @@ pub fn laser_rays(f: &Fixture, out: &mut [Vec3; MAX_LASER_RAYS]) -> usize {
             }
         };
     }
-    count
+    written
 }
 
 #[cfg(test)]
@@ -386,6 +407,20 @@ mod tests {
         assert!((ang(r[0]) - 0.5).abs() < 1e-3);
         assert!((ang(r[n - 1]) - 0.5).abs() < 1e-3);
         assert!(ang(r[n / 2]) < 1e-3);
+    }
+
+    #[test]
+    fn beams_and_mask() {
+        let mut f = laser(LaserShape::Beams, 3, 0.0);
+        f.laser.beams[0] = [1.0, 0.0, 1.0];
+        f.laser.beams[1] = [0.0, 1.0, 1.0];
+        f.laser.beams[2] = [-1.0, 0.0, 1.0];
+        f.laser.mask = 0b101;
+        let mut r = [[0.0; 3]; MAX_LASER_RAYS];
+        let n = laser_rays(&f, &mut r);
+        assert_eq!(n, 2);
+        assert!((r[0][0] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-5);
+        assert!((r[1][0] + std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-5);
     }
 
     #[test]

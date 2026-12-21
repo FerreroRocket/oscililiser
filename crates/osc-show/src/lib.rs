@@ -1149,6 +1149,7 @@ impl Desk {
                     } else {
                         [0.0; LASER_WAVE_LEN]
                     },
+                    ..LaserPattern::default()
                 };
             }
             *fx = Fixture {
