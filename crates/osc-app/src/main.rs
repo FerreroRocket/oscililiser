@@ -59,6 +59,7 @@ mod edge;
 mod host;
 mod reload;
 mod sync;
+mod tree;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use osc_analysis::Analyzer;
 use osc_audio::sync_out::{self, CaptureSide, StateDelay, SyncParams};
@@ -517,6 +518,8 @@ pub(crate) struct Live {
     pending_restart: Vec<String>,
     /// Phase 14D: `show.quality` / `render.stage` changed; the renderer picks it up (`take_stage_update`).
     stage_update: bool,
+    /// The Twinkly tree, if `tree.enabled`.
+    tree: Option<tree::Tree>,
 }
 
 /// Phase 14D: the renderer's stage-light luminance report, for the Director's rule-6 cap.
@@ -569,6 +572,9 @@ impl Live {
         let time = (snap.state.time + ahead - self.latency_offset_s).max(self.last_time);
         self.last_time = time;
         let scene = self.director.direct(&snap.state, &self.events, time, dt);
+        if let Some(tree) = &mut self.tree {
+            tree.show(&scene, &self.config.tree);
+        }
         (scene, &snap.wave)
     }
 
@@ -621,6 +627,9 @@ impl Live {
             ctl.handle
                 .set_delay_s(f64::from(new.audio.sync_out.delay_ms.clamp(20.0, 1000.0)) / 1000.0);
             ctl.print();
+        }
+        if has("tree.enabled") || has("tree.host") {
+            self.tree = tree::Tree::start(&new.tree);
         }
         let analysis = reload::analysis_changed(&changed);
         if analysis {
@@ -1120,6 +1129,7 @@ fn main() -> Result<()> {
         reconfigure: reconfigure_tx,
         pending_restart: Vec::new(),
         stage_update: false,
+        tree: tree::Tree::start(&config.tree),
     };
     if !config.flash.strobe_enabled {
         let mut c = live.director.controls();

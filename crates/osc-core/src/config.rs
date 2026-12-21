@@ -41,6 +41,54 @@ pub struct Config {
     pub display: DisplayConfig,
     /// Global hotkeys (osc-app).
     pub hotkeys: HotkeyConfig,
+    /// A Twinkly Christmas tree that plays along (osc-app).
+    #[serde(default)]
+    pub tree: TreeConfig,
+}
+
+// ------------------------------------------------------------------------------------------ tree
+
+/// `[tree]`: Twinkly lights on the local network, following the light show.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TreeConfig {
+    /// Send the show to the tree.
+    pub enabled: bool,
+    /// The tree's IP address. Empty = find it on the network.
+    pub host: String,
+    /// Overall brightness. 0..1.
+    pub brightness: f32,
+    /// How much of the colours' white part to remove (LEDs look paler than a screen). 0..1.
+    pub saturation: f32,
+    /// Frames per second to send. 1..60.
+    pub fps: f32,
+    /// Faint always-on glow in the scope colour. 0..1.
+    pub glow: f32,
+    /// Bass swelling up from the base. 0..2.
+    pub bass: f32,
+    /// Spotlights and lasers crossing the tree. 0..2.
+    pub beams: f32,
+    /// Sparkles from the blinders. 0..2.
+    pub sparkle: f32,
+    /// Rings bursting out on the beat during drops. 0..2.
+    pub burst: f32,
+}
+
+impl Default for TreeConfig {
+    fn default() -> Self {
+        TreeConfig {
+            enabled: false,
+            host: String::new(),
+            brightness: 1.0,
+            saturation: 0.8,
+            fps: 30.0,
+            glow: 0.03,
+            bass: 0.7,
+            beams: 1.0,
+            sparkle: 1.0,
+            burst: 0.8,
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------ audio
@@ -1654,6 +1702,21 @@ impl Config {
         }
         if a.bass_fft_every == 0 {
             errs.push("analysis.bass_fft_every must be ≥ 1".into());
+        }
+        let t = &self.tree;
+        for (name, v, lo, hi) in [
+            ("brightness", t.brightness, 0.0, 1.0),
+            ("saturation", t.saturation, 0.0, 1.0),
+            ("fps", t.fps, 1.0, 60.0),
+            ("glow", t.glow, 0.0, 1.0),
+            ("bass", t.bass, 0.0, 2.0),
+            ("beams", t.beams, 0.0, 2.0),
+            ("sparkle", t.sparkle, 0.0, 2.0),
+            ("burst", t.burst, 0.0, 2.0),
+        ] {
+            if !(lo..=hi).contains(&v) {
+                errs.push(format!("tree.{name} must be in {lo}..{hi}, is {v}"));
+            }
         }
         let n = &a.normalisation;
         if !(0.0..1.0).contains(&n.low_percentile)

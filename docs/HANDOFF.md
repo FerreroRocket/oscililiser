@@ -25,6 +25,8 @@ Around that:
 - **Styles:** Stage (default), Hybrid, Scope and Classic (the old effects).
 - **Control panel** (egui, Win98 × green CRT): Simple, Show, Colours, Advanced and About tabs. Settings are live-reloaded.
 - **Sync-out mode:** delays the audio through VB-Cable so visuals land on the sound.
+- **Twinkly tree** (`[tree]`, off by default; a personal extra): `osc-app/src/tree.rs` streams the show to Twinkly lights over
+  the LAN, and `osc-show/src/tree.rs` maps `SceneParams` to LED colours. Tested against a fake device only.
 
 Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `docs/history/` (PHASE14G.md is the latest).
 

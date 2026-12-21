@@ -279,6 +279,10 @@ Spawned "PNG" accents are replaced by a **persistent 3D rig** run by a **lightin
 - **Lab:** `osc-lab show` writes the desk metrics (lit/duty, wobble, coordination, repetition, on_grid, hold_still, hit_sync,
   lit_moves, blinders/min). `osc-lab render --style/--layout/--quality` renders clips, with pre-roll from 0 s.
 
+### Twinkly tree (`[tree]`)
+`TreeConfig` is an additive `Config` section. The render thread hands `SceneParams` to a `tree` thread with `try_send` (never
+waits); `osc_show::tree` (pure) maps it to LED colours. Its only full-tree flash is `strobe.level`, after the FlashLimiter.
+
 ### How Claude runs this project now
 - Development happens in Claude's Linux container on a clone of the GitHub repo (`/home/claude/osc`, remote `gh`). Builds are
   always `--release` on 2 cores. GPU work uses software GL: `WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless`.

@@ -590,6 +590,19 @@ edges = ["top", "bottom", "left", "right"]
 intensity_cap = 0.6
 pause_when_fullscreen_app = true
 
+# --------------------------------------------------------------------------------------- tree
+[tree]                         # Twinkly Christmas tree on your network that follows the light show
+enabled = false                # send the show to the tree
+host = ""                      # the tree's IP address (Twinkly app, device details); empty = find it automatically
+brightness = 1.0               # overall brightness, 0..1
+saturation = 0.8               # richer colours: how much white to take out, 0..1
+fps = 30.0                     # frames per second to send, 1..60; lower it if the tree stutters
+glow = 0.03                    # faint always-on glow in the scope colour, 0..1
+bass = 0.7                     # bass swelling up from the base, 0..2
+beams = 1.0                    # spotlights and lasers crossing the tree, 0..2
+sparkle = 1.0                  # sparkles from the blinders, 0..2
+burst = 0.8                    # rings bursting out on the beat during drops, 0..2
+
 # --------------------------------------------------------------------------------------- hotkeys
 [hotkeys]
 cycle_mode = "Ctrl+Alt+M"

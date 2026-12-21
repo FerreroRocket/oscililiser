@@ -30,6 +30,7 @@ mod layout;
 pub mod look;
 pub mod physics;
 mod tint;
+pub mod tree;
 mod util;
 
 #[cfg(test)]
