@@ -401,7 +401,7 @@ impl StagePack {
             ];
             let h = hash01(u32::from(f.id) * 7919 + 17);
             match f.kind {
-                FixtureKind::MovingHead | FixtureKind::Wash => {
+                FixtureKind::MovingHead | FixtureKind::Wash | FixtureKind::Blinder => {
                     let wash = f.kind == FixtureKind::Wash;
                     let half = (f.beam_angle * 0.5).clamp(0.004, 1.3);
                     let soft = f.softness.clamp(0.0, 1.0);

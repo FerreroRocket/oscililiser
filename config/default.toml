@@ -427,12 +427,36 @@ preset = ""                    # active custom preset name; "" = the built-in di
 # ----------------------------------------------------------------------------------------- show
 [show]                         # Phase 14: the light show (a persistent rig run by a lighting desk)
 style = "stage"                # stage (lights through fog, default) | hybrid | scope (phosphor vectors) | classic (pre-14)
-layout = "club"                # minimal | club | arena
+layout = "club"                # the preset last applied to the rig below (minimal | club | arena)
 quality = "auto"               # auto | low | medium | high (stage rendering; medium targets an MX450 at 1080p60)
 movement = 1.0                 # how much the lights move, 0..1.5
 energy = 1.0                   # overall light level, 0..1.5
 fog = 0.35                     # haze density, 0..1
 edge_intensity = 0.45          # light-show level in edge mode, 0..1 (toned down so the desktop shows through)
+
+[show.rig.top]                 # Phase 14G: where the lights go. Per position, how many of each kind (at most 12 of a kind, 24 in all).
+spotlights = 6                 # main truss above the screen: moving-head spotlights
+lasers = 2                     # laser projectors
+blinders = 0                   # blinders: flash lamps facing you (twinkly straight-on flashes)
+washes = 2                     # washes (wide soft cones)
+
+[show.rig.front]               # front truss, nearer you (parallax)
+spotlights = 0
+lasers = 0
+blinders = 4
+washes = 0
+
+[show.rig.floor]               # along the bottom, aimed up (floor washes uplight the screen)
+spotlights = 4
+lasers = 2
+blinders = 0
+washes = 2
+
+[show.rig.sides]               # a tower each side of the screen (counts are per side, so they count twice)
+spotlights = 0
+lasers = 0
+blinders = 0
+washes = 0
 
 [show.desk]                    # Phase 14B/14F: the lighting desk (moves, hits, choreography). Lights are dark unless the music lights them.
 head_max_speed = 9.0           # moving-head max angular speed: a move is stretched so it never goes faster, rad/s

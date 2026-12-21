@@ -828,7 +828,7 @@ fn schematic(path: &Path, name: &str, snaps: &[&Frame]) -> Result<()> {
                             ))?;
                         }
                     }
-                    FixtureKind::MovingHead => {
+                    FixtureKind::MovingHead | FixtureKind::Blinder => {
                         chart.draw_series(LineSeries::new(
                             [proj(p), proj(seg(fx.direction, 3.0))],
                             col.stroke_width(3),

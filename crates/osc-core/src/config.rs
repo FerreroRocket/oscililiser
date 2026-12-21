@@ -1187,7 +1187,8 @@ pub enum ShowQuality {
     High,
 }
 
-/// Rig layout preset.
+/// Rig layout preset. Phase 14G: the rig itself comes from [`RigPlacement`] (`[show.rig]`); these names
+/// are quick-fill presets for it ([`RigPlacement::preset`]), used by the panel's preset buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RigLayout {
@@ -1200,14 +1201,114 @@ pub enum RigLayout {
     Arena,
 }
 
+/// Phase 14G: what hangs at one rig position: how many of each fixture kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RigSlot {
+    /// Moving-head spotlights (sharp beams that pan and tilt).
+    pub spotlights: u8,
+    /// Laser projectors.
+    pub lasers: u8,
+    /// Blinders / flash lamps facing the viewer (twinkly straight-on flashes).
+    pub blinders: u8,
+    /// Washes (wide soft cones; on the floor they uplight the screen).
+    pub washes: u8,
+}
+
+impl RigSlot {
+    /// Fixtures in this slot.
+    pub fn total(&self) -> usize {
+        self.spotlights as usize
+            + self.lasers as usize
+            + self.blinders as usize
+            + self.washes as usize
+    }
+}
+
+/// Phase 14G: `[show.rig]`: which fixtures hang where. Positions, in world terms (see `osc_core::rig`):
+/// `top` = the main truss above the screen; `front` = a second truss nearer the viewer (parallax);
+/// `floor` = along the bottom of the stage, aimed up; `sides` = a tower each side of the screen
+/// (mirrored: the counts are per side, so they count twice). Each position spreads its fixtures evenly
+/// across its width, kinds interleaved symmetrically. At most [`RigPlacement::MAX_PER_KIND`] of a kind
+/// per slot and [`crate::rig::MAX_FIXTURES`] in all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RigPlacement {
+    /// Main truss above the screen.
+    pub top: RigSlot,
+    /// Front truss, nearer the viewer.
+    pub front: RigSlot,
+    /// Floor, along the bottom, aimed up.
+    pub floor: RigSlot,
+    /// Side towers (per side; mirrored).
+    pub sides: RigSlot,
+}
+
+impl RigPlacement {
+    /// Most fixtures of one kind in one slot.
+    pub const MAX_PER_KIND: u8 = 12;
+
+    /// Fixtures in the whole rig (sides count twice).
+    pub fn total(&self) -> usize {
+        self.top.total() + self.front.total() + self.floor.total() + 2 * self.sides.total()
+    }
+
+    /// The quick-fill presets.
+    pub fn preset(layout: RigLayout) -> RigPlacement {
+        let s = |spotlights, lasers, blinders, washes| RigSlot {
+            spotlights,
+            lasers,
+            blinders,
+            washes,
+        };
+        match layout {
+            RigLayout::Minimal => RigPlacement {
+                top: s(2, 0, 2, 0),
+                front: s(0, 0, 0, 0),
+                floor: s(2, 2, 0, 0),
+                sides: s(0, 0, 0, 0),
+            },
+            RigLayout::Club => RigPlacement::default(),
+            RigLayout::Arena => RigPlacement {
+                top: s(8, 2, 0, 2),
+                front: s(4, 0, 4, 0),
+                floor: s(4, 4, 0, 2),
+                sides: s(1, 0, 1, 0),
+            },
+        }
+    }
+}
+
+impl Default for RigPlacement {
+    /// The Club rig: spotlights and lasers on the truss, flash lamps on the front truss, spotlights,
+    /// lasers and uplights on the floor.
+    fn default() -> Self {
+        let s = |spotlights, lasers, blinders, washes| RigSlot {
+            spotlights,
+            lasers,
+            blinders,
+            washes,
+        };
+        RigPlacement {
+            top: s(6, 2, 0, 2),
+            front: s(0, 0, 4, 0),
+            floor: s(4, 2, 0, 2),
+            sides: s(0, 0, 0, 0),
+        }
+    }
+}
+
 /// `[show]`: Phase 14 light show.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShowConfig {
     /// Stage (default) / hybrid / scope / classic.
     pub style: crate::rig::ShowStyle,
-    /// Rig layout.
+    /// Legacy (pre-14G): the preset last applied to `rig`. Not read by the desk; kept so older settings
+    /// files load and so the panel can show which preset (if any) the rig matches.
     pub layout: RigLayout,
+    /// Phase 14G: where the fixtures go (`[show.rig]`).
+    pub rig: RigPlacement,
     /// Stage render quality.
     pub quality: ShowQuality,
     /// How much the lights move, 0..1.5 (1 = default).
@@ -1475,6 +1576,7 @@ impl Default for ShowConfig {
         ShowConfig {
             style: crate::rig::ShowStyle::Stage,
             layout: RigLayout::Club,
+            rig: RigPlacement::default(),
             quality: ShowQuality::Auto,
             movement: 1.0,
             energy: 1.0,
@@ -1785,6 +1887,33 @@ impl Config {
             if !(lo..=hi).contains(&x) {
                 errs.push(format!("show.{name} must be in {lo}..={hi}"));
             }
+        }
+        for (slot, r) in [
+            ("top", &sh.rig.top),
+            ("front", &sh.rig.front),
+            ("floor", &sh.rig.floor),
+            ("sides", &sh.rig.sides),
+        ] {
+            for (kind, n) in [
+                ("spotlights", r.spotlights),
+                ("lasers", r.lasers),
+                ("blinders", r.blinders),
+                ("washes", r.washes),
+            ] {
+                if n > RigPlacement::MAX_PER_KIND {
+                    errs.push(format!(
+                        "show.rig.{slot}.{kind} must be at most {}",
+                        RigPlacement::MAX_PER_KIND
+                    ));
+                }
+            }
+        }
+        if sh.rig.total() > crate::rig::MAX_FIXTURES {
+            errs.push(format!(
+                "show.rig has {} fixtures (sides count twice); at most {}",
+                sh.rig.total(),
+                crate::rig::MAX_FIXTURES
+            ));
         }
         let d = &sh.desk;
         for (name, x, lo, hi) in [

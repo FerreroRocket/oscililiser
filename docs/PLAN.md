@@ -333,6 +333,11 @@ That reads as "PNGs flashing up". Phase 14 replaces them with a **persistent lig
 - Phase 14F: lit count (mean / p90) per section, duty cycle, wobble (> 4 Hz aim velocity; ≈ 0 between
   moves), group coordination, frozen 2-bar windows (static frames are fine now: a dark, still stage is the
   default), and the share of converge / separate / split / chase laser moves.
+- Phase 14G (docs/PHASE14G.md): moves start on the beat grid or on hits and then hold still (`on_grid`,
+  `hold_still`, `hit_sync`); floor spotlights; `[show.rig]` placement (`RigPlacement`: per position top /
+  front / floor / sides, the counts of spotlights / lasers / blinders / washes) replaces the fixed layouts;
+  `FixtureKind::Blinder` brings back the twinkly straight-on spotlights as 3D lamps in the haze, with every
+  flash onset permitted by the FlashLimiter rules.
 
 ### How Claude should run this
 - **Claude Code runs natively on Windows** (not WSL): WASAPI loopback and Win32 overlay windows can't be tested from WSL.

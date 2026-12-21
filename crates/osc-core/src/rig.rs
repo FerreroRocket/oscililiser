@@ -60,6 +60,11 @@ pub enum FixtureKind {
     MovingHead,
     /// A wash / par light: a wide, soft cone.
     Wash,
+    /// Phase 14G: a blinder / flash lamp facing the viewer (the old twinkly straight-on spotlight, now in
+    /// the 3D rig): a hot lens with a starburst glint and a short cone of light through the haze towards
+    /// the camera. `direction` points roughly at the camera; `intensity` is its flash level, which the
+    /// Director gates through the FlashLimiter's rules (rule 6).
+    Blinder,
 }
 
 /// The pattern a laser projector scans. Its rays come from [`laser_rays`].
