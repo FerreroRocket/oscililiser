@@ -4,6 +4,7 @@
 //! WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless \
 //!   cargo run --release -p osc-panel --example screenshots [-- out_dir [colours]]
 //! ```
+//! With `show`, only the Phase 14E Show-tab shots are written (`-- docs/img/phase14 show`).
 //! With `colours`, only the Phase 13 Colours-tab shots are written (e.g. `-- docs/img/phase13 colours`).
 
 use osc_core::color::{
@@ -48,6 +49,10 @@ fn main() {
     std::fs::create_dir_all(out).expect("out dir");
     let mut off = Offscreen::new().expect("offscreen GPU");
     let t = Some(0.1); // cursor-blink phase: on
+    if std::env::args().nth(2).as_deref() == Some("show") {
+        show(&mut off, out, t);
+        return;
+    }
     if std::env::args().nth(2).as_deref() == Some("colours") {
         colours(&mut off, out, t);
         return;
@@ -136,6 +141,54 @@ fn main() {
     p.tab = Tab::About;
     save(
         &out.join("about.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+}
+
+/// Phase 14E: the Show tab (defaults: Stage), with Scope selected, the Simple tab's style line, and the
+/// Advanced tab's grouped `[show.desk]`.
+fn show(off: &mut Offscreen, out: &Path, t: Option<f64>) {
+    use osc_panel::mock::MockHost;
+    let host = MockHost {
+        message: "stage light: Medium quality".into(),
+        ..MockHost::default()
+    };
+    let mut p = Panel::new(Box::new(MockStore::new()), Box::new(host));
+    p.tab = Tab::Show;
+    save(
+        &out.join("panel_show.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+
+    let mut p = panel();
+    p.tab = Tab::Show;
+    for (k, v) in [
+        ("show.style", Value::String("scope".into())),
+        ("show.layout", Value::String("arena".into())),
+        ("show.movement", Value::Float(1.25)),
+        ("display.mode", Value::String("edge".into())),
+    ] {
+        p.apply(k, v).unwrap();
+    }
+    p.restart_keys.clear(); // as if the visualiser was restarted into edge mode
+    save(
+        &out.join("panel_show_scope.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+
+    let mut p = panel();
+    p.apply("show.style", Value::String("hybrid".into()))
+        .unwrap();
+    save(
+        &out.join("panel_show_simple.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+
+    let mut p = panel();
+    p.tab = Tab::Advanced;
+    p.section = "show.desk".into();
+    save(
+        &out.join("panel_show_desk.png"),
         &off.render(&mut p, SIZE, 3, vec![], t),
     );
 }

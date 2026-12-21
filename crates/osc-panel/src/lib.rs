@@ -7,11 +7,15 @@
 //! - friendly "feel" sliders mapped onto advanced keys ([`model::Feel`])
 //! - start / stop / restart the visualiser
 //!
+//! **Show tab** (Phase 14E): the light show's style (Stage / Hybrid / Scope / Classic), rig layout with a
+//! top-down schematic, look sliders (movement, energy, fog, edge-mode intensity) and stage quality ([`show`]).
+//!
 //! **Colours tab** (Phase 13): custom colour presets: per-element colours, an oscilloscope gradient,
 //! colour cycling and sound-colour rules ([`presets`] holds the logic, [`colours`] the UI).
 //!
 //! **Advanced tab:** every key from [`osc_settings::schema`], grouped by section, with help text, search,
-//! a per-key reset and a "changed" marker.
+//! a per-key reset and a "changed" marker. Long sections (`[show.desk]`) are split into named sub-groups
+//! ([`model::key_group`]), which the search also matches.
 //!
 //! Edits are validated by [`osc_settings::Store::set`], saved (debounced), and picked up live by the
 //! visualiser. Restart-only keys offer a restart through [`osc_settings::Host`].
@@ -33,6 +37,7 @@ pub mod model;
 #[doc(hidden)]
 pub mod offscreen;
 pub mod presets;
+pub mod show;
 mod simple;
 pub mod theme;
 mod window;

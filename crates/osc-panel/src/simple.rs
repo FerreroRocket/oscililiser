@@ -214,6 +214,24 @@ fn display(panel: &mut Panel, ui: &mut Ui) {
             ui.add_space(4.0);
         }
     });
+    // Phase 14E: the light-show style, one click away (the Show tab has the rest).
+    ui.add_space(2.0);
+    let style = panel.settings.str_at(crate::show::STYLE);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        crt_label(ui, "> SHOW ", GREEN)
+            .on_hover_text("show.style: how the light show is drawn (more on the Show tab)");
+        for c in crate::show::STYLES {
+            ui.add_space(6.0);
+            if crt_radio(ui, style == c.value, c.label)
+                .on_hover_text(format!("show.style = \"{}\"\n{}", c.value, c.blurb))
+                .clicked()
+                && style != c.value
+            {
+                crate::show::choose(panel, crate::show::STYLE, c.value);
+            }
+        }
+    });
     if mode == "edge" {
         ui.add_space(2.0);
         key_slider(

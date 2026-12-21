@@ -113,11 +113,68 @@ pub fn filter(schema: &[Setting], query: &str) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter(|(_, s)| {
-            let hay = format!("{} {}", s.path, s.help).to_lowercase();
+            let group = key_group(&s.section, &s.key).map_or("", |(_, g)| g);
+            let hay = format!("{} {} {group}", s.path, s.help).to_lowercase();
             words.iter().all(|w| hay.contains(w.as_str()))
         })
         .map(|(i, _)| i)
         .collect()
+}
+
+/// Sub-groups of long sections, in display order: `[show.desk]` (Phase 14E).
+pub const DESK_SECTION: &str = "show.desk";
+pub const DESK_GROUPS: [&str; 7] = [
+    "Motion physics",
+    "Dimmers",
+    "Modulators",
+    "Event pushes",
+    "Choreography",
+    "Edge & colour",
+    "Other",
+];
+
+/// The sub-group of a key in a long section: (index into [`DESK_GROUPS`], label). `None` for sections
+/// that aren't split. Matched on the key name, so keys added later land in a sensible group (or "Other").
+pub fn key_group(section: &str, key: &str) -> Option<(usize, &'static str)> {
+    if section != DESK_SECTION {
+        return None;
+    }
+    let has = |pats: &[&str]| pats.iter().any(|p| key.contains(p));
+    // Match order matters (e.g. `tint_hold_ms` is colour, not choreography's `*_hold_bars`).
+    let i = if has(&["head_", "galvo", "pan", "tilt", "inertia", "overshoot"]) {
+        0
+    } else if has(&[
+        "edge",
+        "colour",
+        "color",
+        "tint",
+        "background",
+        "palette",
+        "hue",
+    ]) {
+        5
+    } else if has(&["dimmer", "_release", "_attack", "idle_level", "level"]) {
+        1
+    } else if has(&[
+        "push", "kick", "snare", "hat_", "twinkle", "converge", "fanout", "puff",
+    ]) {
+        3
+    } else if has(&[
+        "shake",
+        "twitch",
+        "rays",
+        "idle_motion",
+        "spread",
+        "speed",
+        "jitter",
+    ]) {
+        2
+    } else if has(&["look_", "memory", "hold", "bpm", "bars", "chase", "beats"]) {
+        4
+    } else {
+        6
+    };
+    Some((i, DESK_GROUPS[i]))
 }
 
 /// A node of the section tree: a dotted section name and its depth (`analysis.impact` → depth 1).
@@ -618,6 +675,45 @@ mod tests {
         assert!(limit_label(LIMIT_RATE).contains("per second"));
         assert!(LIMIT_OFF_TEXT.starts_with("Not recommended."));
         assert!(LIMIT_OFF_WARNING.contains("not recommended"));
+    }
+
+    #[test]
+    fn desk_keys_are_grouped_and_searchable() {
+        let m = MockStore::new();
+        let desk: Vec<&Setting> = m
+            .schema()
+            .iter()
+            .filter(|s| s.section == DESK_SECTION)
+            .collect();
+        assert!(desk.len() > 20);
+        let g = |k: &str| key_group(DESK_SECTION, k).unwrap().1;
+        assert_eq!(g("head_freq_hz"), "Motion physics");
+        assert_eq!(g("galvo_hz"), "Motion physics");
+        assert_eq!(g("dimmer_release_ms"), "Dimmers");
+        assert_eq!(g("wash_release_ms"), "Dimmers");
+        assert_eq!(g("kick_push"), "Event pushes");
+        assert_eq!(g("tunnel_kick"), "Event pushes");
+        assert_eq!(g("shake_rad"), "Modulators");
+        assert_eq!(g("look_min_bars"), "Choreography");
+        assert_eq!(g("drop_hold_bars"), "Choreography");
+        assert_eq!(g("tint_hold_ms"), "Edge & colour");
+        assert_eq!(g("edge_bias"), "Edge & colour");
+        assert_eq!(g("zzz_new_key"), "Other");
+        assert_eq!(key_group("show", "fog"), None);
+        // Every shipped desk key has a real group, and every group but "Other" is used.
+        for s in &desk {
+            assert_ne!(g(&s.key), "Other", "{}", s.path);
+        }
+        for name in &DESK_GROUPS[..6] {
+            assert!(desk.iter().any(|s| g(&s.key) == *name), "{name}");
+        }
+        // The group names are searchable.
+        let sc = m.schema();
+        let hits = filter(sc, "physics");
+        assert!(hits.iter().any(|&i| sc[i].path == "show.desk.head_damping"));
+        assert!(hits.iter().all(|&i| sc[i].section == DESK_SECTION));
+        let hits = filter(sc, "choreography");
+        assert!(hits.iter().any(|&i| sc[i].path == "show.desk.memory"));
     }
 
     #[test]

@@ -138,7 +138,13 @@ fn saves_are_debounced_and_land_on_disk() {
 fn every_tab_draws_with_the_real_store() {
     let (s, _) = temp_store("ui");
     let mut p = Panel::new(Box::new(s), Box::new(MockHost::default()));
-    for tab in [Tab::Simple, Tab::Colours, Tab::Advanced, Tab::About] {
+    for tab in [
+        Tab::Simple,
+        Tab::Show,
+        Tab::Colours,
+        Tab::Advanced,
+        Tab::About,
+    ] {
         p.tab = tab;
         frames(&mut p, 2);
     }
@@ -353,4 +359,48 @@ mod colours {
         p.colors_prompt(PromptKind::Rename);
         frames(&mut p, 1);
     }
+}
+
+#[test]
+fn show_tab_on_the_real_store() {
+    use crate::show;
+    let (s, path) = temp_store("show");
+    let host = MockHost {
+        message: "stage light: High quality".into(),
+        ..Default::default()
+    };
+    let mut p = Panel::new(Box::new(s), Box::new(host));
+    p.tab = Tab::Show;
+    frames(&mut p, 2);
+    // The tier from the status line is shown while running on auto.
+    assert_eq!(p.stage_tier.as_deref(), Some("High"));
+    // Every style, layout and quality draws and lands in the real config.
+    for st in show::STYLES {
+        show::choose(&mut p, show::STYLE, st.value);
+        for l in show::LAYOUTS {
+            show::choose(&mut p, show::LAYOUT, l.value);
+            frames(&mut p, 1);
+        }
+    }
+    show::choose(&mut p, show::QUALITY, "medium");
+    assert_eq!(p.stage_tier, None);
+    show::choose(&mut p, show::STYLE, "hybrid");
+    p.apply(show::FOG, show::LOOKS[2].value_at(0.8)).unwrap();
+    p.apply("display.mode", Value::String("edge".into()))
+        .unwrap();
+    frames(&mut p, 2);
+    p.flush(true);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("style = \"hybrid\""), "{saved}");
+    assert!(saved.contains("layout = \"arena\""), "{saved}");
+    assert!(saved.contains("quality = \"medium\""), "{saved}");
+    assert!(saved.contains("fog = 0.8"), "{saved}");
+    let cfg = Store::open(&path).unwrap().config();
+    assert_eq!(cfg.show.style, osc_core::rig::ShowStyle::Hybrid);
+    assert_eq!(cfg.show.layout, osc_core::config::RigLayout::Arena);
+    assert_eq!(cfg.show.quality, osc_core::config::ShowQuality::Medium);
+    assert!((cfg.show.fog - 0.8).abs() < 1e-6);
+    // The Simple tab's style line draws too.
+    p.tab = Tab::Simple;
+    frames(&mut p, 1);
 }

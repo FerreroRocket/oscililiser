@@ -209,7 +209,7 @@ fn key_pane(panel: &mut Panel, ui: &mut Ui, rect: Rect, schema: &[Setting], hits
     let screen = rect.shrink(2.0);
     p.rect_filled(screen, 0.0, CRT_BG);
     let searching = !panel.search.trim().is_empty();
-    let rows: Vec<&Setting> = if searching {
+    let mut rows: Vec<&Setting> = if searching {
         hits.iter().map(|&i| &schema[i]).collect()
     } else {
         schema
@@ -217,6 +217,23 @@ fn key_pane(panel: &mut Panel, ui: &mut Ui, rect: Rect, schema: &[Setting], hits
             .filter(|s| model::in_section(s, &panel.section))
             .collect()
     };
+    // Long sections (`[show.desk]`) are shown by sub-group; sections stay in schema order.
+    let first: Vec<String> = {
+        let mut v: Vec<String> = Vec::new();
+        for s in &rows {
+            if !v.contains(&s.section) {
+                v.push(s.section.clone());
+            }
+        }
+        v
+    };
+    rows.sort_by_key(|s| {
+        (
+            first.iter().position(|x| *x == s.section),
+            model::key_group(&s.section, &s.key).map_or(0, |(i, _)| i),
+        )
+    });
+    let jump = panel.group_jump.take();
     let inner = screen.shrink2(vec2(10.0, 6.0));
     let mut c = ui.new_child(
         UiBuilder::new()
@@ -233,6 +250,7 @@ fn key_pane(panel: &mut Panel, ui: &mut Ui, rect: Rect, schema: &[Setting], hits
                 crt_label(ui, "> NO MATCHES_", AMBER);
             }
             let mut last_section: Option<&str> = None;
+            let mut last_group: Option<usize> = None;
             for s in rows {
                 if last_section != Some(s.section.as_str()) {
                     if last_section.is_some() {
@@ -248,7 +266,23 @@ fn key_pane(panel: &mut Panel, ui: &mut Ui, rect: Rect, schema: &[Setting], hits
                     if !s.section_help.is_empty() {
                         crt_wrapped(ui, &s.section_help, DIM, 17.0);
                     }
+                    last_group = None;
+                    if s.section == model::DESK_SECTION && !searching {
+                        group_chips(panel, ui, schema);
+                    }
                     ui.add_space(4.0);
+                }
+                if let Some((gi, g)) = model::key_group(&s.section, &s.key)
+                    && last_group != Some(gi)
+                {
+                    last_group = Some(gi);
+                    ui.add_space(4.0);
+                    let r =
+                        crt_label_sized(ui, &format!("── {} ──", g.to_uppercase()), AMBER, 19.0);
+                    if jump == Some(gi) {
+                        ui.scroll_to_rect(r.rect.expand(4.0), Some(egui::Align::TOP));
+                    }
+                    ui.add_space(2.0);
                 }
                 key_row(panel, ui, s);
             }
@@ -256,6 +290,29 @@ fn key_pane(panel: &mut Panel, ui: &mut Ui, rect: Rect, schema: &[Setting], hits
         });
     crt_overlay(&p, screen);
     bevel_sunken(&p, rect);
+}
+
+/// One-click jumps to the sub-groups of `[show.desk]`.
+fn group_chips(panel: &mut Panel, ui: &mut Ui, schema: &[Setting]) {
+    let used: Vec<usize> = (0..model::DESK_GROUPS.len())
+        .filter(|&i| {
+            schema
+                .iter()
+                .any(|s| model::key_group(&s.section, &s.key).is_some_and(|(g, _)| g == i))
+        })
+        .collect();
+    ui.add_space(2.0);
+    ui.horizontal_wrapped(|ui| {
+        crt_label_sized(ui, "JUMP>", DIM, 17.0);
+        for i in used {
+            if crt_button(ui, model::DESK_GROUPS[i], GREEN)
+                .on_hover_text("Scroll to this group (the search box matches group names too)")
+                .clicked()
+            {
+                panel.group_jump = Some(i);
+            }
+        }
+    });
 }
 
 fn key_row(panel: &mut Panel, ui: &mut Ui, s: &Setting) {

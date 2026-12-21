@@ -1,5 +1,5 @@
 //! Panel state and the top-level frame: title bar, tabs, the restart bar, the status bar and the
-//! confirm dialogs (reset all; switching a flash limit off). The tab pages live in `simple.rs`, `advanced.rs` and `about.rs`.
+//! confirm dialogs (reset all; switching a flash limit off). The tab pages live in `simple.rs`, `show.rs`, `advanced.rs` and `about.rs`.
 
 use crate::backend::{Settings, SettingsExt};
 use crate::theme::{self, *};
@@ -16,6 +16,8 @@ pub const IDLE_REPAINT: Duration = Duration::from_millis(500);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Simple,
+    /// Phase 14E: the light show.
+    Show,
     Colours,
     Advanced,
     About,
@@ -56,6 +58,10 @@ pub struct Panel {
     pub window: WindowRequests,
     /// Phase 13: the Colours tab's editor state.
     pub colors: crate::colours::ColorsState,
+    /// Phase 14E: the stage-light tier the visualiser's `auto` quality last reported on its status line.
+    pub(crate) stage_tier: Option<String>,
+    /// Advanced tab: a sub-group heading to scroll to (`model::DESK_GROUPS` index).
+    pub(crate) group_jump: Option<usize>,
 }
 
 impl Panel {
@@ -81,6 +87,8 @@ impl Panel {
             status,
             window: WindowRequests::default(),
             colors: Default::default(),
+            stage_tier: None,
+            group_jump: None,
         }
     }
 
@@ -232,6 +240,7 @@ impl Panel {
         self.flush(true);
         self.host.start();
         self.restart_keys.clear();
+        self.stage_tier = None;
         self.status = self.host.status();
     }
 
@@ -244,6 +253,7 @@ impl Panel {
         self.flush(true);
         self.host.restart();
         self.restart_keys.clear();
+        self.stage_tier = None;
         self.status = self.host.status();
     }
 
@@ -251,9 +261,20 @@ impl Panel {
         self.devices = self.host.devices();
     }
 
+    /// Remember the stage tier when the status line reports it (it's only the latest log line, so it
+    /// scrolls away); forget it when the visualiser stops.
+    fn track_stage_tier(&mut self) {
+        if !self.status.running {
+            self.stage_tier = None;
+        } else if let Some(t) = crate::show::reported_tier(&self.status.message) {
+            self.stage_tier = Some(t);
+        }
+    }
+
     /// Draw one frame into the root ui.
     pub fn ui(&mut self, ui: &mut Ui) {
         self.status = self.host.status();
+        self.track_stage_tier();
         self.flush(false);
         let full = ui.max_rect();
         let p = ui.painter().clone();
@@ -275,8 +296,14 @@ impl Panel {
             pos2(inner.left() + 6.0, title.bottom() + 6.0),
             pos2(inner.right() - 6.0, title.bottom() + 28.0),
         );
-        let labels = ["Simple", "Colours", "Advanced", "About"];
-        const TABS: [Tab; 4] = [Tab::Simple, Tab::Colours, Tab::Advanced, Tab::About];
+        let labels = ["Simple", "Show", "Colours", "Advanced", "About"];
+        const TABS: [Tab; 5] = [
+            Tab::Simple,
+            Tab::Show,
+            Tab::Colours,
+            Tab::Advanced,
+            Tab::About,
+        ];
         let sel = TABS.iter().position(|t| *t == self.tab).unwrap_or(0);
         // Page: a raised panel under the tabs.
         let mut page = Rect::from_min_max(
@@ -301,6 +328,7 @@ impl Panel {
         child.set_clip_rect(content.expand(2.0));
         match self.tab {
             Tab::Simple => crate::simple::ui(self, &mut child),
+            Tab::Show => crate::show::ui(self, &mut child),
             Tab::Colours => crate::colours::ui(self, &mut child),
             Tab::Advanced => crate::advanced::ui(self, &mut child),
             Tab::About => crate::about::ui(self, &mut child),

@@ -355,6 +355,8 @@ pub struct MockHost {
     pub running: bool,
     pub starts: usize,
     pub mode: String,
+    /// The status line while running (empty = a capturing message).
+    pub message: String,
 }
 
 impl Default for MockHost {
@@ -363,6 +365,7 @@ impl Default for MockHost {
             running: true,
             starts: 0,
             mode: "windowed".into(),
+            message: String::new(),
         }
     }
 }
@@ -383,7 +386,9 @@ impl Host for MockHost {
             } else {
                 String::new()
             },
-            message: if self.running {
+            message: if self.running && !self.message.is_empty() {
+                self.message.clone()
+            } else if self.running {
                 "capturing Speakers (Realtek HD Audio) @ 48 kHz · 174.0 BPM locked".into()
             } else {
                 "stopped".into()
