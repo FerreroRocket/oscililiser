@@ -452,7 +452,7 @@ hat_twinkle = 0.35             # hats: laser twinkle depth, 0..1
 push_decay_ms = 140.0          # event pushes decay with this time constant, ms
 shake_rad = 0.035              # harshness: aim shake at full harshness, rad
 twitch_rad = 0.06              # jitter: small fast twitches at full jitter, rad
-rays_per_stream = 6.0          # laser fan rays per active onset stream (kick, snare, hat, other)
+rays_per_stream = 4.5          # laser fan rays per active onset stream (kick, snare, hat, other)
 min_rays = 3.0                 # fewest rays in a fan
 converge_beats = 1.0           # impact (sub return): beams converge for this many beats…
 fanout_beats = 3.0             # …then fan out over this many
@@ -466,6 +466,41 @@ edge_bias = 0.6                # edge mode: steer beams out towards the screen e
 wash_background_mix = 0.25     # washes take this much of the background colour (rest: accent), 0..1
 tint_hold_ms = 180.0           # sound-rule tints on pushed fixtures hold this long, then fade, ms
 free_bpm = 120.0               # internal clock tempo when the beat clock isn't locked, BPM
+# Phase 14E density budget: drive (0..1) → how much of the rig is lit. Dark fixtures are off, not idling.
+section_drive = [0.08, 0.45, 0.04, 0.3, 0.72, 0.08]  # drive per section: intro, groove, breakdown, build-up, drop (after the surge), outro
+loud_drive = 0.2               # drive added at full loudness (not in drops and builds)
+tension_drive = 0.55           # drive added at full tension (build-ups, or rising tension anywhere but a drop)
+calm_cut = 0.55                # calm, flowing music (flow high, harshness low, few streams) cuts the drive and the speed by this, 0..1
+budget_curve = [[0.0, 0.07], [0.3, 0.22], [0.7, 0.55], [1.0, 1.0]]  # (drive, share of the rig lit) points
+budget_min = 1.0               # fixtures always lit (the ambient ones), 0..4
+surge_bars = 4.0               # after a drop or sub return the full rig is up for this many bars
+dip_tension = 0.4              # pre-drop dip: at this tension the rig pulls down before each downbeat…
+dip_beats = 2.0                # …this many beats before it…
+dip_depth = 0.97               # …this deep (1 = blackout), then explodes on the drop
+color_phrase_bars = 8          # show colours step every this many bars (and on every look change)
+wash_level = 0.55              # wash / uplight level (they light large areas: deep and low), 0..1
+
+# Phase 14E: show colours per built-in palette (linear RGB, 1–4 per group). The desk alternates and chases
+# through them. A custom colour preset's Lasers / SplitLaser, SpotBeam / Spotlight and Accent override them.
+[show.colors.phosphor_green]
+lasers = [[0.02, 1.0, 0.06], [0.0, 0.9, 0.55], [0.06, 0.3, 1.0]]                  # green, aqua, blue
+heads = [[0.85, 0.95, 1.0], [0.0, 0.75, 1.0], [1.0, 0.04, 0.55]]                   # white, cyan, magenta
+washes = [[0.0, 0.2, 1.0], [0.0, 0.85, 0.2], [0.3, 0.0, 1.0]]                      # deep blue, green, violet
+
+[show.colors.amber]
+lasers = [[1.0, 0.02, 0.0], [1.0, 0.3, 0.0], [0.02, 1.0, 0.05]]                    # red, orange, green
+heads = [[1.0, 0.5, 0.06], [1.0, 0.88, 0.65], [1.0, 0.08, 0.02]]                   # amber, warm white, red
+washes = [[1.0, 0.1, 0.0], [0.75, 0.0, 0.12], [1.0, 0.35, 0.0]]                    # red, crimson, orange
+
+[show.colors.prodigy]
+lasers = [[0.02, 1.0, 0.04], [1.0, 0.0, 0.03], [0.08, 0.2, 1.0]]                   # green, red, blue
+heads = [[1.0, 0.0, 0.6], [0.0, 0.8, 1.0], [0.95, 0.95, 1.0], [1.0, 0.42, 0.0]]    # magenta, cyan, white, amber
+washes = [[0.45, 0.0, 1.0], [1.0, 0.0, 0.12], [0.0, 0.18, 1.0]]                    # violet, red, deep blue
+
+[show.colors.mono_white]
+lasers = [[0.9, 0.95, 1.0], [0.25, 0.5, 1.0]]                                      # white, ice blue
+heads = [[1.0, 1.0, 1.0], [0.7, 0.82, 1.0]]
+washes = [[0.15, 0.3, 1.0], [0.55, 0.65, 1.0]]
 
 # --------------------------------------------------------------------------------------- render
 [render]

@@ -15,6 +15,9 @@ const HALATION_TINT: vec3<f32> = vec3(1.0, 0.85, 0.75);
 // Overdriven phosphor: light above this bleeds toward white.
 const WHITE_KNEE: f32 = 2.5;
 const WHITE_BLEED: f32 = 0.35;
+// Phase 14E: where the light is mostly stage light (beams through haze), the white bleed starts much
+// higher, so saturated beams keep their colour and only the hottest cores (lenses, laser cores) go white.
+const STAGE_WHITE_KNEE: f32 = 7.0;
 
 fn hash12(p: vec2<f32>) -> f32 {
     var p3 = fract(vec3(p.xyx) * 0.1031);
@@ -103,7 +106,9 @@ fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
     let x = max(c, vec3(0.0)) * F.exposure;
     let peak = max3(x);
     var t = x * ((1.0 - exp(-peak)) / max(peak, 1e-6));
-    let over = 1.0 - exp(-max(peak - WHITE_KNEE, 0.0) * WHITE_BLEED);
+    let stage_share = clamp(max3(stage_main) * F.exposure / max(peak, 1e-6), 0.0, 1.0);
+    let knee = mix(WHITE_KNEE, STAGE_WHITE_KNEE, stage_share);
+    let over = 1.0 - exp(-max(peak - knee, 0.0) * WHITE_BLEED);
     t = mix(t, vec3(max3(t)), over);
 
     // --- strobe (already limited by the Director's FlashLimiter; never generated here).

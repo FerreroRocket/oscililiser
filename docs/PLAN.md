@@ -306,6 +306,14 @@ That reads as "PNGs flashing up". Phase 14 replaces them with a **persistent lig
      flares and sweeps are off (the rig replaces them); Classic is bit-identical to pre-14 with an empty rig
      (`style = Classic, count = 0`). The app wires `set_stage_quality` / `report_frame_time` / `stage_luminance`;
      `show.*` applies live. `osc-lab render --style/--layout/--quality`.
+   - **14E-1 (done, docs/PHASE14E.md): colour, density, contrast.** Additive contract: `ShowConfig.colors`
+     (`[show.colors.<palette>]`: `ShowPalettes` / `ShowColorSet`, lasers / heads / washes, 1–4 linear-RGB
+     colours each) and new `[show.desk]` keys (`section_drive`, `loud_drive`, `tension_drive`, `calm_cut`,
+     `budget_curve`, `budget_min`, `surge_bars`, `dip_tension`, `dip_beats`, `dip_depth`,
+     `color_phrase_bars`, `wash_level`). `osc_show::Desk::set_palette` (the Director calls it every frame);
+     `DeskStatus` gains `drive`, `calm`, `budget`, `dip` and `surges`. The rig is lit by a music-driven density
+     budget (dark fixtures off). A pre-drop dip comes before the full-rig surge on drops and sub returns.
+     Custom preset slots still override the show colours.
 3. **14E: the panel's Show tab** (style, rig layout Club/Arena/Minimal, movement, energy, fog, quality, edge intensity), with colour presets mapped onto fixtures. Then tuning on the 7 tracks.
 
 **Aliveness metrics (`osc-lab show`):**

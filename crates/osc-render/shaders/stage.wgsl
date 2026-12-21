@@ -50,6 +50,11 @@ const BEAM_K: f32 = 20.0;
 const LASER_K: f32 = 0.0035;
 const LENS_K: f32 = 3.0;
 const SPILL_K: f32 = 0.35;
+// Phase 14E contrast: the glare's wide veil (strength, falloff per radian) and the haze density left in
+// the voids (was 0.08 · e^(−4θ) and 0.04: together they lifted the whole picture).
+const GLARE_VEIL: f32 = 0.03;
+const GLARE_VEIL_FALLOFF: f32 = 10.0;
+const HAZE_VOID: f32 = 0.015;
 
 // Interleaved gradient noise (Jimenez): a well-spread per-pixel jitter.
 fn ign(p: vec2<f32>) -> f32 {
@@ -68,7 +73,7 @@ fn haze_at(p: vec3<f32>) -> f32 {
     // The fBm is concentrated around 0.5: stretch it, then threshold into clumps and voids.
     let billow = (n1.r - 0.5) * 0.9 + (n2.r - 0.5) * 1.3 + (n3 - 0.5) * 0.6;
     let clump = smoothstep(-0.28, 0.32, billow);
-    let structured = 0.04 + 3.4 * clump * clump * clump;
+    let structured = HAZE_VOID + 3.4 * clump * clump * clump;
     var d = mix(1.0, structured, S.misc.x);
     d *= 1.0 + 0.35 * clamp(-p.y * 0.6, 0.0, 1.0);
     // The puff: a dense, turbulent cloud rolling out at floor level.
@@ -165,7 +170,8 @@ fn cone_light(c: Cone, ro: vec3<f32>, rd: vec3<f32>, t0: f32, t1: f32, jit: f32,
             L += lens * disc;
             // Glare: a 1/θ² halo plus a soft wide veil, both only when aimed at the viewer.
             let x = ang / max(r_ang, aa);
-            let glare = on_axis * on_axis * S.look.x * (0.6 / (1.0 + x * x) + 0.08 * exp(-ang * 4.0));
+            // Phase 14E: the wide veil is tighter (it used to span the whole view and lift the picture).
+            let glare = on_axis * on_axis * S.look.x * (0.6 / (1.0 + x * x) + GLARE_VEIL * exp(-ang * GLARE_VEIL_FALLOFF));
             // Faint starburst along the camera axes.
             let lx = abs(dot(rd - vl, S.cam_right.xyz));
             let ly = abs(dot(rd - vl, S.cam_up.xyz));
