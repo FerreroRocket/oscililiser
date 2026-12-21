@@ -404,3 +404,58 @@ fn show_tab_on_the_real_store() {
     p.tab = Tab::Simple;
     frames(&mut p, 1);
 }
+
+#[test]
+fn rig_editor_writes_valid_toml_to_the_real_store() {
+    use crate::rig;
+    use osc_core::config::{RigLayout, RigPlacement};
+    let (s, path) = temp_store("rig");
+    let mut p = Panel::new(Box::new(s), Box::new(MockHost::default()));
+    p.tab = Tab::Show;
+    frames(&mut p, 2);
+    for l in [RigLayout::Arena, RigLayout::Minimal, RigLayout::Arena] {
+        rig::apply_preset(&mut p, l);
+        assert_eq!(p.simple_error, None, "{l:?}");
+        frames(&mut p, 1);
+    }
+    // Arena is the full 24: every + is blocked, the grid still draws.
+    let full = rig::placement(p.settings());
+    assert!(rig::full(&full));
+    for si in 0..4 {
+        for ki in 0..4 {
+            rig::step(&mut p, si, ki, 1);
+        }
+    }
+    assert_eq!(rig::placement(p.settings()), full);
+    // A custom edit: one fewer front spotlight, one more floor blinder.
+    rig::step(&mut p, 1, 0, -1);
+    rig::step(&mut p, 2, 2, 1);
+    assert_eq!(rig::matching_preset(&rig::placement(p.settings())), None);
+    frames(&mut p, 1);
+    p.flush(true);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let doc: toml::Table = saved.parse().expect("saved settings parse as TOML");
+    assert_eq!(
+        doc["show"]["rig"]["floor"]["blinders"].as_integer(),
+        Some(1),
+        "{saved}"
+    );
+    assert!(saved.contains("layout = \"arena\""), "{saved}");
+    // The layered file loads and validates.
+    let cfg = Store::open(&path).unwrap().config();
+    cfg.validate().unwrap();
+    let mut want = RigPlacement::preset(RigLayout::Arena);
+    want.front.spotlights -= 1;
+    want.floor.blinders += 1;
+    assert_eq!(cfg.show.rig, want);
+    assert_eq!(cfg.show.layout, RigLayout::Arena);
+    // Back to Club: back to the shipped rig, nothing about it left in the file.
+    rig::apply_preset(&mut p, RigLayout::Club);
+    p.flush(true);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("[show.rig"), "{saved}");
+    assert_eq!(
+        Store::open(&path).unwrap().config().show.rig,
+        RigPlacement::default()
+    );
+}

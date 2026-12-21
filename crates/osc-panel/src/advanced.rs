@@ -270,6 +270,14 @@ fn key_pane(panel: &mut Panel, ui: &mut Ui, rect: Rect, schema: &[Setting], hits
                     if s.section == model::DESK_SECTION && !searching {
                         group_chips(panel, ui, schema);
                     }
+                    if s.section.starts_with(model::RIG_SECTION_PREFIX)
+                        && first.first() == Some(&s.section)
+                        && crt_button(ui, "Rig editor on the Show tab >", GREEN)
+                            .on_hover_text("The stage diagram, the grid and the presets")
+                            .clicked()
+                    {
+                        panel.tab = crate::app::Tab::Show;
+                    }
                     ui.add_space(4.0);
                 }
                 if let Some((gi, g)) = model::key_group(&s.section, &s.key)
@@ -298,6 +306,7 @@ fn group_chips(panel: &mut Panel, ui: &mut Ui, schema: &[Setting]) {
         .filter(|&i| {
             schema
                 .iter()
+                .filter(|s| s.section == model::DESK_SECTION)
                 .any(|s| model::key_group(&s.section, &s.key).is_some_and(|(g, _)| g == i))
         })
         .collect();
@@ -398,10 +407,15 @@ fn key_row(panel: &mut Panel, ui: &mut Ui, s: &Setting) {
             editor(panel, ui, s, &value, &stored, w);
         });
     }
-    if !s.help.is_empty() {
+    let help = if s.help.is_empty() {
+        model::fallback_help(s).unwrap_or_default()
+    } else {
+        s.help.clone()
+    };
+    if !help.is_empty() {
         ui.horizontal(|ui| {
             ui.add_space(18.0);
-            crt_wrapped(ui, &s.help, DIM, 17.0);
+            crt_wrapped(ui, &help, DIM, 17.0);
         });
     }
     if let Some(e) = panel.errors.get(&s.path).cloned() {

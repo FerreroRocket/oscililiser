@@ -176,3 +176,71 @@ Replace the Show tab's Minimal / Club / Arena selector with a **rig placement ed
   TOML that passes `Config::validate`. Clear `textures_delta` in egui tests (the debug assert).
 - Screenshot the tab (existing panel screenshot tooling, if any; otherwise describe it) into
   `docs/img/phase14/14g/`. Write results under "14G-3 results".
+
+## 14G-3 results
+
+The Show tab's Minimal / Club / Arena radio and top-down schematic are replaced by the rig placement editor
+(`crates/osc-panel/src/rig.rs`, wired in from `show.rs`). The RIG box is now the wider left column (62 %);
+QUALITY sits under it and LOOK is on the right.
+
+- **Stage diagram** (front view, egui painter, CRT green on black): the screen with a faint trace, the top
+  truss just above it, the front truss above that (wider, deeper lattice, icons 1.35× bigger), the floor
+  with hatching, and a lattice side tower each side. Each fixture is an icon: a spotlight is a ringed lamp
+  with a short beam; a laser is a diamond with a thin line; a blinder is a warm lamp with an 8-point
+  starburst; a wash is a wide soft cyan wedge. Icons aim the way the fixture does (down from trusses, up from
+  the floor, inward from the towers) and shrink to fit a crowded truss. Kinds are interleaved and mirrored
+  across each position (`rig::interleave`: half of each kind per side by share, odd ones in the middle, so
+  4 spotlights + 2 lasers draw S L S S L S). This is the panel's own copy of the rule in this file;
+  it doesn't call the 14G-1 desk layout, so the panel doesn't depend on that branch. If the desk's order ends
+  up different, `interleave` is the one function to align.
+- **Grid** beside it: rows top / front / floor / sides (with "per side ×2" under it), columns Spotlights /
+  Lasers / Blinders / Washes (each with its icon), a `- n +` stepper per cell, 0..12. Hover text gives the
+  key and why a + is blocked. Overridden counts are drawn hot.
+- **Total** "N / 24" top right. It turns red at 24, and every + that would pass 24 is blocked (a side-tower
+  + is blocked at 23 too, since it adds two). The status line then says the rig is full.
+- **Presets** Minimal / Club / Arena fill the grid from `RigPlacement::preset` and set `show.layout`.
+  "Custom" is selected when the grid matches no preset. The selection is matched on the counts, so building
+  a preset by hand selects it too. Grid edits leave `show.layout` alone (it's legacy). A preset writes the
+  decreases before the increases, so every intermediate write passes the store's validation.
+- All writes go through `Panel::apply` (the layered `settings.toml`, the debounced save, live reload),
+  like every other setting. Going back to Club removes the `[show.rig]` overrides from the file.
+- Classic dims the diagram and says "not used by Classic (no rig)". The grid stays editable.
+- **Advanced tab:** each `[show.rig.<slot>]` gets a group heading from its position ("Top truss (above
+  the screen)", "Front truss (nearer you)", "Floor (along the bottom, aimed up)", "Side towers (per side,
+  counts x2)"). The headings are searchable, so "tower" finds the four side keys. Keys without a comment in
+  `default.toml` (front / floor / sides) get a generated help line (kind, position, 0..12, the 24 cap), and
+  the first rig section has a "Rig editor on the Show tab >" button. The desk group chips only count
+  `[show.desk]` keys. `desk_keys_are_grouped_and_searchable` is unchanged and passes.
+- Simple tab: the SHOW line's tooltip now points at the Show tab for "where the lights go".
+- `osc-panel` no longer depends on `osc-show` (the old schematic was its only use).
+
+**Contract fix (outside osc-panel, unavoidable):** `RigPlacement::preset(Arena)` totalled 34 fixtures
+(top 12, front 8, floor 10, sides 2×2), above `MAX_FIXTURES` = 24. `Config::validate` rejected it, so the
+Arena button couldn't work. The shape is unchanged. Only Arena's counts changed, to the full 24: top 6
+spotlights + 2 lasers, front 2 spotlights + 4 blinders, floor 4 spotlights + 2 lasers + 2 washes, sides 1
+spotlight each. Because Club is already 22, Arena can't have "more of everything". It adds the front-truss
+heads and the side towers, and has 2 fewer washes. A new test, `osc-core
+every_rig_preset_validates`, checks that every preset validates and that Minimal < Club < Arena. 14G-1
+should pick this up: its layout tests may use Arena.
+
+Tests (osc-panel):
+- `rig::tests`: keys match the schema and the default is Club; the preset round trip (every preset to every
+  preset, `show.layout` set, back to Club leaves no overrides); writes go down before up; the total cap
+  blocks + (including side towers at 23 and the per-kind 12); Custom detection; the interleave is symmetric;
+  summaries count the sides twice.
+- `model::tests::rig_keys_are_grouped_labelled_and_searchable`.
+- `tests::rig_editor_writes_valid_toml_to_the_real_store`: drives the editor on the real `Store` with egui
+  frames (clearing `textures_delta`): Arena, Minimal, Arena, blocked +, a custom edit. The saved file parses
+  as TOML, the layered config passes `Config::validate`, and the rig and layout round-trip.
+- `show::tests::layouts_have_fixtures` now checks the presets (it used the old `osc_show::build_layout`).
+
+Screenshots (`cargo run --release -p osc-panel --example screenshots -- docs/img/phase14/14g rig`, software
+GL), in `docs/img/phase14/14g/`:
+- `panel_rig_club.png`: the default rig.
+- `panel_rig_custom_full.png`: Custom at 24 / 24 in red, + blocked, floor blinders, a head on each tower.
+- `panel_rig_arena_classic.png`: Arena under Classic, dimmed.
+- `panel_rig_advanced.png`: Advanced > show.rig.
+
+Checks: `cargo fmt`, `cargo clippy --release -j 1 --workspace --all-targets -- -D warnings` clean,
+`cargo test --release -j 1 --workspace` green, `cargo test -j 1 -p osc-panel` (debug, the egui texture
+assert) green: 49 passed.

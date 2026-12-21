@@ -134,9 +134,35 @@ pub const DESK_GROUPS: [&str; 8] = [
     "Other",
 ];
 
+/// Phase 14G: `[show.rig.<slot>]`. Each slot's keys are grouped under the slot's place on the stage
+/// ("Top truss (above the screen)", …), which is also what the search matches.
+pub const RIG_SECTION_PREFIX: &str = "show.rig.";
+
+/// Help for a `show.rig.*` key that has none in `default.toml` (only the first slot's keys are
+/// commented there): "Washes: wide soft cones (…). Position: floor (along the bottom, aimed up). 0..12, …".
+pub fn fallback_help(s: &Setting) -> Option<String> {
+    let slot = s.section.strip_prefix(RIG_SECTION_PREFIX)?;
+    let slot = crate::rig::SLOTS.iter().find(|x| x.key == slot)?;
+    let kind = crate::rig::KINDS.iter().find(|k| k.key == s.key)?;
+    Some(format!(
+        "{}: {}. Position: {}. 0..{}, at most {} fixtures in all (the Show tab has an editor).",
+        kind.label,
+        kind.blurb,
+        slot.blurb.to_lowercase(),
+        osc_core::config::RigPlacement::MAX_PER_KIND,
+        osc_core::rig::MAX_FIXTURES
+    ))
+}
+
 /// The sub-group of a key in a long section: (index into [`DESK_GROUPS`], label). `None` for sections
 /// that aren't split. Matched on the key name, so keys added later land in a sensible group (or "Other").
 pub fn key_group(section: &str, key: &str) -> Option<(usize, &'static str)> {
+    if let Some(slot) = section.strip_prefix(RIG_SECTION_PREFIX) {
+        return crate::rig::SLOTS
+            .iter()
+            .position(|s| s.key == slot)
+            .map(|i| (i, crate::rig::SLOTS[i].blurb));
+    }
     if section != DESK_SECTION {
         return None;
     }
@@ -720,6 +746,33 @@ mod tests {
         assert!(hits.iter().all(|&i| sc[i].section == DESK_SECTION));
         let hits = filter(sc, "choreography");
         assert!(hits.iter().any(|&i| sc[i].path == "show.desk.memory"));
+    }
+
+    #[test]
+    fn rig_keys_are_grouped_labelled_and_searchable() {
+        let m = MockStore::new();
+        let rig: Vec<&Setting> = m
+            .schema()
+            .iter()
+            .filter(|s| s.section.starts_with(RIG_SECTION_PREFIX))
+            .collect();
+        assert_eq!(rig.len(), 16);
+        for s in &rig {
+            let (i, g) = key_group(&s.section, &s.key).expect("grouped");
+            assert_eq!(g, crate::rig::SLOTS[i].blurb, "{}", s.path);
+            assert!(s.section.ends_with(crate::rig::SLOTS[i].key), "{}", s.path);
+            let h = fallback_help(s).unwrap();
+            assert!(h.contains("0..12"), "{h}");
+        }
+        assert_eq!(key_group("show.rig.sides", "washes").unwrap().0, 3);
+        assert_eq!(key_group("show.rig.attic", "washes"), None);
+        assert_eq!(key_group("show", "rig"), None);
+        assert!(fallback_help(m.setting("show.fog").unwrap()).is_none());
+        // Group names are searchable: "tower" finds the side-tower keys, only those.
+        let sc = m.schema();
+        let hits = filter(sc, "tower");
+        assert_eq!(hits.len(), 4);
+        assert!(hits.iter().all(|&i| sc[i].section == "show.rig.sides"));
     }
 
     #[test]

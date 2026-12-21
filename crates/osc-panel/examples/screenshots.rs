@@ -5,6 +5,7 @@
 //!   cargo run --release -p osc-panel --example screenshots [-- out_dir [colours]]
 //! ```
 //! With `show`, only the Phase 14E Show-tab shots are written (`-- docs/img/phase14 show`).
+//! With `rig`, only the Phase 14G rig-editor shots are written (`-- docs/img/phase14/14g rig`).
 //! With `colours`, only the Phase 13 Colours-tab shots are written (e.g. `-- docs/img/phase13 colours`).
 
 use osc_core::color::{
@@ -51,6 +52,10 @@ fn main() {
     let t = Some(0.1); // cursor-blink phase: on
     if std::env::args().nth(2).as_deref() == Some("show") {
         show(&mut off, out, t);
+        return;
+    }
+    if std::env::args().nth(2).as_deref() == Some("rig") {
+        rig(&mut off, out, t);
         return;
     }
     if std::env::args().nth(2).as_deref() == Some("colours") {
@@ -189,6 +194,63 @@ fn show(off: &mut Offscreen, out: &Path, t: Option<f64>) {
     p.section = "show.desk".into();
     save(
         &out.join("panel_show_desk.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+}
+
+/// Phase 14G: the Show tab's rig placement editor (default Club, a full custom rig, Arena under
+/// Classic) and the Advanced tab's `[show.rig]`.
+fn rig(off: &mut Offscreen, out: &Path, t: Option<f64>) {
+    let mut p = panel();
+    p.tab = Tab::Show;
+    save(
+        &out.join("panel_rig_club.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+
+    // Custom and full: floor blinders instead of top washes, a head on each side tower (24 = the cap).
+    let mut p = panel();
+    p.tab = Tab::Show;
+    for (k, v) in [
+        ("show.rig.top.washes", 0),
+        ("show.rig.floor.blinders", 2),
+        ("show.rig.sides.spotlights", 1),
+    ] {
+        p.apply(k, Value::Integer(v)).unwrap();
+    }
+    save(
+        &out.join("panel_rig_custom_full.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+
+    let mut p = panel();
+    p.tab = Tab::Show;
+    for (k, v) in [
+        ("show.rig.top.spotlights", 6),
+        ("show.rig.top.lasers", 2),
+        ("show.rig.top.washes", 0),
+        ("show.rig.front.spotlights", 2),
+        ("show.rig.sides.spotlights", 1),
+        ("show.layout", -1),
+    ] {
+        if v >= 0 {
+            p.apply(k, Value::Integer(v)).unwrap();
+        } else {
+            p.apply(k, Value::String("arena".into())).unwrap();
+        }
+    }
+    p.apply("show.style", Value::String("classic".into()))
+        .unwrap();
+    save(
+        &out.join("panel_rig_arena_classic.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+
+    let mut p = panel();
+    p.tab = Tab::Advanced;
+    p.section = "show.rig".into();
+    save(
+        &out.join("panel_rig_advanced.png"),
         &off.render(&mut p, SIZE, 3, vec![], t),
     );
 }

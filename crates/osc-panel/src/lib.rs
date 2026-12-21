@@ -37,6 +37,7 @@ pub mod model;
 #[doc(hidden)]
 pub mod offscreen;
 pub mod presets;
+pub mod rig;
 pub mod show;
 mod simple;
 pub mod theme;
