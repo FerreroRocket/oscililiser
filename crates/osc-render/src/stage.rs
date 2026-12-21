@@ -256,17 +256,25 @@ pub struct StageUniform {
     pub off3: [f32; 4],
 }
 
-/// Mirror of `Cone` in stage.wgsl: a moving head or wash.
+/// Blinder cone: full brightness within this half-angle of the aim (radians).
+pub const BLINDER_INNER: f32 = 0.22;
+/// Blinder cone: dark beyond this half-angle (radians).
+pub const BLINDER_OUTER: f32 = 0.55;
+/// Blinder lens (lamp face) radius, metres.
+pub const BLINDER_LENS_M: f32 = 0.065;
+
+/// Mirror of `Cone` in stage.wgsl: a moving head, wash or (Phase 14G) blinder.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable, PartialEq)]
 pub struct ConeGpu {
-    /// xyz lens position, w kind (1 head, 2 wash).
+    /// xyz lens position, w kind (1 head, 2 wash, 3 blinder).
     pub pos: [f32; 4],
     /// xyz aim (unit), w cos of the outer (soft-edge) half-angle.
     pub dir: [f32; 4],
     /// rgb colour × intensity, w cos of the inner (full-brightness) half-angle.
     pub color: [f32; 4],
-    /// x beam normalisation (narrow beams are brighter), y softness, z per-fixture hash 0..1, w lens radius (m).
+    /// x beam normalisation (narrow beams are brighter; a blinder: its flash level), y softness, z per-fixture
+    /// hash 0..1, w lens radius (m).
     pub extra: [f32; 4],
 }
 
@@ -401,7 +409,19 @@ impl StagePack {
             ];
             let h = hash01(u32::from(f.id) * 7919 + 17);
             match f.kind {
-                FixtureKind::MovingHead | FixtureKind::Wash | FixtureKind::Blinder => {
+                FixtureKind::Blinder => {
+                    // Phase 14G: a flash lamp facing the viewer. Its own short, wide cone (the desk's
+                    // beam_angle is ignored): full brightness within BLINDER_INNER of the aim, fading out
+                    // to BLINDER_OUTER. `extra.x` carries the raw flash level for the glint length.
+                    let d = norm(f.direction);
+                    self.cones.push(ConeGpu {
+                        pos: [f.position[0], f.position[1], f.position[2], 3.0],
+                        dir: [d[0], d[1], d[2], BLINDER_OUTER.cos()],
+                        color: [col[0], col[1], col[2], BLINDER_INNER.cos()],
+                        extra: [f.intensity.min(1.5), 0.0, h, BLINDER_LENS_M],
+                    });
+                }
+                FixtureKind::MovingHead | FixtureKind::Wash => {
                     let wash = f.kind == FixtureKind::Wash;
                     let half = (f.beam_angle * 0.5).clamp(0.004, 1.3);
                     let soft = f.softness.clamp(0.0, 1.0);
@@ -888,6 +908,50 @@ mod tests {
         );
         assert_eq!((a.cones.len(), a.rays.len()), (1, 0));
         assert_eq!(a.uniform.off2[3], 0.0);
+    }
+
+    #[test]
+    fn blinders_pack_as_lamps_and_dark_ones_are_skipped() {
+        let mut rig = RigState::default();
+        for i in 0..3u8 {
+            rig.fixtures[i as usize] = Fixture {
+                kind: FixtureKind::Blinder,
+                id: i,
+                position: [-1.0 + f32::from(i), 0.8, -1.3],
+                direction: [0.0, -0.2, -1.0],
+                color: [1.0, 0.8, 0.55],
+                intensity: [0.0, 0.7, 3.0][i as usize],
+                ..Fixture::default()
+            };
+        }
+        rig.count = 3;
+        let mut p = StagePack::default();
+        let look = StageRenderConfig::default();
+        p.build(
+            &rig,
+            &look,
+            StageTier::Medium,
+            1.6,
+            0.0,
+            0,
+            540,
+            false,
+            true,
+        );
+        // Level 0 draws nothing: it isn't packed at all.
+        assert_eq!(p.cones.len(), 2);
+        assert_eq!(p.uniform.off1[3], 2.0);
+        for c in &p.cones {
+            assert_eq!(c.pos[3], 3.0, "blinder kind");
+            assert!(c.dir[3] < c.color[3], "outer cone wider than inner");
+            assert!((c.extra[3] - BLINDER_LENS_M).abs() < 1e-6);
+        }
+        // The glint's level is the flash level (bounded), the colour carries the dimmer.
+        assert!((p.cones[0].extra[0] - 0.7).abs() < 1e-6);
+        assert_eq!(p.cones[1].extra[0], 1.5);
+        assert!((p.cones[0].color[0] - 0.7).abs() < 1e-6);
+        // Different lamps get different glint rotations.
+        assert_ne!(p.cones[0].extra[2], p.cones[1].extra[2]);
     }
 
     #[test]

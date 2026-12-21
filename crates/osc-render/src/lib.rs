@@ -334,4 +334,154 @@ mod tests {
         assert_eq!(off.renderer.vector_stats().segments, 0);
         assert_eq!(off.renderer.stage_passes(), 2);
     }
+
+    /// A blinder facing the default camera, its lamp at `pos`.
+    fn blinder_at(id: u8, pos: [f32; 3], level: f32) -> osc_core::rig::Fixture {
+        let d = [-pos[0], -pos[1], -4.5 - pos[2]];
+        let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        osc_core::rig::Fixture {
+            kind: osc_core::rig::FixtureKind::Blinder,
+            id,
+            position: pos,
+            direction: [d[0] / l, d[1] / l, d[2] / l],
+            color: [1.0, 0.8, 0.55],
+            intensity: level,
+            ..osc_core::rig::Fixture::default()
+        }
+    }
+
+    /// Phase 14G: a blinder at level 0 draws nothing (the frame equals the one without a rig, and the
+    /// luminance report is zero); a lit one lights its lamp with a glint and haze glow around it, leaves
+    /// the far side of the picture dark, and its glare is in the luminance report. Skips without a GPU.
+    #[test]
+    fn blinder_off_draws_nothing_and_lit_glare_is_reported() {
+        use osc_core::rig::RigState;
+        let cfg: Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
+        let (w, h) = (320u32, 180u32);
+        let mut off = match Offscreen::new(w, h, &cfg.render) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("skipping GPU test: {e}");
+                return;
+            }
+        };
+        off.set_stage_quality(osc_core::config::ShowQuality::Medium);
+        let player = player::FakePlayer::new(cfg, player::FakePlayerConfig::embedded());
+        let mut scene = player.scene(&osc_core::MusicState::default(), 1.0 / 60.0);
+        scene.scope.intensity = 0.0;
+        scene.lissajous.intensity = 0.0;
+        scene.spawns.clear();
+        let wave = osc_core::Waveform::default();
+        let lum_at = |px: &[u8], x: u32, y: u32| {
+            let i = ((y * w + x) * 4) as usize;
+            u32::from(px[i]) + u32::from(px[i + 1]) + u32::from(px[i + 2])
+        };
+        let mut dark = Vec::new();
+        for _ in 0..3 {
+            dark = off.frame(&scene, &wave);
+        }
+
+        // Two lamps at level 0 in haze: the stage pass runs but adds nothing.
+        let mut rig = RigState::default();
+        rig.fixtures[0] = blinder_at(0, [-0.6, 0.5, -1.3], 0.0);
+        rig.fixtures[1] = blinder_at(1, [0.6, 0.5, -1.3], 0.0);
+        rig.count = 2;
+        rig.haze.density = 0.5;
+        scene.rig = rig;
+        let mut px = Vec::new();
+        for _ in 0..3 {
+            px = off.frame(&scene, &wave);
+        }
+        assert!(off.renderer.stage_passes() > 0);
+        let diff = px
+            .iter()
+            .zip(&dark)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap();
+        assert!(diff <= 1, "blinders at 0 changed the picture by {diff}");
+        assert_eq!(off.stage_luminance().mean, 0.0);
+
+        // Lit: the lamp (projected at ndc (±0.6·…, 0.586)) is hot, the bottom corner stays dark.
+        scene.rig.fixtures[0].intensity = 1.0;
+        scene.rig.fixtures[1].intensity = 1.0;
+        for _ in 0..4 {
+            px = off.frame(&scene, &wave);
+        }
+        let tan = 1.2f32 / 4.5;
+        let ndc_x = 0.6 / 3.2 / tan / (w as f32 / h as f32);
+        let lamp_x = ((1.0 + ndc_x) * 0.5 * w as f32) as u32;
+        let lamp_y = ((1.0 - 0.5 / 3.2 / tan) * 0.5 * h as f32) as u32;
+        let lamp = lum_at(&px, lamp_x, lamp_y);
+        let corner = lum_at(&px, w / 10, h * 9 / 10);
+        assert!(lamp > 600, "lamp {lamp} ({})", off.adapter());
+        assert!(
+            corner <= lum_at(&dark, w / 10, h * 9 / 10) + 30,
+            "corner {corner}"
+        );
+        // Glow around the lamp (fog and glint), not just the disc.
+        let near = lum_at(&px, lamp_x, lamp_y + h / 12);
+        assert!(
+            near > lum_at(&dark, lamp_x, lamp_y + h / 12) + 20,
+            "no haze glow below the lamp: {near}"
+        );
+        let lum = off.stage_luminance();
+        assert!(
+            lum.age >= 1 && lum.mean > 0.01,
+            "glare not reported: {lum:?}"
+        );
+        assert!(lum.bright_area > 0.0 && lum.bright_area < 0.5, "{lum:?}");
+    }
+
+    /// Phase 14G: in edge mode a lit blinder row in the top band leaves the desktop (the centre half)
+    /// fully transparent and lights the band. Skips without a GPU.
+    #[test]
+    fn edge_mode_blinders_leave_the_desktop_untouched() {
+        use osc_core::rig::RigState;
+        let cfg: Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
+        let (w, h) = (320u32, 180u32);
+        let mut off = match Offscreen::new(w, h, &cfg.render) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("skipping GPU test: {e}");
+                return;
+            }
+        };
+        off.set_edge_overlay(true);
+        off.set_stage_quality(osc_core::config::ShowQuality::Medium);
+        let player = player::FakePlayer::new(cfg.clone(), player::FakePlayerConfig::embedded());
+        let mut scene = player.scene(&osc_core::MusicState::default(), 1.0 / 60.0);
+        scene.scope.intensity = 0.0;
+        scene.lissajous.intensity = 0.0;
+        scene.spawns.clear();
+        let mut rig = RigState::default();
+        for i in 0..6u8 {
+            let x = -1.25 + 0.5 * f32::from(i);
+            rig.fixtures[i as usize] = blinder_at(i, [x, 0.8, -1.3], 1.0);
+        }
+        rig.count = 6;
+        rig.haze.density = 0.5;
+        rig.master = cfg.show.edge_intensity;
+        scene.rig = rig;
+        let wave = osc_core::Waveform::default();
+        let mut px = Vec::new();
+        for _ in 0..3 {
+            px = off.frame(&scene, &wave);
+        }
+        let mut touched = 0;
+        for y in h / 4..h * 3 / 4 {
+            for x in w / 4..w * 3 / 4 {
+                let i = ((y * w + x) * 4) as usize;
+                if px[i..i + 4] != [0, 0, 0, 0] {
+                    touched += 1;
+                }
+            }
+        }
+        assert_eq!(touched, 0, "blinders veil the desktop");
+        let top = (0..w * 12)
+            .map(|i| u32::from(px[(i * 4 + 3) as usize]))
+            .max()
+            .unwrap();
+        assert!(top > 100, "the lamps light the band: alpha {top}");
+    }
 }

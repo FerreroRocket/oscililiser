@@ -11,6 +11,10 @@
 //! - `motion`: 8 frames of the truss panning (motion and haze drift).
 //! - `edge`: the truss in edge mode (overlay band, reduced master), over a grey "desktop".
 //! - `clip`: 72 frames of `motion` at 24 fps, for an mp4 (`ffmpeg -i clip_%03d.png`).
+//! - Phase 14G: `blinders` (a lit front row of 8 blinders), `blinders_dark` (the row at level 0), `floor`
+//!   (floor heads aimed up), `rig24` (24 fixtures, 8 of them blinders: the perf rig), and `edge_<scene>`
+//!   for any scene in edge mode.
+//! - `--perf N`: after each capture, time N more frames of the same scene and print the mean.
 //!
 //! The Director draws the scope backdrop (groove section, 174 BPM); its old spawns are cleared so only
 //! the rig's light is judged. Each capture prints the stage-light luminance report.
@@ -44,6 +48,11 @@ fn main() {
         (w, h) = (a.parse().unwrap(), b.parse().unwrap());
         args.drain(i..i + 2);
     }
+    let mut perf = 0usize;
+    if let Some(i) = args.iter().position(|a| a == "--perf") {
+        perf = args[i + 1].parse().expect("--perf N");
+        args.drain(i..i + 2);
+    }
     let out = Path::new(args.first().map(String::as_str).unwrap_or("target/phase14"));
     std::fs::create_dir_all(out).unwrap();
     let names: Vec<&str> = if args.len() > 1 {
@@ -61,7 +70,9 @@ fn main() {
         cfg.render.stage.bloom = b;
     }
     for name in names {
-        let edge = name == "edge" || name == "edgeoff";
+        let edge = name.starts_with("edge");
+        // `edge_<scene>`: any scene in edge mode (`edge` alone is the truss).
+        let inner = name.strip_prefix("edge_").unwrap_or("truss");
         let mut director = Director::new(&cfg);
         if edge {
             let mut c = director.controls();
@@ -99,7 +110,7 @@ fn main() {
                 if name == "clip" {
                     "motion"
                 } else if edge {
-                    "truss"
+                    inner
                 } else {
                     name
                 },
@@ -124,6 +135,19 @@ fn main() {
                 out.join(format!("{name}.png"))
             };
             save(&file, &px, w, h);
+            if perf > 0 {
+                // Wall time per frame (render + read-back), averaged; software GL, so only ratios matter.
+                let t1 = Instant::now();
+                for _ in 0..perf {
+                    off.frame(&scene, &wave);
+                }
+                println!(
+                    "{name}: {:.1} ms/frame over {perf} frames ({} fixtures, tier {:?})",
+                    t1.elapsed().as_secs_f32() * 1000.0 / perf as f32,
+                    scene.rig.count,
+                    off.renderer.stage_tier()
+                );
+            }
             let lum = off.stage_luminance();
             println!(
                 "{}  tier {:?}  {ms:.0} ms (software)  stage lum mean {:.3} bright {:.3} (age {})",

@@ -148,6 +148,94 @@ schedule, so changes often land between hits and read as drifting.
 
 Until 14G-1 lands, test with a hand-built `RigState`. Don't depend on desk changes.
 
+## 14G-2 results
+
+Code: `crates/osc-render/src/stage.rs` (packing), `shaders/stage.wgsl` (`blinder_light`, haze, luminance
+report), `shaders/bloom.wgsl` (bloom mask), tests in `src/lib.rs` and `stage.rs`, preview scenes in
+`examples/phase14_stage.rs` + `examples/common/phase14_rigs.rs`. No files outside osc-render; no config keys.
+
+**Blinder look** (`FixtureKind::Blinder` → a `ConeGpu` of kind 3; the stopgap cone is gone):
+- *Lamp*: a disc of radius `BLINDER_LENS_M` (6.5 cm) / distance (perspective), soft rim, white-hot core
+  (the colour burns halfway to white), and a tight eye halo that ends ~14 lens radii out (a 1/θ² tail summed
+  over a row of lamps veiled the screen).
+- *Glint*: 2 or 3 lines through the lamp (4 or 6 points, by the per-lamp hash), tapered spikes of slightly
+  different lengths, rotating slowly in either direction (seeded by id). Length = lens radius × (1.5 + 4.5 ×
+  level). Shader sparkle: ±10 % on the glint only, a hash of (frame time at 30 Hz, lamp), deterministic.
+- *Fog*: the camera ray inside a 0.65 m sphere around the lamp is sampled equiangularly about the lamp
+  (steps − 2 samples): the lamp's own short wide cone towards the camera (full within 0.22 rad of the aim,
+  dark beyond 0.55; the desk's `beam_angle` is ignored) × HG phase, plus a gentle isotropic spill (6 %),
+  both × the real haze (billows + patches; wisps skipped for cost) and a soft reach falloff. So the lamp sits
+  in a cloud that rolls with the haze, not a sprite.
+- Gains: `lens_gain` (disc), `glare` (halo + glint), `beam_gain` (fog), `rig.master`. Calibration constants
+  `BLINDER_*` at the top of stage.wgsl.
+- Intensity 0: not packed at all; the test checks the frame is identical to no rig (max diff ≤ 1) and the
+  luminance report is 0.
+
+**Bloom.** A row of hot lamps blooming in full laid a beige veil over the whole scope (via halation). The
+stage target's alpha is now the share of each pixel that may bloom: 1 for everything that existed (heads,
+lasers: unchanged), 0.3 for blinder lamps/glints, 0 for their fog glow. `bloom.wgsl` multiplies by it.
+
+**Luminance (rule 6).** The glare, glint and fog are drawn in the stage target, so the 32×18 report sees
+them. In addition the report now counts what the stage light adds through the bloom, as an upper bound: the
+bloomed share × the chain's total gain (`stage_bloom × (bloom × Σ wⁱ + halation + haze)`) in linear
+luminance (≥ its tone-mapped increment). This only makes `cap_master` stricter: the 14A truss reads 0.105
+instead of 0.073. Measured (Medium, 960×540): blinder row 0.093 mean / 4.9 % bright; floor 0.075 / 0.7 %;
+edge blinders 0.024 / 1.2 %; the overloaded 24-fixture perf rig 0.347 / 10.5 % (which `cap_master` would
+cap: bright area < 25 %, so by the per-frame rise rule).
+
+**Floor heads.** Lenses at y −0.9 aimed up read: the beam root is hottest at the lens and the beams thin as
+they rise. Added a ground-fog layer to the haze (+45 % below y ≈ −0.3, fading out by −0.3), so floor beams
+start in thick haze; the truss look is unchanged apart from slightly brighter beam ends at floor level.
+Note for 14G-1: at z −1.1 the frame bottom is y −0.907, so a lens at −0.9 is half cut off by the frame;
+y ≈ −0.85 would show the whole lens.
+
+**Edge mode.** `rig.master` = `edge_intensity` tones everything down; on top, the glint/halo are halved and
+the fog glow × 0.35, so lamps read as points of light in the band without a fog veil. The test
+`edge_mode_blinders_leave_the_desktop_untouched` checks every pixel of the centre half stays [0, 0, 0, 0]
+with a lit row of 6 lamps, and that the band is lit.
+
+**Tests** (GPU ones skip without an adapter, run here on llvmpipe): `blinder_off_draws_nothing_and_lit_glare_is_reported`,
+`edge_mode_blinders_leave_the_desktop_untouched`, `stage::blinders_pack_as_lamps_and_dark_ones_are_skipped`.
+
+**Stills** (`docs/img/phase14/14g/`, Medium, 960×540, llvmpipe):
+| file | what |
+|---|---|
+| `a_blinder_row.jpg` | 8 blinders on the front truss at mixed levels (1, 0.85, 0.55, 0.3) over 4 dim blue heads |
+| `b_floor_heads.jpg` | 4 cyan floor heads shooting up through the haze, 4 magenta truss heads |
+| `c_edge_blinders.jpg` | the blinder row in edge mode over the fake desktop |
+| `d_edge_floor.jpg` | the floor scene in edge mode |
+| `e_rig24_perf.jpg` | the 24-fixture perf rig, everything at full (not a look, a load test) |
+
+Regenerate: `WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless cargo run --release -p osc-render
+--example phase14_stage -- <dir> blinders floor edge_blinders edge_floor rig24`.
+
+**Performance.** Rig `rig24`: 6 top heads, 2 washes, 2 top + 2 floor laser fans (24 rays each), 8 blinders,
+4 floor heads = 24 fixtures. Method: `phase14_stage --size 1920x1080 --perf N` (Medium tier; N frames of
+the scene after the capture), process CPU time per frame with llvmpipe single-threaded (`LP_NUM_THREADS=1`),
+minus a run with N = 0. The machine is shared (load ≈ 3–4 on 2 cores), so the numbers scatter by ±30 %:
+
+| scene | CPU ms / frame (llvmpipe, 3 runs) |
+|---|---|
+| no rig (rest of the pipeline) | 372 – 620 |
+| 14A truss (7 heads) | 486 – 687 |
+| rig24 with the blinders dark | 773 – 1094 |
+| rig24 | 860 – 1379 |
+
+Before the optimisation (full steps, 3 haze fetches, 0.9 m reach) the blinders roughly doubled the rig's
+stage cost on llvmpipe (whose 3D texture fetches are very expensive); nearly all of it was the fog loop, so it now
+uses 2 fetches, steps − 2 samples, a 0.65 m reach and skips samples with negligible weight.
+
+GPU estimate with the 14A model (Medium = 518 k px at 1080p): 12 cones ≈ 2.0 kflop + 54 tex/px, 96 rays ≈
+3.4 kflop/px, 8 blinders ≈ 0.7 kflop (lamp + glint, mostly early-outs) + ~2 sphere hits × 4 samples × (2 tex
++ 70 flop) ≈ 0.6 kflop + 16 tex/px. Total ≈ 6.7 kflop + 70 tex/px ≈ 3.5 Gflop, 36 M tex per frame →
+**≈ 6 ms on an MX450** (35 % of 1.6 TFLOP/s), of which the blinders ≈ 1.2 ms. Inside the 16.7 ms budget with
+the rest of the pipeline, and `auto` drops to Low if a real machine disagrees. This is an estimate: the real
+check is `report_frame_time` on the laptop.
+
+**Look for / tweak:** lamps should read as hot discs with a twinkling star sitting inside a rolling cloud,
+not stickers; the scope should stay dark below the row. Too much fog glow: `beam_gain` (or `BLINDER_FOG_K`);
+glint too long/strong: `glare` (or `BLINDER_STAR_LEN`/`_K`); lamp too hot: `lens_gain`.
+
 ## 14G-3 Panel: rig placement editor (osc-panel)
 
 Replace the Show tab's Minimal / Club / Arena selector with a **rig placement editor**:

@@ -12,12 +12,14 @@
 // so bloom takes the beams; later passes bind black to t1 and t5).
 fn src(uv: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(t0, smp, uv, 0.0).rgb + textureSampleLevel(t1, smp, uv, 0.0).rgb
-        + stage_glow(textureSampleLevel(t5, smp, unwarp(uv), 0.0).rgb);
+        + stage_glow(textureSampleLevel(t5, smp, unwarp(uv), 0.0));
 }
 
 // Only the hot parts of the stage light (lenses, laser cores, beams near the lens) feed the bloom: dim
-// haze glow spread over the wide halation levels would lay a grey veil over the whole scope.
-fn stage_glow(c: vec3<f32>) -> vec3<f32> {
+// haze glow spread over the wide halation levels would lay a grey veil over the whole scope. The stage
+// target's alpha is the share of each pixel allowed to bloom (Phase 14G: the blinders' fog glow is not).
+fn stage_glow(s: vec4<f32>) -> vec3<f32> {
+    let c = s.rgb * clamp(s.a, 0.0, 1.0);
     return c * F.stage_bloom * smoothstep(0.6, 2.5, max3(c));
 }
 

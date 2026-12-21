@@ -55,6 +55,20 @@ const SPILL_K: f32 = 0.35;
 const GLARE_VEIL: f32 = 0.03;
 const GLARE_VEIL_FALLOFF: f32 = 10.0;
 const HAZE_VOID: f32 = 0.015;
+// Phase 14G blinders: lamp face, tight eye halo, starburst (length in lens radii per unit flash level),
+// the in-scattered fog glow and its reach (m), the isotropic spill share, and the edge-mode reductions
+// (glint and fog, on top of rig.master = show.edge_intensity).
+const BLINDER_LENS_K: f32 = 5.0;
+const BLINDER_HALO_K: f32 = 0.5;
+const BLINDER_STAR_K: f32 = 2.0;
+const BLINDER_STAR_LEN: f32 = 4.5;
+const BLINDER_FOG_K: f32 = 1.6;
+const BLINDER_REACH: f32 = 0.65;
+const BLINDER_SPILL: f32 = 0.06;
+// Share of the lamp (disc, halo, glint) that feeds the bloom; its fog glow never does.
+const BLINDER_BLOOM: f32 = 0.3;
+const BLINDER_EDGE_GLINT: f32 = 0.5;
+const BLINDER_EDGE_FOG: f32 = 0.35;
 
 // Interleaved gradient noise (Jimenez): a well-spread per-pixel jitter.
 fn ign(p: vec2<f32>) -> f32 {
@@ -64,18 +78,29 @@ fn ign(p: vec2<f32>) -> f32 {
 // Haze density at a world point: billows (domain-warped fBm drifting with the air), denser near the
 // floor, a turbulent puff on top, faded out at the near end of the volume.
 fn haze_at(p: vec3<f32>) -> f32 {
+    return haze_lod(p, true);
+}
+
+// `fine` false skips the wisp octave (one texture fetch fewer): for the blinders' soft fog glow, where
+// the wisps don't show.
+fn haze_lod(p: vec3<f32>, fine: bool) -> f32 {
     // Three octaves, each drifting at its own speed (offsets from stage.rs, in lookup space):
     // patches (~1.5 m) ride the air and domain-warp the billows (~0.5 m) and the wisps (~0.2 m).
     let n1 = textureSampleLevel(noise_t, noise_s, (p + S.off1.xyz) * (1.0 / NOISE_TILE), 0.0);
     let warp = (n1.gba - vec3(0.5)) * 1.4;
     let n2 = textureSampleLevel(noise_t, noise_s, (p * 3.0 + S.off2.xyz + warp) * (1.0 / NOISE_TILE), 0.0);
-    let n3 = textureSampleLevel(noise_t, noise_s, (p * 7.0 + S.off3.xyz + warp * 2.0) * (1.0 / NOISE_TILE), 0.0).r;
+    var n3 = 0.5;
+    if (fine) {
+        n3 = textureSampleLevel(noise_t, noise_s, (p * 7.0 + S.off3.xyz + warp * 2.0) * (1.0 / NOISE_TILE), 0.0).r;
+    }
     // The fBm is concentrated around 0.5: stretch it, then threshold into clumps and voids.
     let billow = (n1.r - 0.5) * 0.9 + (n2.r - 0.5) * 1.3 + (n3 - 0.5) * 0.6;
     let clump = smoothstep(-0.28, 0.32, billow);
     let structured = HAZE_VOID + 3.4 * clump * clump * clump;
     var d = mix(1.0, structured, S.misc.x);
-    d *= 1.0 + 0.35 * clamp(-p.y * 0.6, 0.0, 1.0);
+    // Denser low down, plus (Phase 14G) a ground-fog layer below y ≈ -0.3: floor heads start in thick
+    // haze and their beams thin out as they rise.
+    d *= 1.0 + 0.35 * clamp(-p.y * 0.6, 0.0, 1.0) + 0.45 * (1.0 - smoothstep(-1.1, -0.3, p.y));
     // The puff: a dense, turbulent cloud rolling out at floor level.
     let puff = S.haze.y * (0.3 + 3.0 * smoothstep(0.4, 0.85, n2.g * 0.6 + n3 * 0.5)) * (1.0 - 0.5 * clamp(p.y, 0.0, 1.0));
     let fade = smoothstep(NEAR_Z, NEAR_Z + 1.3, p.z);
@@ -146,8 +171,126 @@ fn cone_interval(c: Cone, ro: vec3<f32>, rd: vec3<f32>, t0: f32, t1: f32) -> vec
     return vec2(1.0, 0.0);
 }
 
+// Light this pixel gathered from wide, diffuse fog glow (the blinders' halo). It is kept out of the bloom
+// (the output alpha says how much of the pixel may bloom): blooming large hot fog areas veils the picture.
+var<private> diffuse: vec3<f32>;
+
+fn hash11(x: f32) -> f32 {
+    return fract(sin(x * 127.1 + 311.7) * 43758.5453);
+}
+
+// Phase 14G blinder: a hot lamp facing the viewer (the old twinkly straight-on spotlight, in 3D).
+// - the lamp face: a disc sized by perspective (BLINDER lens radius / distance) with a soft rim and a hot core;
+// - a 4- or 6-point diffraction glint, rotating slowly (seeded per lamp), its length ∝ the flash level,
+//   with a tiny deterministic per-frame sparkle (±10 %, the glint only: never large-area);
+// - a short, wide cone of light through the haze towards the camera plus a gentle isotropic spill, both
+//   gathered from the real haze (equiangular samples inside a sphere around the lamp), so the fog around
+//   the lamp glows with its billows instead of a flat sprite.
+fn blinder_light(c: Cone, ro: vec3<f32>, rd: vec3<f32>, t0: f32, t1: f32, jit: f32, pix: f32) -> vec3<f32> {
+    let p = c.pos.xyz;
+    let d = c.dir.xyz;
+    let col = c.color.rgb;
+    let level = c.extra.x;
+    let seed = c.extra.z;
+    let edge_k = select(1.0, BLINDER_EDGE_GLINT, S.misc.y > 0.5);
+    var L = vec3(0.0);
+
+    let to_lens = p - ro;
+    let dl = length(to_lens);
+    let vl = to_lens / dl;
+    let facing = dot(d, -vl);
+    // How directly the lamp faces the eye: 1 inside the inner cone, 0 beyond the outer one.
+    let view = smoothstep(c.dir.w, c.color.w, facing);
+    let fwd = dot(rd, vl);
+    if (view > 0.0 && fwd > 0.0) {
+        let aa = max(pix, 1e-5);
+        // Offset from the lamp centre in the image plane (radians, small-angle).
+        let o = rd / fwd - vl;
+        let ox = dot(o, S.cam_right.xyz);
+        let oy = dot(o, S.cam_up.xyz);
+        let ang = sqrt(ox * ox + oy * oy);
+        let r_ang = c.extra.w / dl;
+        // Lamp face: a soft-rimmed disc (never thinner than a pixel) with a white-hot core.
+        let rr = max(r_ang, aa * 0.8);
+        let disc = 1.0 - smoothstep(rr * 0.8, rr + aa, ang);
+        let core = exp(-ang * ang / (2.0 * rr * rr * 0.12));
+        let hot = mix(col, vec3(max3(col)), 0.5);   // the filament burns towards white
+        L += (col * disc * 0.6 + hot * core) * S.gains.z * BLINDER_LENS_K * view;
+        // Glare in the eye: a tight halo (the fog cone below gives the wide glow).
+        let x = ang / rr;
+        // Bounded (it ends ~14 lens radii out): a 1/θ² tail summed over a row of lamps veils the screen.
+        L += col * S.look.x * BLINDER_HALO_K * view * view / (1.0 + x * x * 0.8) * (1.0 - smoothstep(4.0, 14.0, x)) * edge_k;
+        // Starburst: 2 or 3 lines through the centre (4 or 6 points), rotating slowly, length ∝ level.
+        let lines = select(2.0, 3.0, seed > 0.4);
+        let spin = (seed - 0.5) * 0.5 + select(0.08, -0.08, seed > 0.7);
+        let rot = seed * 6.2831 + S.cam_up.w * spin;
+        let len = rr * (1.5 + BLINDER_STAR_LEN * clamp(level, 0.0, 1.5)) + aa * 3.0;
+        if (ang < len * 1.3) {
+            // Per-frame sparkle: ±10 % on the glint only, deterministic from the frame time and the lamp.
+            let tick = floor(S.cam_up.w * 30.0);
+            let tw = 1.0 + 0.1 * (2.0 * hash11(tick + seed * 977.0) - 1.0);
+            var star = 0.0;
+            for (var k = 0.0; k < lines; k += 1.0) {
+                let a = rot + k * PI / lines;
+                let ax = vec2(cos(a), sin(a));
+                let along = abs(dot(vec2(ox, oy), ax));
+                let perp = abs(dot(vec2(ox, oy), vec2(-ax.y, ax.x)));
+                // Spikes taper towards their tips; each one a little different.
+                let gain = 0.75 + 0.5 * hash11(seed * 53.0 + k);
+                let wdt = max(aa * 0.6, rr * 0.16) * (1.0 - 0.6 * clamp(along / len, 0.0, 1.0)) + 1e-6;
+                let tip = 1.0 - smoothstep(0.0, len * gain, along);
+                star += gain * exp(-perp * perp / (2.0 * wdt * wdt)) * tip * tip;
+            }
+            L += hot * star * tw * S.look.x * BLINDER_STAR_K * view * view * edge_k;
+        }
+    }
+
+    // Only part of the lamp feeds the bloom: a row of hot lamps blooming in full lifts the whole screen.
+    diffuse += L * (1.0 - BLINDER_BLOOM);
+
+    // --- the fog around the lamp: a short wide cone towards the camera and a gentle spill all round.
+    let tp = dot(p - ro, rd);
+    let hv = length(ro + rd * tp - p);
+    let rs = BLINDER_REACH;
+    if (hv >= rs) {
+        return L;
+    }
+    let half_len = sqrt(rs * rs - hv * hv);
+    let ta = max(t0, tp - half_len);
+    let tb = min(t1, tp + half_len);
+    if (tb <= ta) {
+        return L;
+    }
+    let h = max(hv, 0.015);
+    let th_a = atan((ta - tp) / h);
+    let th_b = atan((tb - tp) / h);
+    // The glow is soft and short: two samples fewer than a beam (equiangular samples crowd the lamp anyway).
+    let n = max(S.haze.z - 2.0, 2.0);
+    var sum = 0.0;
+    for (var i = 0.0; i < n; i += 1.0) {
+        let th = mix(th_a, th_b, (i + jit) / n);
+        let x = ro + rd * (tp + h * tan(th));
+        let v = x - p;
+        let r = length(v);
+        let w = v / max(r, 1e-4);
+        let cone = smoothstep(c.dir.w, c.color.w, dot(w, d));
+        let reach = 1.0 - smoothstep(rs * 0.25, rs, r);
+        let near = r * r / (r * r + 0.004);
+        let wgt = reach * near * (cone * phase(dot(w, -rd)) + BLINDER_SPILL);
+        if (wgt > 1e-3) {
+            sum += haze_lod(x, false) * wgt;
+        }
+    }
+    let fog = col * (sum / n) * (th_b - th_a) / h * S.gains.x * BLINDER_FOG_K * mix(1.0, BLINDER_EDGE_FOG, S.misc.y);
+    diffuse += fog;
+    return L + fog;
+}
+
 fn cone_light(c: Cone, ro: vec3<f32>, rd: vec3<f32>, t0: f32, t1: f32, jit: f32, pix: f32,
               screen_pt: vec3<f32>, has_screen: bool) -> vec3<f32> {
+    if (c.pos.w > 2.5) {
+        return blinder_light(c, ro, rd, t0, t1, jit, pix);
+    }
     let p = c.pos.xyz;
     let d = c.dir.xyz;
     let col = c.color.rgb;
@@ -316,6 +459,7 @@ fn fs_stage(in: FsIn) -> @location(0) vec4<f32> {
     let jit = ign(in.pos.xy + vec2(5.588238 * S.haze.w, 3.2 * S.haze.w));
 
     var L = vec3(0.0);
+    diffuse = vec3(0.0);
     let nc = u32(S.off1.w);
     for (var i = 0u; i < nc; i++) {
         L += cone_light(cones[i], ro, rd, t0, t1, jit, pix, screen_pt, has_screen);
@@ -324,10 +468,12 @@ fn fs_stage(in: FsIn) -> @location(0) vec4<f32> {
     for (var j = 0u; j < nr; j++) {
         L += laser_light(rays[j], ro, rd, t_screen, pix, screen_pt, has_screen);
     }
+    // Alpha: the share of this pixel's light that may feed the bloom (all but the diffuse fog glow).
+    let bloom_share = clamp(1.0 - max3(diffuse) / max(max3(L), 1e-6), 0.0, 1.0);
     L *= S.cam_fwd.w;
     // Guard the HDR target against inf/NaN from degenerate geometry.
     L = clamp(L, vec3(0.0), vec3(6.0e4));
-    return vec4(L, 1.0);
+    return vec4(L, bloom_share);
 }
 
 // Luminance report: each texel of the small grid is the mean (r) tone-mapped luminance and the share of
@@ -341,16 +487,27 @@ fn fs_lum(in: FsIn) -> @location(0) vec4<f32> {
     let base = floor(in.uv / cell) * cell;
     var m = 0.0;
     var bright = 0.0;
+    // Phase 14G: the hot stage light (lenses, blinder lamps and glints) also blooms, which spreads its
+    // energy over the screen. Count that energy too, as an upper bound: the bloom chain's total gain (each
+    // deeper level adds w× the one above, plus halation and haze from a deep level) times the linear
+    // luminance fed in. Linear ≥ its tone-mapped increment (the curve's slope is ≤ 1), so it never
+    // under-reports.
+    let w = mix(0.35, 1.0, clamp(F.bloom_radius, 0.0, 1.0));
+    let chain = min(1.0 / max(1.0 - w, 1e-3), 8.0);
+    let bloom_gain = F.stage_bloom * (F.bloom * chain + F.halation + F.haze);
     for (var y = 0.0; y < 4.0; y += 1.0) {
         for (var x = 0.0; x < 4.0; x += 1.0) {
             let uv = base + cell * (vec2(x, y) + 0.5) / 4.0;
-            let c = max(textureSampleLevel(stage_in, lin_s, uv, 0.0).rgb, vec3(0.0)) * F.exposure;
+            let s = textureSampleLevel(stage_in, lin_s, uv, 0.0);
+            let c = max(s.rgb, vec3(0.0)) * F.exposure;
             let peak = max3(c);
             let t = c * ((1.0 - exp(-peak)) / max(peak, 1e-6));
             let l = dot(t, vec3(0.2126, 0.7152, 0.0722));
-            m += l;
+            let hot = max(s.rgb, vec3(0.0)) * clamp(s.a, 0.0, 1.0);
+            let glow = hot * smoothstep(0.6, 2.5, max3(hot)) * bloom_gain * F.exposure;
+            m += l + dot(glow, vec3(0.2126, 0.7152, 0.0722));
             bright += select(0.0, 1.0, l > 0.5);
         }
     }
-    return vec4(m / 16.0, bright / 16.0, 0.0, 1.0);
+    return vec4(min(m / 16.0, 1.0), bright / 16.0, 0.0, 1.0);
 }
