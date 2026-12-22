@@ -312,7 +312,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         if S.counts.x > 0u || F.stone.x > 0.01 {
             let m = textureSampleLevel(cells_tex, repeat_samp, rest * 0.085, 0.0);
             let m2 = textureSampleLevel(cells_tex, repeat_samp, rest * 0.19 + 0.4, 0.0);
-            let net = smoothstep(0.80, 0.99, m.b) + 0.6 * smoothstep(0.86, 1.0, m2.b);
+            let net = smoothstep(0.86, 1.0, m.b) * (0.4 + 0.6 * m2.a) + 0.5 * smoothstep(0.88, 1.0, m2.b) * m.a;
             let k = select(net, net * 0.6, mat_id == 1u);
             glow += (pulses * 0.75 + theme * F.stone.x * F.stone.x * 0.10) * k * (1.0 - vein);
             // Light seeps through the whole block behind the front.
@@ -325,14 +325,14 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     let crack = max(F.stone.y, loose * 0.35);
     if crack > 0.003 {
         let c1 = textureSampleLevel(cells_tex, repeat_samp, rest * 0.115 + seed * 0.0, 0.0);
-        let w = 0.035 + 0.11 * crack;
+        let w = 0.02 + 0.07 * crack;
         let d = min(c1.r, c1.g * 1.6 + 0.04);
-        let reach = smoothstep(1.05 - crack * 1.15, 1.25 - crack * 1.15, 0.35 + 0.65 * c1.a);
+        let reach = smoothstep(1.05 - crack, 1.3 - crack, 0.25 + 0.75 * c1.a);
         let line = 1.0 - smoothstep(w * 0.25, w * 0.5 + px * 0.25, d);
-        let halo = exp(-d * (16.0 - 9.0 * crack));
+        let halo = exp(-d * (24.0 - 10.0 * crack));
         let flick = 0.75 + 0.25 * sin(F.eye.w * 9.0 + rest.y * 3.0 + rest.z * 2.0);
         let heat = mix(F.colors[1].rgb, F.colors[0].rgb, 0.4);
-        let hot = max(line, joint * 0.8) * reach * flick;
+        let hot = max(line, joint * 0.35) * reach * flick * select(1.0, 0.35, mat_id == 1u);
         color *= 1.0 - 0.6 * line * reach;
         color += (heat * 3.6 + F.colors[3].rgb * 1.2) * hot * crack;
         color += heat * halo * reach * crack * 0.55;

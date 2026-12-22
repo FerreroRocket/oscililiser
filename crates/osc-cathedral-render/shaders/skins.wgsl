@@ -55,9 +55,10 @@ fn skin_caustics(s: Spot, t: f32, hit: f32) -> vec3<f32> {
     let small = min(caustic_net(rot2(0.6) * q * 1.9 + 3.0, t * 0.7 + 9.0), 2.0);
     let streak = textureSampleLevel(grain_tex, repeat_samp, vec3<f32>(s.uv.x * 0.35, s.uv.y * 0.02 + t * 0.02, 0.3), 0.0).a;
     let deep = F.colors[2].rgb * 0.5 + F.colors[0].rgb * 0.16;
-    var c = deep * (0.35 + 0.9 * streak);
-    c += F.colors[0].rgb * big * (0.95 + hit);
-    c += mix(F.colors[1].rgb, F.colors[3].rgb, 0.5) * small * (0.3 + 0.7 * hit);
+    let patch_ = smoothstep(0.25, 0.8, textureSampleLevel(cells_tex, repeat_samp, s.rest * 0.035 + t * 0.004, 0.0).a);
+    var c = deep * (0.12 + 0.75 * streak * streak + 0.4 * patch_);
+    c += F.colors[0].rgb * big * (0.75 + hit) * (0.25 + patch_);
+    c += mix(F.colors[1].rgb, F.colors[3].rgb, 0.4) * small * big * (0.45 + 0.7 * hit);
     c += F.colors[3].rgb * s.edge * (0.5 + 0.9 * streak);
     c += F.colors[1].rgb * s.vein * 0.35;
     return c;
