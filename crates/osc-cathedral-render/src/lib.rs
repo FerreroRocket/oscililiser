@@ -1,56 +1,550 @@
 //! Phase 16: draws a [`CathedralState`] with wgpu.
 //!
 //! - [`frame`]: the uniform every shader shares.
+//! - [`flight`]: where every stone is while the building breaks up (pure).
+//! - [`scene`]: the church's buffers, culling and draw lists.
 //! - [`world`]: what lies outside the church.
+//! - [`post`]: bloom, tone mapping and the photosensitivity guard.
+//! - [`quality`]: tiers and dynamic resolution.
 //! - [`offscreen`]: headless frames for the lab and tests.
+//!
+//! A frame: shadow maps (only when something moved) → the floor's mirror image → the scene (depth prepass,
+//! stone, world, glass, neon lines) → haze → bloom → tone mapping → guard → output.
 
+pub mod flight;
 pub mod frame;
+mod noise;
 pub mod offscreen;
+mod pipes;
+mod post;
+pub mod quality;
+pub mod scene;
+mod timer;
 pub mod world;
 
+use frame::{DEPTH, FrameBind, FrameLayout, FrameUniform, HDR, View};
 use osc_cathedral::Model;
 use osc_core::VoiceFrame;
-use osc_core::cathedral::CathedralState;
+use osc_core::cathedral::{CathedralState, KeyLight, NUM_KEYS};
 use osc_core::config::ShowQuality;
+use pipes::{Builder, PassPipes, SharedPipes};
+use post::{Post, attach, target};
+use quality::{Governor, Tier};
+use scene::{Pick, Scene};
+use timer::Timer;
+use world::World;
+
+/// What the last frame drew.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Stats {
+    /// Draw calls of the church.
+    pub draws: u32,
+    /// Its triangles, every pass together.
+    pub triangles: u64,
+    /// Stones in the main view.
+    pub stones: u32,
+    /// Shadow maps redrawn.
+    pub shadows: u32,
+    /// Internal resolution.
+    pub size: [u32; 2],
+}
+
+/// Everything a shadow map depends on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ShadowKey {
+    light: KeyLight,
+    broken: Option<(osc_core::cathedral::Break, [f32; 3])>,
+    dissolve: f32,
+}
+
+/// What depends on the tier.
+struct Tiered {
+    tier: Tier,
+    pipes: PassPipes,
+    haze: wgpu::RenderPipeline,
+    haze_layout: wgpu::BindGroupLayout,
+    shadow_array: wgpu::TextureView,
+    shadow_maps: [wgpu::TextureView; NUM_KEYS],
+    /// Material group without the mirror image (for drawing it).
+    bare: wgpu::BindGroup,
+    drawn: [Option<ShadowKey>; NUM_KEYS],
+}
+
+/// What depends on the internal size.
+struct Targets {
+    size: [u32; 2],
+    /// Multisampled colour, if any.
+    msaa: Option<wgpu::TextureView>,
+    hdr: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    mirror: wgpu::TextureView,
+    mirror_depth: wgpu::TextureView,
+    mirror_size: [u32; 2],
+    haze: wgpu::TextureView,
+    haze_group: wgpu::BindGroup,
+    material: wgpu::BindGroup,
+}
 
 /// The renderer: owns the church's GPU buffers and every pass.
-pub struct CathedralRenderer {}
+pub struct CathedralRenderer {
+    frame: FrameLayout,
+    main: FrameBind,
+    mirror: FrameBind,
+    keys: [FrameBind; NUM_KEYS],
+    scene: Scene,
+    world: World,
+    builder: Builder,
+    shared: SharedPipes,
+    post: Post,
+    compare: wgpu::Sampler,
+    clamp: wgpu::Sampler,
+    adapter: wgpu::AdapterInfo,
+    want: Tier,
+    tiered: Option<Tiered>,
+    targets: Option<Targets>,
+    output: [u32; 2],
+    governor: Governor,
+    timer: Option<Timer>,
+    stats: Stats,
+}
+
+const SKELETON_ONLY: f32 = 0.999;
 
 impl CathedralRenderer {
     /// Upload the church and build the pipelines. `format` is the output's (sRGB formats get linear
     /// values, others get encoded ones). `ShowQuality::Auto` picks a tier from the adapter.
     pub fn new(
-        _device: &wgpu::Device,
-        _queue: &wgpu::Queue,
-        _format: wgpu::TextureFormat,
-        _model: &Model,
-        _quality: ShowQuality,
-        _adapter: &wgpu::AdapterInfo,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        model: &Model,
+        quality: ShowQuality,
+        adapter: &wgpu::AdapterInfo,
     ) -> Result<CathedralRenderer, String> {
-        Ok(CathedralRenderer {})
+        model.check()?;
+        let frame = FrameLayout::new(device);
+        let scene = Scene::new(device, queue, model);
+        let builder = Builder::new(device, &frame.layout, &scene);
+        let sampler = |compare| {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("clamp"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                compare,
+                ..Default::default()
+            })
+        };
+        Ok(CathedralRenderer {
+            main: frame.bind(device),
+            mirror: frame.bind(device),
+            keys: std::array::from_fn(|_| frame.bind(device)),
+            world: World::new(device, queue, &frame, &[1, 4]),
+            shared: builder.shared(device),
+            post: Post::new(device, &frame.layout, format),
+            compare: sampler(Some(wgpu::CompareFunction::GreaterEqual)),
+            clamp: sampler(None),
+            adapter: adapter.clone(),
+            want: Tier::pick(quality, adapter),
+            tiered: None,
+            targets: None,
+            output: [0, 0],
+            governor: Governor::default(),
+            timer: Timer::new(device),
+            stats: Stats::default(),
+            frame,
+            scene,
+            builder,
+        })
     }
 
     /// Change the tier (rebuilds targets on the next frame).
-    pub fn set_quality(&mut self, _quality: ShowQuality) {}
+    pub fn set_quality(&mut self, quality: ShowQuality) {
+        self.want = Tier::pick(quality, &self.adapter);
+    }
+
+    /// The tier in use.
+    pub fn tier(&self) -> Tier {
+        self.want
+    }
 
     /// Output size in pixels.
-    pub fn resize(&mut self, _device: &wgpu::Device, _width: u32, _height: u32) {}
+    pub fn resize(&mut self, _device: &wgpu::Device, width: u32, height: u32) {
+        self.output = [width, height];
+    }
 
     /// Tell the renderer how long the last frame took, so it can change its internal resolution to hold
     /// `target_fps` (0 = never). Returns a line for the log when it changes.
-    pub fn report_frame_time(&mut self, _seconds: f32, _target_fps: f32) -> Option<String> {
-        None
+    pub fn report_frame_time(&mut self, seconds: f32, target_fps: f32) -> Option<String> {
+        let scale = self.governor.report(seconds, target_fps)?;
+        let [w, h] = self.internal();
+        Some(format!(
+            "cathedral: rendering at {:.0} % ({w}x{h}) to hold {target_fps:.0} fps",
+            scale * 100.0
+        ))
+    }
+
+    /// What the last frame drew.
+    pub fn stats(&self) -> Stats {
+        self.stats
+    }
+
+    /// GPU time of each pass of the last submitted frame (ms). Waits; empty without timestamp queries.
+    pub fn timings(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<(&'static str, f32)> {
+        self.timer
+            .as_ref()
+            .map_or_else(Vec::new, |t| t.read(device, queue))
+    }
+
+    fn internal(&self) -> [u32; 2] {
+        let k = self.governor.scale();
+        self.output
+            .map(|v| ((v as f32 * k).round() as u32).clamp(1, v.max(1)))
+    }
+
+    fn material(
+        &self,
+        device: &wgpu::Device,
+        shadow: &wgpu::TextureView,
+        mirror: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        let bind = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("material"),
+            layout: &self.builder.material,
+            entries: &[
+                bind(0, wgpu::BindingResource::TextureView(shadow)),
+                bind(1, wgpu::BindingResource::Sampler(&self.compare)),
+                bind(2, wgpu::BindingResource::TextureView(mirror)),
+                bind(3, wgpu::BindingResource::Sampler(&self.clamp)),
+            ],
+        })
+    }
+
+    /// Build whatever the tier or the size made obsolete.
+    fn prepare(&mut self, device: &wgpu::Device) {
+        if self.tiered.as_ref().is_none_or(|t| t.tier != self.want) {
+            let tier = self.want;
+            let shadow = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("shadow maps"),
+                size: wgpu::Extent3d {
+                    width: tier.shadow,
+                    height: tier.shadow,
+                    depth_or_array_layers: NUM_KEYS as u32,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let shadow_array = shadow.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
+            let (haze, haze_layout) = self.builder.haze(device, tier.samples, tier.haze_steps);
+            let black = target(device, "no mirror", [1, 1], HDR, 1);
+            self.tiered = Some(Tiered {
+                tier,
+                pipes: self.builder.pass(device, tier.samples),
+                haze,
+                haze_layout,
+                shadow_maps: std::array::from_fn(|i| {
+                    shadow.create_view(&wgpu::TextureViewDescriptor {
+                        dimension: Some(wgpu::TextureViewDimension::D2),
+                        base_array_layer: i as u32,
+                        array_layer_count: Some(1),
+                        ..Default::default()
+                    })
+                }),
+                bare: self.material(device, &shadow_array, &black),
+                shadow_array,
+                drawn: [None; NUM_KEYS],
+            });
+            self.targets = None;
+        }
+        let size = self.internal();
+        if self.targets.as_ref().is_some_and(|t| t.size == size) {
+            return;
+        }
+        let Some(t) = &self.tiered else { return };
+        let samples = t.tier.samples;
+        let mirror_size = if t.tier.mirror {
+            size.map(|v| (v / 2).max(1))
+        } else {
+            [1, 1]
+        };
+        let half = size.map(|v| v.div_ceil(2));
+        let hdr = target(device, "scene", size, HDR, 1);
+        let depth = target(device, "scene depth", size, DEPTH, samples);
+        let mirror = target(device, "mirror", mirror_size, HDR, 1);
+        let haze = target(device, "haze", half, HDR, 1);
+        self.post.resize(device, size, &hdr, &haze);
+        self.targets = Some(Targets {
+            size,
+            msaa: (samples > 1).then(|| target(device, "scene msaa", size, HDR, samples)),
+            haze_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("scene depth"),
+                layout: &t.haze_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&depth),
+                }],
+            }),
+            material: self.material(device, &t.shadow_array, &mirror),
+            mirror_depth: target(device, "mirror depth", mirror_size, DEPTH, 1),
+            mirror_size,
+            hdr,
+            depth,
+            mirror,
+            haze,
+        });
     }
 
     /// Draw one frame into `view`.
     pub fn render(
         &mut self,
-        _device: &wgpu::Device,
-        _queue: &wgpu::Queue,
-        _encoder: &mut wgpu::CommandEncoder,
-        _view: &wgpu::TextureView,
-        _state: &CathedralState,
-        _voices: &VoiceFrame,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        state: &CathedralState,
+        voices: &VoiceFrame,
     ) {
+        if self.output[0] == 0 || self.output[1] == 0 {
+            return;
+        }
+        self.prepare(device);
+        let (Some(tiered), Some(targets)) = (&mut self.tiered, &self.targets) else {
+            return;
+        };
+        let tier = tiered.tier;
+        let scene = &mut self.scene;
+        let s = state;
+        let aspect = self.output[0] as f32 / self.output[1] as f32;
+        let camera = View::camera(s, aspect);
+        let mirrored = camera.mirrored();
+        let stone = s.skeleton < SKELETON_ONLY;
+        let dissolving = stone && s.skeleton > 0.0;
+        let lines = s.lines > 0.003 || s.skeleton > 0.0;
+        // From below the floor there is nothing to mirror.
+        let reflect = tier.mirror && s.camera.pos[1] > 0.05;
+
+        // ---- this frame's data
+        scene.update(queue, s, tier.detail, reflect);
+        scene.begin_lists();
+        let main_pick = if stone { Pick::All } else { Pick::Floor };
+        let main_list = scene.collect(&camera, main_pick, tier.lod_dist);
+        let line_list = (lines && !stone).then(|| scene.collect(&camera, Pick::All, 1e9));
+        let ghost_list = (s.skeleton > 0.9).then(|| scene.collect(&camera, Pick::AboveFloor, -1e9));
+        let mirror_list =
+            reflect.then(|| scene.collect(&mirrored, Pick::AboveFloor, tier.lod_dist * 0.4));
+        let breaking = flight::broken(&s.broken).then_some((s.broken, s.camera.pos));
+        let mut shadow_lists = [None, None];
+        for (i, k) in s.keys.iter().enumerate() {
+            let key = ShadowKey {
+                light: KeyLight {
+                    color: [0.0; 3],
+                    ..*k
+                },
+                broken: breaking,
+                dissolve: s.skeleton,
+            };
+            let on = k.color.iter().any(|&c| c > 1e-4);
+            if on && tiered.drawn[i] != Some(key) {
+                tiered.drawn[i] = Some(key);
+                let v = View::key(k);
+                self.keys[i].write(
+                    queue,
+                    &FrameUniform::pack(s, voices, &v, [tier.shadow, tier.shadow]),
+                );
+                shadow_lists[i] = Some(if stone {
+                    scene.collect(&v, Pick::Casters, 0.0)
+                } else {
+                    Default::default()
+                });
+            }
+        }
+        scene.end_lists(queue);
+        self.frame.write_waves(queue, voices);
+        self.main
+            .write(queue, &FrameUniform::pack(s, voices, &camera, targets.size));
+        if reflect {
+            self.mirror.write(
+                queue,
+                &FrameUniform::pack(s, voices, &mirrored, targets.mirror_size),
+            );
+        }
+        self.post.write(queue, s, self.output);
+        if let Some(t) = &mut self.timer {
+            t.begin();
+        }
+
+        self.stats = Stats {
+            size: targets.size,
+            stones: scene.count(&main_list).2,
+            ..Stats::default()
+        };
+        let mut tally = |list, times: u32| {
+            let (d, t, _) = scene.count(list);
+            self.stats.draws += d * times;
+            self.stats.triangles += t * u64::from(times);
+        };
+        tally(&main_list, 2);
+        for l in shadow_lists.iter().flatten() {
+            tally(l, 1);
+        }
+        for l in mirror_list.iter().filter(|_| stone).chain(&ghost_list) {
+            tally(l, 1);
+        }
+        self.stats.shadows = shadow_lists.iter().flatten().count() as u32;
+
+        self.world
+            .prepare(device, encoder, &self.main, targets.size, tier.detail);
+
+        // ---- shadow maps
+        let depth_ops = |view, store| wgpu::RenderPassDepthStencilAttachment {
+            view,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0.0),
+                store,
+            }),
+            stencil_ops: None,
+        };
+        let scene = &self.scene;
+        for (i, list) in shadow_lists.iter().enumerate() {
+            let Some(list) = list else { continue };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(depth_ops(
+                    &tiered.shadow_maps[i],
+                    wgpu::StoreOp::Store,
+                )),
+                timestamp_writes: self.timer.as_mut().and_then(|t| t.render("shadow")),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &self.keys[i].group, &[]);
+            pass.set_bind_group(1, &scene.group, &[]);
+            pass.set_pipeline(if dissolving {
+                &self.shared.shadow_dissolve
+            } else {
+                &self.shared.shadow
+            });
+            scene.bind_meshes(&mut pass);
+            scene.draw(&mut pass, list, false);
+        }
+
+        // ---- the floor's mirror image
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        if let Some(list) = &mirror_list {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mirror"),
+                color_attachments: &[attach(&targets.mirror, clear)],
+                depth_stencil_attachment: Some(depth_ops(
+                    &targets.mirror_depth,
+                    wgpu::StoreOp::Discard,
+                )),
+                timestamp_writes: self.timer.as_mut().and_then(|t| t.render("mirror")),
+                ..Default::default()
+            });
+            let church = |pass: &mut wgpu::RenderPass<'_>| {
+                pass.set_bind_group(0, &self.mirror.group, &[]);
+                pass.set_bind_group(1, &scene.group, &[]);
+                pass.set_bind_group(2, &tiered.bare, &[]);
+                scene.bind_meshes(pass);
+            };
+            if stone {
+                church(&mut pass);
+                pass.set_pipeline(&self.shared.mirror_stone);
+                scene.draw(&mut pass, list, false);
+            }
+            self.world.draw(&mut pass, &self.mirror, 1);
+            church(&mut pass);
+            if stone {
+                pass.set_pipeline(&self.shared.mirror_glass);
+                scene.draw(&mut pass, list, true);
+            }
+            if lines {
+                pass.set_pipeline(&self.shared.mirror_lines);
+                scene.draw_lines(&mut pass, list);
+            }
+        }
+
+        // ---- the scene
+        {
+            let color = match &targets.msaa {
+                Some(ms) => wgpu::RenderPassColorAttachment {
+                    view: ms,
+                    depth_slice: None,
+                    resolve_target: Some(&targets.hdr),
+                    ops: wgpu::Operations {
+                        load: clear,
+                        store: wgpu::StoreOp::Discard,
+                    },
+                },
+                None => wgpu::RenderPassColorAttachment {
+                    view: &targets.hdr,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: clear,
+                        store: wgpu::StoreOp::Store,
+                    },
+                },
+            };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("scene"),
+                color_attachments: &[Some(color)],
+                depth_stencil_attachment: Some(depth_ops(&targets.depth, wgpu::StoreOp::Store)),
+                timestamp_writes: self.timer.as_mut().and_then(|t| t.render("scene")),
+                ..Default::default()
+            });
+            let p = &tiered.pipes;
+            let church = |pass: &mut wgpu::RenderPass<'_>| {
+                pass.set_bind_group(0, &self.main.group, &[]);
+                pass.set_bind_group(1, &scene.group, &[]);
+                pass.set_bind_group(2, &targets.material, &[]);
+                scene.bind_meshes(pass);
+            };
+            church(&mut pass);
+            pass.set_pipeline(if dissolving { &p.pre_dissolve } else { &p.pre });
+            scene.draw(&mut pass, &main_list, false);
+            pass.set_pipeline(&p.stone);
+            scene.draw(&mut pass, &main_list, false);
+            self.world.draw(&mut pass, &self.main, tier.samples);
+            church(&mut pass);
+            pass.set_pipeline(&p.glass);
+            scene.draw(&mut pass, &main_list, true);
+            if let Some(l) = &ghost_list {
+                pass.set_pipeline(&p.ghost);
+                scene.draw(&mut pass, l, false);
+            }
+            if lines {
+                pass.set_pipeline(&p.lines);
+                scene.draw_lines(&mut pass, line_list.as_ref().unwrap_or(&main_list));
+            }
+        }
+
+        // ---- haze
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("haze"),
+                color_attachments: &[attach(&targets.haze, clear)],
+                timestamp_writes: self.timer.as_mut().and_then(|t| t.render("haze")),
+                ..Default::default()
+            });
+            pass.set_pipeline(&tiered.haze);
+            pass.set_bind_group(0, &self.main.group, &[]);
+            pass.set_bind_group(1, &scene.group, &[]);
+            pass.set_bind_group(2, &tiered.bare, &[]);
+            pass.set_bind_group(3, &targets.haze_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.post.encode(encoder, &self.main, view, &mut self.timer);
+        if let Some(t) = &self.timer {
+            t.end(encoder);
+        }
     }
 }

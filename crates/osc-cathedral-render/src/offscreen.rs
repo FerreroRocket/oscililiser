@@ -38,8 +38,13 @@ pub fn open() -> Result<(wgpu::Device, wgpu::Queue, wgpu::AdapterInfo), String> 
         ..Default::default()
     }))
     .map_err(|e| format!("no GPU adapter: {e}"))?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
-        .map_err(|e| format!("request_device: {e}"))?;
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("offscreen"),
+        // For pass times, where there are any.
+        required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+        ..Default::default()
+    }))
+    .map_err(|e| format!("request_device: {e}"))?;
     Ok((device, queue, adapter.get_info()))
 }
 
@@ -137,6 +142,16 @@ impl Offscreen {
     /// Adapter name and backend.
     pub fn adapter(&self) -> &str {
         &self.adapter
+    }
+
+    /// The renderer, for its settings and statistics.
+    pub fn renderer(&mut self) -> &mut CathedralRenderer {
+        &mut self.renderer
+    }
+
+    /// GPU time of each pass of the last frame (ms).
+    pub fn timings(&self) -> Vec<(&'static str, f32)> {
+        self.renderer.timings(&self.device, &self.queue)
     }
 
     /// Render one frame: tightly packed sRGB RGBA8.
