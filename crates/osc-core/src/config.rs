@@ -1768,7 +1768,7 @@ impl Default for DeskConfig {
             blinder_beat_bars: 8,
             blinder_rest_bars: 8,
             blinder_calm_max: 0.3,
-            blinder_hold_ms: 450.0,
+            blinder_hold_ms: 600.0,
             head_hold_beats: 1.25,
             head_glow: 0.8,
             head_lit_share: 0.6,

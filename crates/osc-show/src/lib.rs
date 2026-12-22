@@ -539,6 +539,8 @@ struct Chase {
     level: f32,
     /// The last step.
     at: f64,
+    /// The last step, or hit that would have been one if a lamp had had room: the lamps hold for the next.
+    kept: f64,
 }
 
 /// Phase 15B: how fast the hits come. `fast` is the weighted hit rate now (hits/s), `slow` the usual one.
@@ -970,6 +972,7 @@ impl Desk {
                     },
                     level: r.level.min(gate.ceiling).clamp(0.0, 1.0),
                     at: self.blinder_time,
+                    kept: self.blinder_time,
                 });
         } else if let (Some(c), Some(next)) = (&mut self.chase, step) {
             // The light moves: same total, other lamps.
@@ -985,8 +988,9 @@ impl Desk {
             *c = Chase {
                 lamps: next,
                 level,
+                at: self.blinder_time,
                 // Like any impact, the spread fades from the next frame on.
-                at: if spread {
+                kept: if spread {
                     f64::NEG_INFINITY
                 } else {
                     self.blinder_time
@@ -2210,7 +2214,7 @@ impl Desk {
             self.bass_ref += (f.bass_slow - self.bass_ref) * (1.0 - decay(6.0, dt));
             let hold = f64::from(c.blinder_hold_ms.max(0.0) / 1000.0);
             if (self.play == BlinderPlay::Rest && !impact)
-                || self.chase.is_some_and(|c| time - c.at > hold)
+                || self.chase.is_some_and(|c| time - c.kept > hold)
             {
                 self.chase = None;
             }
@@ -2240,6 +2244,9 @@ impl Desk {
             } else if self.chase.is_some() {
                 if due {
                     self.chase_next = self.next_lamps(slot);
+                    if let Some(c) = &mut self.chase {
+                        c.kept = time;
+                    }
                 }
             } else if self.play != BlinderPlay::Rest {
                 if let (true, Some(next)) = (due && hits.any, self.next_lamps(slot)) {
