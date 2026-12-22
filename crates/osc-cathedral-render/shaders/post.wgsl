@@ -90,6 +90,11 @@ fn fs_tone(i: Uv) -> @location(0) vec4<f32> {
     let haze = (h00.rgb * w.x + h10.rgb * w.y + h01.rgb * w.z + h11.rgb * w.w) / (w.x + w.y + w.z + w.w);
     c = c * exp(-here * 0.0035 * F.clock.w) + haze;
 
+    // The worlds outside get more punch: deeper darks, brighter lights.
+    let l = luminance(c);
+    let punch = clamp(pow(max(l, 1e-4) / 0.30, 0.38), 0.25, 1.35);
+    c *= mix(1.0, punch, smoothstep(80.0, 118.0, here));
+
     let bloom = textureSampleLevel(c_tex, samp, i.uv, 0.0).rgb;
     c += bloom * P.out.y;
 
