@@ -1,3 +1,12 @@
+## New in 0.7.0: reactive worlds
+- **The worlds outside the Cathedral dance too.** Tick **REACTIVE WORLDS** on the Cathedral tab, or press `R` inside. It's off by default.
+- **The land changes shape with the music:** hills, mountains, canyons, rings and spirals rise and turn, change colour and send out waves of light. It plays its own part rather than copying the church.
+- **Skies with real depth:** clouds you look into, lit from inside by the music, with rocks drifting through them and passing overhead.
+- **The Undercity plays along:** its buildings pump and lean, and their windows light up with the music.
+- **Two sliders:** LAND WAVES sets how high the land rises, BLDG WOBBLE how far the Undercity's buildings move. Both go from 0 to 200 %.
+- It asks more of your graphics card while it's on. With it off, the Cathedral looks and runs as in 0.6.1.
+- The flash safety limits are unchanged, and cover the reactive worlds too.
+
 ## New in 0.6.1: a faster Cathedral
 - **The new look runs faster, with exactly the same picture.** On a PC with an RTX 4060 Ti at 3440x1440: about 70 to 80 fps inside the church (with occasional dips to 65) and 110 to 130 once it has broken away. 0.6.0 ran at 65 to 110 there.
 

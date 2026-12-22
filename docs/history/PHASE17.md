@@ -59,7 +59,7 @@ land winds into a spiral bowl). A new shape every 8 or 16 bars and on drops; bre
 - fmt, clippy, all tests, Windows build.
 
 ## Status
-Built, on the branch, not released. Mind: `conductor/land.rs` (tunables `LAND_*` in tune.rs). Shared shapes and colours:
+Released as v0.7.0. Mind: `conductor/land.rs` (tunables `LAND_*` in tune.rs). Shared shapes and colours:
 `world_react.wgsl`. Land of the four worlds without ground: `world_land.wgsl`. Items that only exist while on: `reactive(..)` in
 world.rs. Panel: REACTIVE WORLDS; key `R`; `osc-lab cathedral --reactive`; `church_preview --land <shape> ..`.
 - Off: identical to 0.6.1 in stills of five worlds; the Undercity differs by 1/255 in a few pixels (shader compiler rounding).

@@ -1,12 +1,12 @@
 # Handoff: read this first
 
-Updated 2026-12-22: v0.6.1 (the Cathedral's new look, made faster) is released from the Phase 16 branch.
+Updated 2026-12-22: v0.7.0 (reactive worlds) is released from the Phase 16/17 branch.
 
 ## Where things stand
-- **Latest release:** v0.6.1 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.6.1
+- **Latest release:** v0.7.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.7.0
   - It has a portable zip and an Inno Setup installer, built from the `release` branch.
   - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets), v0.3.0 (light show), v0.3.1 (more lights), v0.4.0 (Oscilliscape),
-    v0.5.0 (the Cathedral), v0.6.0 (its new look).
+    v0.5.0 (the Cathedral), v0.6.0 (its new look), v0.6.1 (faster).
 - **Phase 15** (drops, blinders, Oscilliscape) went up as one PR from `phase-15-oscilliscape` to `main`. Check it is merged, then start new work from `main`:
   one branch and one PR (base `main`) per phase.
 - **Phase 16** (the Cathedral: a walk-in church that plays the music, `osc-app --cathedral` or the panel's Cathedral tab) is on
@@ -18,10 +18,11 @@ Updated 2026-12-22: v0.6.1 (the Cathedral's new look, made faster) is released f
   110-130 once it has broken away (0.6.0: 65-110). The target was above 90, so the whole church is what to speed up next.
   The user wants no loss of quality at all: see the speed-up section in PHASE16.md.
 - **Phase 17** (reactive environments: the land and skies outside the Cathedral change shape and colour and dance) is built on the same
-  branch, off by default, not released: `docs/history/PHASE17.md`. Open: its fps on the user's PC, and their verdict.
+  branch, off by default, released as v0.7.0: `docs/history/PHASE17.md`. The first preview ran at about 90 fps on the user's PC; open: the fps
+  with the clouds that came after it.
 - **Licence:** GPL-3.0 (the user's choice). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
-- **Version:** root `Cargo.toml` is at 0.6.1. Bump it for the next release.
+- **Version:** root `Cargo.toml` is at 0.7.0. Bump it for the next release.
 
 ## What the app does now (brief)
 Live WASAPI loopback goes to analysis: tempo/beat PLL, sections, drops, onsets, sweeps, motifs and impacts. The Director turns
