@@ -4,7 +4,7 @@ use crate::flight::{self, Pose};
 use crate::frame::View;
 use bytemuck::{Pod, Zeroable};
 use osc_cathedral::Model;
-use osc_cathedral::model::{Piece, Vertex, material};
+use osc_cathedral::model::{NO_LAMP, Piece, Vertex, material};
 use osc_cathedral::plan;
 use osc_core::cathedral::{CathedralState, NUM_ALCOVES, World, Zone};
 use std::ops::Range;
@@ -104,6 +104,24 @@ fn split(indices: &[u32], vertices: &[Vertex], out: &mut Vec<u32>) -> Mesh {
     }
 }
 
+/// Add the lamps whose light falls out of their alcove's mouth onto this stone, so that no stone in the
+/// beam stays dark. Nearest first.
+fn spill(p: &mut Piece, radius: f32, alcoves: &[plan::Alcove]) {
+    let mut near: Vec<(f32, u8)> = Vec::new();
+    for a in alcoves {
+        let v: [f32; 3] = std::array::from_fn(|k| p.pos[k] - a.lamp[k]);
+        let d = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let ahead: f32 = (0..3).map(|k| v[k] * a.facing[k]).sum();
+        let aside = (d * d - ahead * ahead).max(0.0).sqrt();
+        let lit = ahead > -radius && d - radius < a.radius && aside < 2.6 + ahead.max(0.0) * 0.8 + radius;
+        if p.lamps.contains(&(a.index as u8)) || lit {
+            near.push((d, a.index as u8));
+        }
+    }
+    near.sort_by(|x, y| x.0.total_cmp(&y.0));
+    p.lamps = std::array::from_fn(|i| near.get(i).map_or(NO_LAMP, |n| n.1));
+}
+
 /// Average light a world throws into the opened church.
 fn world_light(w: World) -> [f32; 3] {
     match w {
@@ -147,6 +165,11 @@ impl Scene {
                 casts: m.casts_shadow,
             });
         }
+        let alcoves = plan::alcoves();
+        let mut pieces = model.pieces.clone();
+        for (p, r) in pieces.iter_mut().zip(&radius) {
+            spill(p, *r, &alcoves);
+        }
         let poses: Vec<Pose> = model.pieces.iter().map(Pose::home).collect();
         let init = |label, bytes: &[u8], usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -166,7 +189,7 @@ impl Scene {
             bytemuck::cast_slice(&indices),
             wgpu::BufferUsages::INDEX,
         );
-        let piece_buf = init("stones", bytemuck::cast_slice(&model.pieces), storage);
+        let piece_buf = init("stones", bytemuck::cast_slice(&pieces), storage);
         let pose_buf = init("poses", bytemuck::cast_slice(&poses), storage);
         let seg_buf = init("neon segments", bytemuck::cast_slice(&model.segs), storage);
         let uniform = init(
@@ -242,7 +265,7 @@ impl Scene {
         });
         Scene {
             parts,
-            pieces: model.pieces.clone(),
+            pieces,
             radius,
             poses,
             moved: false,

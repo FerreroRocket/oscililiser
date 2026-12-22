@@ -140,10 +140,12 @@ fn lamp_light(piece: u32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, gloss: f32, 
         let l = to / max(d, 0.05);
         // Lamps shine out of their alcove; what is behind them only gets the bounce.
         let front = smoothstep(-0.75, 0.25, dot(-l, F.alcove_facing[i].xyz)) * 0.8 + 0.2;
-        let fall = win * win / (0.16 + d2 * 0.075) * front;
+        let fall = win * win / (0.07 + d2 * 0.105) * front;
+        // Hot near the lamp, deep colour farther out.
+        let c = lamp.rgb + vec3<f32>(0.10, 0.09, 0.08) * (lamp.w / (0.5 + d2));
         let nl = dot(n, l);
         let wrap = max((nl + 0.18) / 1.18, 0.0);
-        o.diffuse += lamp.rgb * fall * (wrap * wrap * 1.7 + 0.16 * ao);
+        o.diffuse += c * fall * (wrap * wrap * 1.7 + 0.16 * ao);
         if nl > 0.0 { o.spec += lamp.rgb * fall * nl * glint(n, l, v, gloss); }
     }
     return o;
@@ -201,7 +203,9 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     var to_rim = 1e3;
     if F.skin2.z > 0.0 {
         let field = dissolve_at(rest);
-        to_rim = (field - F.skin2.z) * px / max(fwidth(field), 1e-5);
+        // Up close the 8-bit field is too coarse for a derivative: assume its usual slope there.
+        let slope = mix(0.15, clamp(fwidth(field) / px, 0.02, 1.0), smoothstep(0.004, 0.015, px));
+        to_rim = (field - F.skin2.z) / slope;
     }
 
     if mat_id == 5u {
@@ -241,14 +245,14 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         let tone = hash31(vec3<f32>(row, col, floor(seed * 64.0)));
         let fy = abs(fract(rest.y / h + 0.5) - 0.5) * h;
         let fx = abs(fract(along + 0.5) - 0.5) * 1.24;
-        let w = 0.008;
+        let w = 0.004;
         let seam = max(1.0 - smoothstep(w, w + 0.008 + px, fy), 1.0 - smoothstep(w, w + 0.008 + px, fx));
         joint = seam * wall * min(1.0, 0.03 / (px + 0.012));
         albedo *= 0.80 + 0.34 * mix(0.5, tone, wall) + 0.28 * (g2.a - 0.5) + 0.22 * (g1.a - 0.5);
         albedo = mix(albedo, albedo * vec3<f32>(1.05, 0.93, 0.78), hash11(seed * 513.0 + row));
         // Soot and age gather in the hollows.
         albedo *= mix(vec3<f32>(0.55, 0.47, 0.40), vec3<f32>(1.0), smoothstep(0.1, 0.75, ao_raw));
-        albedo *= 1.0 - 0.55 * joint;
+        albedo *= 1.0 - 0.42 * joint;
         albedo *= 1.0 + 0.35 * edge;
     } else if mat_id == 1u {
         let vv = textureSample(cells_tex, repeat_samp, rest * 0.11 + shift);
@@ -266,7 +270,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         bump *= 0.7;
     } else {
         let ring = 0.5 + 0.5 * sin(rest.x * 9.0 + g2.a * 14.0 + rest.y * 2.0);
-        albedo = vec3<f32>(0.11, 0.055, 0.025) * (0.7 + 0.6 * ring);
+        albedo = vec3<f32>(0.17, 0.082, 0.036) * (0.7 + 0.6 * ring);
         gloss = 30.0;
         f0 = vec3<f32>(0.04);
     }
@@ -294,12 +298,13 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         light += c * inner * loose * (0.45 + 0.8 * F.world3.y + 0.4 * F.stone.z) * 1.5;
     }
     var color = albedo * light;
-    let shine = (keys.spec + lamps.spec);
+    // Tiny polished pieces far away would sparkle.
+    let shine = (keys.spec + lamps.spec) * clamp(0.012 / px, 0.08, 1.0);
     color += f0 * shine * (0.35 + 0.65 * ao);
     if mat_id == 2u {
         // Gold mirrors the whole coloured room, not just the lamps.
         let around = lamps.diffuse * 0.7 + keys.diffuse * 0.25 + F.ambient.rgb * 2.0 + S.world_light.rgb * open;
-        color += f0 * around * (0.35 + rim) * ao;
+        color += f0 * around * (0.35 + rim) * ao * clamp(0.02 / px, 0.25, 1.0);
     }
     color += S.world_light.rgb * rim * open * 0.55;
 
