@@ -14,36 +14,44 @@
 //! There are two looks (`cathedral.look`). The classic one is release 0.5.0's, unchanged. The new one ([`look`])
 //! adds bounced light (after the shadow maps), contact shadows (between prepass and stone) and a pass that
 //! joins and steadies the samples (after the scene), and swaps the `look_*` functions of the shaders.
+//!
+//! With an upscaler ([`upscale`], DLSS) the main view is smaller, has one sample and a moving jitter; after the
+//! haze come the motion vectors and the upscaler, and bloom and all that follows work at the full size.
 
 mod bounce;
 mod debris;
 pub mod flight;
 pub mod frame;
 mod look;
+mod motion;
 mod noise;
 pub mod offscreen;
 mod pipes;
 mod post;
 pub mod quality;
+pub mod rebuild;
 pub mod scene;
 mod skins;
 pub mod text;
 mod timer;
+pub mod upscale;
 pub mod voxel;
 pub mod world;
 
 use debris::Debris;
 use frame::{DEPTH, FrameBind, FrameLayout, FrameUniform, HDR, View};
 use look::{Look, LookPipes, LookTargets};
+use motion::{MOTION, Motion};
 use osc_cathedral::Model;
 use osc_core::VoiceFrame;
 use osc_core::cathedral::{CathedralState, KeyLight, NUM_KEYS};
 use osc_core::config::{CathedralLook, ShowQuality};
 use pipes::{Builder, PassPipes, SharedPipes};
-use post::{Post, attach, target};
+use post::{Post, attach, make_target, target};
 use quality::{Governor, Tier};
 use scene::{Pick, Scene};
 use timer::Timer;
+use upscale::Upscaler;
 use world::World;
 
 /// What the last frame drew.
@@ -127,6 +135,26 @@ struct Targets {
     haze_group: Option<wgpu::BindGroup>,
     material: wgpu::BindGroup,
     look: Option<LookTargets>,
+    small: Option<Small>,
+}
+
+/// What only a picture that will be upscaled needs.
+struct Small {
+    /// The scene with its haze, the upscaler's input.
+    joined: wgpu::TextureView,
+    join: wgpu::BindGroup,
+    motion: wgpu::TextureView,
+    depth: wgpu::BindGroup,
+    /// The upscaler's output.
+    full: wgpu::TextureView,
+    size: [u32; 2],
+}
+
+/// Compiled when the first upscaler arrives.
+struct Moving {
+    motion: Motion,
+    /// Stones, lines, chunks.
+    pipes: [wgpu::RenderPipeline; 3],
 }
 
 /// The renderer: owns the church's GPU buffers and every pass.
@@ -155,7 +183,19 @@ pub struct CathedralRenderer {
     governor: Governor,
     timer: Option<Timer>,
     stats: Stats,
+    upscaler: Option<Box<dyn Upscaler>>,
+    upscale_error: Option<String>,
+    /// Smallest and largest input the upscaler takes.
+    range: ([u32; 2], [u32; 2]),
+    /// The internal resolution follows the frame rate.
+    adaptive: bool,
+    moving: Option<Moving>,
+    count: u32,
+    share: f32,
 }
+
+/// Share of the output's edge drawn for an upscaler when no frame rate is asked for.
+const UPSCALED: f32 = 2.0 / 3.0;
 
 const SKELETON_ONLY: f32 = 0.999;
 
@@ -204,6 +244,13 @@ impl CathedralRenderer {
             governor: Governor::default(),
             timer: Timer::new(device),
             stats: Stats::default(),
+            upscaler: None,
+            upscale_error: None,
+            range: ([1; 2], [u32::MAX; 2]),
+            adaptive: false,
+            moving: None,
+            count: 0,
+            share: UPSCALED,
             frame,
             scene,
             kit,
@@ -214,6 +261,10 @@ impl CathedralRenderer {
     pub fn set_quality(&mut self, quality: ShowQuality) {
         self.quality = quality;
         self.want = Tier::pick(quality, &self.adapter).with_look(self.choice);
+        if self.upscaler.is_some() {
+            // It joins the samples of many frames instead.
+            self.want.samples = 1;
+        }
     }
 
     /// Change the look (the new one's first frame takes a moment to build).
@@ -225,6 +276,33 @@ impl CathedralRenderer {
     /// The look in use.
     pub fn look(&self) -> CathedralLook {
         self.choice
+    }
+
+    /// Rebuild the full size from smaller frames with this (`None` = draw every pixel, as without it).
+    pub fn set_upscaler(&mut self, upscaler: Option<Box<dyn Upscaler>>) {
+        self.upscaler = upscaler;
+        self.upscale_error = None;
+        self.targets = None;
+        self.governor = Governor::default();
+        if let Some(m) = &mut self.moving {
+            m.motion.forget();
+        }
+        self.set_quality(self.quality);
+    }
+
+    /// How much of each edge an upscaler gets while the resolution isn't adaptive (2/3 unless told).
+    pub fn set_upscaled_share(&mut self, share: f32) {
+        self.share = share.clamp(0.33, 1.0);
+    }
+
+    /// The upscaler at work.
+    pub fn upscaling(&self) -> Option<&'static str> {
+        self.upscaler.as_ref().map(|u| u.name())
+    }
+
+    /// Why the upscaler was switched off by itself, once.
+    pub fn take_upscale_error(&mut self) -> Option<String> {
+        self.upscale_error.take()
     }
 
     /// The tier in use.
@@ -240,6 +318,7 @@ impl CathedralRenderer {
     /// Tell the renderer how long the last frame took, so it can change its internal resolution to hold
     /// `target_fps` (0 = never). Returns a line for the log when it changes.
     pub fn report_frame_time(&mut self, seconds: f32, target_fps: f32) -> Option<String> {
+        self.adaptive = target_fps > 0.0;
         let scale = self.governor.report(seconds, target_fps)?;
         let [w, h] = self.internal();
         Some(format!(
@@ -262,9 +341,19 @@ impl CathedralRenderer {
 
     /// Size of the picture before it is scaled to the output.
     pub fn internal(&self) -> [u32; 2] {
-        let k = self.governor.scale();
-        self.output
-            .map(|v| ((v as f32 * k).round() as u32).clamp(1, v.max(1)))
+        let k = if self.upscaler.is_some() && !self.adaptive {
+            self.share
+        } else {
+            self.governor.scale()
+        };
+        let size = self
+            .output
+            .map(|v| ((v as f32 * k).round() as u32).clamp(1, v.max(1)));
+        if self.upscaler.is_none() {
+            return size;
+        }
+        let (lo, hi) = self.range;
+        std::array::from_fn(|i| size[i].clamp(lo[i].min(hi[i]), hi[i]))
     }
 
     fn material(
@@ -286,8 +375,27 @@ impl CathedralRenderer {
         })
     }
 
+    /// Give up on the upscaler.
+    fn drop_upscaler(&mut self, why: String) {
+        self.set_upscaler(None);
+        self.upscale_error = Some(why);
+    }
+
     /// Build whatever the tier or the size made obsolete.
     fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if let Some(u) = &mut self.upscaler {
+            match u.ready(device, queue, self.output) {
+                Ok(range) => self.range = range,
+                Err(e) => self.drop_upscaler(e),
+            }
+        }
+        if self.upscaler.is_some() && self.moving.is_none() {
+            let frame = &self.frame.layout;
+            let motion = Motion::new(device, frame, self.scene.last_poses());
+            self.world.build_motion(device, frame, &motion.layout);
+            let pipes = Builder::motion(device, frame, &self.scene.layout, &motion.layout);
+            self.moving = Some(Moving { motion, pipes });
+        }
         if self.want.new_look && self.look.is_none() {
             let frame = &self.frame.layout;
             match Look::new(device, queue, frame, &self.scene, &self.voxels) {
@@ -361,7 +469,11 @@ impl CathedralRenderer {
             self.targets = None;
         }
         let size = self.internal();
-        if self.targets.as_ref().is_some_and(|t| t.size == size) {
+        let fits = |t: &Targets| {
+            let full = t.small.as_ref().is_none_or(|s| s.size == self.output);
+            t.size == size && full
+        };
+        if self.targets.as_ref().is_some_and(fits) {
             return;
         }
         let Some(t) = &self.kit.tiered else { return };
@@ -376,12 +488,40 @@ impl CathedralRenderer {
         let depth = target(device, "scene depth", size, DEPTH, samples);
         let mirror = target(device, "mirror", mirror_size, HDR, 1);
         let haze = target(device, "haze", half, HDR, 1);
-        self.post.resize(device, size, &hdr, &haze);
+        // The upscaler's own output may be written by things wgpu doesn't see: storage usage, and cleared once.
+        let full = self.upscaler.as_ref().map(|_| {
+            let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING;
+            let full = make_target(device, "upscaled", self.output, HDR, 1, usage);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("clear"),
+                color_attachments: &[attach(&full, wgpu::LoadOp::Clear(wgpu::Color::BLACK))],
+                ..Default::default()
+            }));
+            queue.submit([encoder.finish()]);
+            full
+        });
+        match &full {
+            Some(full) => self.post.resize(device, self.output, full, None),
+            None => self.post.resize(device, size, &hdr, Some(&haze)),
+        }
         let look = match (&mut self.look, &t.look) {
             (Some(l), Some(p)) => Some(l.targets(device, p, &t.haze_layout, size, samples, &depth)),
             _ => None,
         };
         let classic = look.is_none();
+        let small = full.zip(self.moving.as_ref()).map(|(full, m)| Small {
+            joined: target(device, "scene and haze", size, HDR, 1),
+            join: self.post.join_group(
+                device,
+                look.as_ref().map_or(&hdr, |l: &LookTargets| &l.color),
+                &haze,
+            ),
+            motion: target(device, "motion", size, MOTION, 1),
+            depth: m.motion.depth_group(device, &depth),
+            full,
+            size: self.output,
+        });
         self.targets = Some(Targets {
             size,
             msaa: (samples > 1 && classic)
@@ -397,6 +537,7 @@ impl CathedralRenderer {
                 })
             }),
             look,
+            small,
             material: self.material(device, &t.shadow_array, &mirror),
             mirror_depth: target(device, "mirror depth", mirror_size, DEPTH, 1),
             mirror_size,
@@ -428,7 +569,16 @@ impl CathedralRenderer {
         let scene = &mut self.scene;
         let s = state;
         let aspect = self.output[0] as f32 / self.output[1] as f32;
-        let camera = View::camera(s, aspect);
+        let mut camera = View::camera(s, aspect);
+        let size = targets.size;
+        let jitter = upscale::jitter(self.count, size, self.output);
+        if targets.small.is_some() {
+            self.count = self.count.wrapping_add(1);
+            // Clip space points up.
+            let step = |i: usize| 2.0 * jitter[i] / size[i] as f32;
+            camera.jitter = [step(0), -step(1)];
+            scene.remember(queue);
+        }
         let mirrored = camera.mirrored();
         let stone = s.skeleton < SKELETON_ONLY;
         // Something has holes: by the neon dissolve, or crumbling.
@@ -447,6 +597,10 @@ impl CathedralRenderer {
         let main_list = scene.collect(&camera, main_pick, tier.lod_dist);
         let line_list = (lines && !stone).then(|| scene.collect(&camera, Pick::All, 1e9));
         let ghost_list = (s.skeleton > 0.9).then(|| scene.collect(&camera, Pick::AboveFloor, -1e9));
+        let moving_list = targets
+            .small
+            .is_some()
+            .then(|| scene.collect(&camera, Pick::Moving, tier.lod_dist));
         let mirror_list =
             reflect.then(|| scene.collect(&mirrored, Pick::AboveFloor, tier.lod_dist * 0.4));
         let breaking = flight::broken(&s.broken).then_some((s.broken, s.camera.pos));
@@ -477,8 +631,13 @@ impl CathedralRenderer {
         }
         scene.end_lists(queue);
         self.frame.write_waves(queue, voices);
-        self.main
-            .write(queue, &FrameUniform::pack(s, voices, &camera, targets.size));
+        let mut now = FrameUniform::pack(s, voices, &camera, targets.size);
+        let mut reset = false;
+        if let Some(m) = self.moving.as_mut().filter(|_| targets.small.is_some()) {
+            now.sharpen(size[1] as f32 / self.output[1] as f32);
+            reset = m.motion.write(queue, &now, &camera, s.time, size);
+        }
+        self.main.write(queue, &now);
         if reflect {
             self.mirror.write(
                 queue,
@@ -715,7 +874,9 @@ impl CathedralRenderer {
             }
         }
 
-        if let (Some(l), Some(t), Some(p)) = (&mut self.look, &targets.look, &tiered.look) {
+        if let (None, Some(l), Some(t), Some(p)) =
+            (&targets.small, &mut self.look, &targets.look, &tiered.look)
+        {
             l.settle(
                 queue,
                 encoder,
@@ -751,10 +912,66 @@ impl CathedralRenderer {
                 d.draw(&mut pass, 1);
             }
         }
+
+        // ---- the full size from this frame and the ones before
+        let mut failed = None;
+        if let (Some(small), Some(m), Some(upscaler)) =
+            (&targets.small, &self.moving, &mut self.upscaler)
+        {
+            self.post.join(
+                encoder,
+                &self.main,
+                &small.join,
+                &small.joined,
+                &mut self.timer,
+            );
+            let writes = self.timer.as_mut().and_then(|t| t.render("motion"));
+            m.motion
+                .camera(encoder, &small.motion, &self.main, &small.depth, writes);
+            {
+                let writes = self.timer.as_mut().and_then(|t| t.render("motion"));
+                let mut pass = m
+                    .motion
+                    .things(encoder, &small.motion, &targets.depth, writes);
+                self.world
+                    .draw_motion(&mut pass, &self.main, s.land.amount > 0.0);
+                pass.set_bind_group(0, &self.main.group, &[]);
+                pass.set_bind_group(1, &scene.group, &[]);
+                let [stones, line, chunks] = &m.pipes;
+                if let Some((_, _, d)) = tiered.bits.as_ref().filter(|b| b.2.live[0]) {
+                    pass.set_pipeline(chunks);
+                    d.draw(&mut pass, 0);
+                }
+                if let Some(list) = moving_list.as_ref().filter(|_| stone) {
+                    scene.bind_meshes(&mut pass);
+                    scene.draw_depth(&mut pass, list, stones, stones);
+                }
+                // Lines write no depth: without stone behind them they would move like the sky.
+                if lines {
+                    pass.set_pipeline(line);
+                    scene.draw_lines(&mut pass, line_list.as_ref().unwrap_or(&main_list));
+                }
+            }
+            let frame = upscale::Frame {
+                color: &small.joined,
+                depth: &targets.depth,
+                motion: &small.motion,
+                output: &small.full,
+                render: size,
+                size: self.output,
+                jitter,
+                reset,
+            };
+            failed = upscaler.encode(device, queue, encoder, &frame).err();
+        }
         self.post
             .encode(encoder, &self.main, view, tier.new_look, &mut self.timer);
         if let Some(t) = &self.timer {
             t.end(encoder);
+        }
+        if let Some(why) = failed {
+            // This frame shows the last picture; the next one is drawn without it.
+            self.drop_upscaler(why);
         }
     }
 }

@@ -59,6 +59,8 @@ pub struct View {
     pub tan: [f32; 2],
     /// Mirrored in the floor (flips triangle winding).
     pub mirror: bool,
+    /// Moves the picture (clip space), for an upscaler.
+    pub jitter: [f32; 2],
 }
 
 impl View {
@@ -81,6 +83,7 @@ impl View {
             fwd,
             tan: [t * aspect, t],
             mirror: false,
+            jitter: [0.0; 2],
         }
     }
 
@@ -90,6 +93,7 @@ impl View {
             v[1] = -v[1];
         }
         self.mirror = !self.mirror;
+        self.jitter = [0.0; 2];
         self
     }
 
@@ -110,6 +114,7 @@ impl View {
             fwd,
             tan: [t, t],
             mirror: false,
+            jitter: [0.0; 2],
         }
     }
 
@@ -118,13 +123,29 @@ impl View {
         let (r, u, f) = (self.right, self.up, self.fwd);
         let (x, y) = (1.0 / self.tan[0], 1.0 / self.tan[1]);
         let e = self.eye;
-        std::array::from_fn(|c| {
+        let mut m = std::array::from_fn(|c| {
             if c < 3 {
                 [r[c] * x, u[c] * y, 0.0, f[c]]
             } else {
                 [-dot(r, e) * x, -dot(u, e) * y, NEAR, -dot(f, e)]
             }
-        })
+        });
+        if self.jitter != [0.0; 2] {
+            for c in &mut m {
+                c[0] += self.jitter[0] * c[3];
+                c[1] += self.jitter[1] * c[3];
+            }
+        }
+        m
+    }
+
+    /// The ray through the middle of the picture, 1 long along `fwd`: with a jitter it isn't quite `fwd`.
+    fn middle(&self) -> V3 {
+        if self.jitter == [0.0; 2] {
+            return self.fwd;
+        }
+        let [x, y] = [0, 1].map(|i| self.jitter[i] * self.tan[i]);
+        std::array::from_fn(|i| self.fwd[i] - self.right[i] * x - self.up[i] * y)
     }
 
     /// Clip → world: exact inverse of [`View::view_proj`].
@@ -135,7 +156,7 @@ impl View {
             with(self.right.map(|v| v * self.tan[0]), 0.0),
             with(self.up.map(|v| v * self.tan[1]), 0.0),
             [e[0] / NEAR, e[1] / NEAR, e[2] / NEAR, 1.0 / NEAR],
-            with(self.fwd, 0.0),
+            with(self.middle(), 0.0),
         ]
     }
 }
@@ -198,7 +219,7 @@ impl FrameUniform {
         u.eye = with(view.eye, s.time);
         u.cam_right = with(view.right, view.tan[0]);
         u.cam_up = with(view.up, view.tan[1]);
-        u.cam_fwd = with(view.fwd, f32::from(u8::from(view.mirror)));
+        u.cam_fwd = with(view.middle(), f32::from(u8::from(view.mirror)));
         u.size = [w, h, 1.0 / w, 1.0 / h];
         u.clock = [s.beat_phase, s.bar_phase, s.exposure, s.haze];
         u.colors = s.colors.map(|c| with(c, 0.0));
@@ -240,13 +261,23 @@ impl FrameUniform {
         let l = &s.land;
         u.land = [l.a as u32 as f32, l.b as u32 as f32, l.mix, l.amount];
         u.land2 = [l.height, l.travel, l.hue, l.glow];
-        u.land3 = [l.waves, l.wobble, 0.0, 0.0];
+        u.land3 = [l.waves, l.wobble, 1.0, 1.0];
         u.bands = [0, 4].map(|k| std::array::from_fn(|i| l.bands[k + i]));
         u.shocks = l.shocks.map(|x| [x.radius, x.level, x.width, x.hue]);
         u.voices = v
             .voices
             .map(|x| [x.level, x.onset, x.presence, x.brightness]);
         u
+    }
+}
+
+impl FrameUniform {
+    /// The picture will be upscaled; `ratio` = its size to the finished one's. Finer versions of the materials:
+    /// as fine as the full size deserves, and one step more, because the upscaler gathers detail over time.
+    /// Points and thin beams as thin as they would be there.
+    pub fn sharpen(&mut self, ratio: f32) {
+        self.land3[2] = 0.5 * ratio;
+        self.land3[3] = ratio;
     }
 }
 
@@ -367,7 +398,21 @@ mod tests {
         s.camera.yaw = 0.7;
         s.camera.pitch = -0.4;
         s.camera.roll = 0.2;
-        for v in [View::camera(&s, 1.5), View::camera(&s, 1.5).mirrored()] {
+        let moved = View {
+            jitter: [0.01, -0.02],
+            ..View::camera(&s, 1.5)
+        };
+        let still = View::camera(&s, 1.5);
+        let p = [
+            still.eye[0] + still.fwd[0],
+            still.eye[1] + still.fwd[1],
+            still.eye[2] + still.fwd[2],
+            1.0,
+        ];
+        let (a, b) = (mul(&still.view_proj(), p), mul(&moved.view_proj(), p));
+        assert!((b[0] / b[3] - a[0] / a[3] - 0.01).abs() < 1e-5);
+        assert!((b[1] / b[3] - a[1] / a[3] + 0.02).abs() < 1e-5);
+        for v in [still, still.mirrored(), moved] {
             let p = [
                 v.eye[0] + v.fwd[0] * 9.0 + v.up[0],
                 v.eye[1] + v.fwd[1] * 9.0 + v.up[1],
@@ -375,7 +420,10 @@ mod tests {
                 1.0,
             ];
             let c = mul(&v.view_proj(), p);
-            assert!(c[1] > 0.0 && c[0].abs() < 1e-3, "above the centre");
+            assert!(
+                c[1] > 0.0 && (c[0] / c[3] - v.jitter[0]).abs() < 1e-3,
+                "above the centre"
+            );
             assert!((c[2] / c[3] - NEAR / 9.0).abs() < 1e-5);
             let q = mul(&v.inv_view_proj(), c);
             for i in 0..3 {

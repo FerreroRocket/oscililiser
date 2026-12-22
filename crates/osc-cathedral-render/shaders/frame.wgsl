@@ -45,7 +45,8 @@ struct Frame {
     world3: vec4<f32>,    // treble, kick, snare, strike count
     land: vec4<f32>,      // shape, next, mix, amount (osc_core::cathedral::LandShow)
     land2: vec4<f32>,     // height, travel (s), hue (turns), glow
-    land3: vec4<f32>,     // the user's share of the hills' height, of the buildings' movement, 0, 0
+    land3: vec4<f32>,     // the user's share of the hills' height, of the buildings' movement, gradients of the materials x this,
+                          // a pixel of the finished picture in pixels of this one (< 1 when it is upscaled)
     bands: array<vec4<f32>, 2>, // the music, low to high
     shocks: array<vec4<f32>, 4>, // radius (m), level, width (m), hue
     voices: array<vec4<f32>, 7>, // level, onset, presence, brightness (order: osc_core::VoiceKind)

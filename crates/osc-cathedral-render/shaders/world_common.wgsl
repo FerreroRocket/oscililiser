@@ -180,6 +180,7 @@ fn px_per_m(w: f32) -> f32 {
     return F.size.y * 0.5 / (F.cam_up.w * max(w, 0.05));
 }
 
+// (`min_px` here and below: pixels of the finished picture.)
 // A glowing beam from a to b. `q` = across, along (both in sigmas), length in sigmas; all x w, and w, so that
 // they interpolate evenly on the screen.
 struct Beam {
@@ -225,7 +226,7 @@ fn beam(a0: vec3<f32>, b0: vec3<f32>, sigma: f32, min_px: f32, v: u32) -> Beam {
     let at_b = c.x > 0.0;
     let w = select(a.w, b.w, at_b);
     let want = sigma * px_per_m(w);
-    let s = max(want, min_px);
+    let s = max(want, min_px * F.land3.w);
     let d = pb - pa;
     let l = length(d);
     let dir = select(vec2<f32>(1.0, 0.0), d / max(l, 1e-4), l > 1e-3);
@@ -256,7 +257,7 @@ fn sprite(p: vec3<f32>, r: f32, min_px: f32, v: u32) -> Beam {
         return Beam(NOWHERE, vec4<f32>(9.0), 0.0);
     }
     let want = r * px_per_m(c.w);
-    let s = max(want, min_px);
+    let s = max(want, min_px * F.land3.w);
     let k = corner(v);
     c = vec4<f32>(c.xy + k * s / (F.size.xy * 0.5) * c.w, c.zw);
     return Beam(c, vec4<f32>(k, 0.0, 1.0), min(sq(want / s), 1.0));

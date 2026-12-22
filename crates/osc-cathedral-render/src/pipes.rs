@@ -1,6 +1,7 @@
 //! Pipelines of the church itself (stone, glass, lines, shadows, haze).
 
 use crate::frame::{DEPTH, HDR, shader};
+use crate::motion;
 use crate::scene::Scene;
 
 const GEOMETRY: &str = include_str!("../shaders/geometry.wgsl");
@@ -342,6 +343,41 @@ impl Builder {
             ),
             lines: self.make(device, &self.line_spec(samples, false)),
         }
+    }
+
+    /// Pipelines of the motion pass: stones, neon lines, flying chunks. `last` = layout of its group 3.
+    pub fn motion(
+        device: &wgpu::Device,
+        frame: &wgpu::BindGroupLayout,
+        scene: &wgpu::BindGroupLayout,
+        last: &wgpu::BindGroupLayout,
+    ) -> [wgpu::RenderPipeline; 3] {
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("church motion"),
+            bind_group_layouts: &[Some(frame), Some(scene), None, Some(last)],
+            immediate_size: 0,
+        });
+        let parts = [GEOMETRY, SKINS, STONE, LOOK_CLASSIC, DEBRIS];
+        let stone = motion::module(device, "stone motion", &parts, &["depth", "chunk"]);
+        let lines = motion::module(device, "line motion", &[GEOMETRY, LINES], &["line"]);
+        [
+            ("depth", &stone, &Scene::BUFFERS as &[_], true),
+            ("line", &lines, &Scene::LINE_BUFFERS, false),
+            ("chunk", &stone, &crate::debris::BUFFERS, false),
+        ]
+        .map(|(name, module, buffers, exact)| {
+            motion::pipeline(
+                device,
+                &motion::Pipe {
+                    name,
+                    module,
+                    layout: &layout,
+                    buffers,
+                    cull: false,
+                    exact,
+                },
+            )
+        })
     }
 
     /// Shadow maps and the mirrored view.

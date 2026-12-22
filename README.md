@@ -29,6 +29,7 @@ scanned materials, soft and contact shadows and lit haze. **Classic** is the 0.5
 | 1–6 | hold a world: night, nebula, koi, aurora, undercity, armada (again: let go) |
 | B · N · L | building whole / broken / auto · neon skeleton on / off / auto · strobe on / off |
 | F11 or F · F1 · H | fullscreen · control panel · print the keys |
+| U | NVIDIA DLSS on / off (RTX cards; also in the panel) |
 | G | new look / classic (0.5) look, until you quit |
 | F3 or P · [ ] · I | frames per second on / off · sync-out delay · debug line |
 
@@ -37,7 +38,10 @@ scanned materials, soft and contact shadows and lit haze. **Classic** is the 0.5
 
 ## Licence
 
-GPL-3.0, see [LICENSE](LICENSE).
+GPL-3.0, see [LICENSE](LICENSE), with [permission to combine it with NVIDIA's DLSS SDK](LICENSE-EXCEPTION).
+
+Windows releases with DLSS contain NVIDIA DLSS (`nvngx_dlss.dll`), which is NVIDIA's and under
+[NVIDIA's licence](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt), not the GPL. This repository holds none of it.
 
 The Cathedral's scanned materials are from [Poly Haven](https://polyhaven.com), CC0; see
 [the list and authors](crates/osc-cathedral-render/assets/materials/README.md).

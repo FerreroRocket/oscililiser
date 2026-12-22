@@ -86,7 +86,7 @@ fn vs_stars(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> S
     let h = seed(i, 4u);
     let flux = 0.07 + 0.55 * pow(h, 7.0) + 4.5 * pow(h, 160.0) * select(1.0, 0.3, in_band);
     // Sharp points: sized in pixels, a little larger on big screens.
-    let px = (0.52 + 0.55 * smoothstep(0.4, 4.0, flux)) * clamp(F.size.y / 1080.0, 1.0, 1.6);
+    let px = (0.52 + 0.55 * smoothstep(0.4, 4.0, flux)) * clamp(F.size.y / F.land3.w / 1080.0, 1.0, 1.6) * F.land3.w;
     let temp = seed(i, 5u);
     var c = mix(vec3<f32>(1.0, 0.72, 0.48), vec3<f32>(0.62, 0.78, 1.0), smoothstep(0.1, 0.75, temp));
     c = mix(c, vec3<f32>(1.0), 0.35);

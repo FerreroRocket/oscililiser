@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# NVIDIA DLSS in the Cathedral (needs the SDK to build, see crates/osc-dlss).
+dlss = ["osc-dlss/dlss"]
+
 [dependencies]
 osc-core.workspace = true
 osc-audio.workspace = true
@@ -20,6 +24,7 @@ osc-render.workspace = true
 osc-show.workspace = true
 osc-cathedral.workspace = true
 osc-cathedral-render.workspace = true
+osc-dlss.workspace = true
 anyhow.workspace = true
 cpal.workspace = true
 rtrb.workspace = true

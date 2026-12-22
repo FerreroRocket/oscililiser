@@ -528,7 +528,7 @@ fn grass(v: u32, i: u32, side: u32, cell: f32, blades: u32, size: f32) -> GrassV
     let up = height * t * (1.0 - 0.20 * min(dot(lean, lean), 1.5) * t);
     var p = root + vec3<f32>(bend.x, up, bend.y);
     let right = normalize(cross(away, vec3<f32>(0.0, 1.0, 0.0)));
-    let width = max(size * 0.0105 * (0.7 + 0.6 * k.y), 0.50 / px_per_m(max(c0.w, 0.5)));
+    let width = max(size * 0.0105 * (0.7 + 0.6 * k.y), 0.50 * F.land3.w / px_per_m(max(c0.w, 0.5)));
     var ww = width * array<f32, 4>(1.0, 0.85, 0.5, 0.0)[u32(row)];
     if flower > 0.5 {
         ww = width * mix(0.35, 0.6, far);
@@ -659,7 +659,7 @@ fn vs_lawn(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Gr
     let flip = select(-1.0, 1.0, dot(own_side, to_side) >= 0.0);
     let side_v = normalize(own_side * flip * 0.7 + to_side * 0.6);
     let wide = mix(0.0036, 0.0060, k.y) * (0.7 + 0.5 * long) * array<f32, 5>(0.75, 1.0, 0.85, 0.5, 0.0)[u32(row)];
-    p += side_v * across * max(wide, select(0.40, 0.0, row > 3.5) / px_per_m(max(length(away), 0.3)));
+    p += side_v * across * max(wide, select(0.40, 0.0, row > 3.5) * F.land3.w / px_per_m(max(length(away), 0.3)));
     let along = normalize(vec3<f32>(dir.x * sin(turn), cos(turn), dir.y * sin(turn)));
     var n = normalize(cross(side_v, along));
     n = normalize(n * select(-1.0, 1.0, dot(n, away) < 0.0) + side_v * across * 0.55);

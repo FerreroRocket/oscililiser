@@ -9,6 +9,7 @@ mod koi_mesh;
 mod ship_mesh;
 
 use crate::frame::{DEPTH, FrameBind, FrameLayout, HDR, shader};
+use crate::motion;
 use crate::timer::Timer;
 use bytemuck::{Pod, Zeroable};
 
@@ -85,6 +86,23 @@ enum Shape {
     KoiFins,
     KoiFarFins,
     Ship,
+}
+
+impl Shape {
+    fn buffers(self) -> &'static [Option<wgpu::VertexBufferLayout<'static>>] {
+        const MESH: [Option<wgpu::VertexBufferLayout<'static>>; 1] = [Some(
+            wgpu::VertexBufferLayout {
+                array_stride: size_of::<Vertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4],
+            },
+        )];
+        if matches!(self, Shape::Free(_) | Shape::Wedge) {
+            &[]
+        } else {
+            &MESH
+        }
+    }
 }
 
 /// One draw of the scene pass.
@@ -291,6 +309,21 @@ const ITEMS: &[Item] = &{
     ]
 };
 
+/// What moves by itself enough to matter to an upscaler.
+const MOVING: [&str; 9] = [
+    "koi",
+    "koi_far",
+    "land_live",
+    "bones",
+    "city",
+    "ships",
+    "ground",
+    "shards",
+    "islets",
+];
+/// Only while the land under them heaves: their own sway is within a pixel or two, and they have many blades.
+const RIDING: [&str; 3] = ["grass", "tufts", "lawn"];
+
 /// Size of the all-round map.
 const ENV: [u32; 2] = [512, 256];
 /// Edge of the noise volume.
@@ -334,6 +367,9 @@ pub struct World {
     env: wgpu::TextureView,
     tex_layout: wgpu::BindGroupLayout,
     clamp: wgpu::Sampler,
+    param_layout: wgpu::BindGroupLayout,
+    /// Pipelines of the motion pass, by item.
+    motion: Vec<(usize, wgpu::RenderPipeline)>,
     targets: Option<Targets>,
     detail: usize,
 }
@@ -481,11 +517,6 @@ fn scene_pipeline(
         dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
         operation: wgpu::BlendOperation::Add,
     };
-    let vertex_layout = [Some(wgpu::VertexBufferLayout {
-        array_stride: size_of::<Vertex>() as u64,
-        step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4],
-    })];
     let module = &look.modules[it.source];
     let constants = [("MSAA", f64::from(u8::from(samples > 1)))];
     let options = wgpu::PipelineCompilationOptions {
@@ -499,11 +530,7 @@ fn scene_pipeline(
             module,
             entry_point: Some(&format!("vs_{}", it.name)),
             compilation_options: options.clone(),
-            buffers: if matches!(it.shape, Shape::Free(_) | Shape::Wedge) {
-                &[]
-            } else {
-                &vertex_layout
-            },
+            buffers: it.shape.buffers(),
         },
         primitive: wgpu::PrimitiveState::default(),
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -860,8 +887,83 @@ impl World {
             env: sky_texture(device, "world around", ENV),
             tex_layout,
             clamp,
+            param_layout,
+            motion: Vec::new(),
             targets: None,
             detail: 2,
+        }
+    }
+
+    /// Compile what [`World::draw_motion`] needs. `last` = layout of group 3.
+    pub fn build_motion(
+        &mut self,
+        device: &wgpu::Device,
+        frame: &wgpu::BindGroupLayout,
+        last: &wgpu::BindGroupLayout,
+    ) {
+        if !self.motion.is_empty() {
+            return;
+        }
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("world motion"),
+            bind_group_layouts: &[
+                Some(frame),
+                Some(&self.param_layout),
+                Some(&self.tex_layout),
+                Some(last),
+            ],
+            immediate_size: 0,
+        });
+        for (k, (label, src)) in SOURCES.iter().enumerate() {
+            let names: Vec<_> = ITEMS
+                .iter()
+                .filter(|it| it.source == k)
+                .filter(|it| MOVING.contains(&it.name) || RIDING.contains(&it.name))
+                .map(|it| it.name)
+                .collect();
+            if names.is_empty() {
+                continue;
+            }
+            let module = motion::module(device, label, &[COMMON, REACT, src], &names);
+            for (i, it) in ITEMS.iter().enumerate() {
+                if it.source == k && names.contains(&it.name) {
+                    let pipe = motion::Pipe {
+                        name: it.name,
+                        module: &module,
+                        layout: &layout,
+                        buffers: it.shape.buffers(),
+                        cull: false,
+                        exact: false,
+                    };
+                    self.motion.push((i, motion::pipeline(device, &pipe)));
+                }
+            }
+        }
+    }
+
+    /// Draw what moves by itself into the motion pass. `heaving` = the land does.
+    pub fn draw_motion(&self, pass: &mut wgpu::RenderPass<'_>, frame: &FrameBind, heaving: bool) {
+        let Some(targets) = &self.targets else { return };
+        pass.set_bind_group(0, &frame.group, &[]);
+        pass.set_bind_group(1, &self.params[self.detail], &[]);
+        pass.set_bind_group(2, &targets.group, &[]);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        for (i, pipeline) in &self.motion {
+            if !heaving && RIDING.contains(&ITEMS[*i].name) {
+                continue;
+            }
+            pass.set_pipeline(pipeline);
+            self.draw_item(pass, *i);
+        }
+    }
+
+    fn draw_item(&self, pass: &mut wgpu::RenderPass<'_>, i: usize) {
+        let at = (i + SKY_ROWS) as u64 * 20;
+        if matches!(ITEMS[i].shape, Shape::Free(_)) {
+            pass.draw_indirect(&self.args, at);
+        } else {
+            pass.draw_indexed_indirect(&self.args, at);
         }
     }
 
@@ -987,14 +1089,9 @@ impl World {
         pass.set_bind_group(2, &targets.group, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        for (i, (it, p)) in ITEMS.iter().zip(pipelines).enumerate() {
+        for (i, p) in pipelines.iter().enumerate() {
             pass.set_pipeline(p);
-            let at = (i + SKY_ROWS) as u64 * 20;
-            if matches!(it.shape, Shape::Free(_)) {
-                pass.draw_indirect(&self.args, at);
-            } else {
-                pass.draw_indexed_indirect(&self.args, at);
-            }
+            self.draw_item(pass, i);
         }
     }
 }

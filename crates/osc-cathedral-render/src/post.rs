@@ -105,7 +105,8 @@ pub fn sampled_target(
     make_target(device, label, size, format, samples, sampled)
 }
 
-fn make_target(
+/// The same with `sampled` for more usages.
+pub fn make_target(
     device: &wgpu::Device,
     label: &str,
     size: [u32; 2],
@@ -142,6 +143,7 @@ struct Sized {
     out: wgpu::BindGroup,
     guard: wgpu::BindGroup,
     internal: [u32; 2],
+    joined: bool,
 }
 
 /// The post chain.
@@ -151,8 +153,9 @@ pub struct Post {
     first: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
-    tone: wgpu::RenderPipeline,
-    film: wgpu::RenderPipeline,
+    /// By look (classic, new), then the same for a scene that has its haze.
+    tone: [wgpu::RenderPipeline; 4],
+    join: wgpu::RenderPipeline,
     out: wgpu::RenderPipeline,
     measure: wgpu::ComputePipeline,
     decide: wgpu::ComputePipeline,
@@ -274,16 +277,18 @@ impl Post {
             first: pipe(&plain, "fs_first", HDR, None),
             down: pipe(&plain, "fs_down", HDR, None),
             up: pipe(&plain, "fs_up", HDR, Some(add)),
-            tone: pipe(&plain, "fs_tone", TONE, None),
-            film: fullscreen_pipeline(
-                device,
-                &plain,
-                &module,
-                ("vs_uv", "fs_tone"),
-                TONE,
-                None,
-                &[("FILM", 1.0)],
-            ),
+            tone: [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(film, joined)| {
+                fullscreen_pipeline(
+                    device,
+                    &plain,
+                    &module,
+                    ("vs_uv", "fs_tone"),
+                    TONE,
+                    None,
+                    &[("FILM", film), ("JOINED", joined)],
+                )
+            }),
+            join: pipe(&plain, "fs_join", HDR, None),
             out: pipe(&final_, "fs_out", format, None),
             measure: compute("measure"),
             decide: compute("decide"),
@@ -318,13 +323,68 @@ impl Post {
         }
     }
 
-    /// Rebuild for a scene of `size` pixels in `hdr` with its `haze`.
+    fn group(&self, device: &wgpu::Device, [a, b, c]: [&wgpu::TextureView; 3]) -> wgpu::BindGroup {
+        let view = |binding, v| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(v),
+        };
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("post"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                view(2, a),
+                view(3, b),
+                view(4, c),
+            ],
+        })
+    }
+
+    /// What [`Post::join`] reads.
+    pub fn join_group(
+        &self,
+        device: &wgpu::Device,
+        scene: &wgpu::TextureView,
+        haze: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        self.group(device, [scene, haze, &self.black])
+    }
+
+    /// Put the haze over the scene, into `to` (for an upscaler).
+    pub fn join(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &FrameBind,
+        group: &wgpu::BindGroup,
+        to: &wgpu::TextureView,
+        timer: &mut Option<Timer>,
+    ) {
+        let mut p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("join"),
+            color_attachments: &[attach(to, wgpu::LoadOp::Clear(wgpu::Color::BLACK))],
+            timestamp_writes: timer.as_mut().and_then(|t| t.render("join")),
+            ..Default::default()
+        });
+        p.set_pipeline(&self.join);
+        p.set_bind_group(0, &frame.group, &[]);
+        p.set_bind_group(1, group, &[]);
+        p.draw(0..3, 0..1);
+    }
+
+    /// Rebuild for a scene of `size` pixels in `hdr` with its `haze` (`None` = it is in there already).
     pub fn resize(
         &mut self,
         device: &wgpu::Device,
         size: [u32; 2],
         hdr: &wgpu::TextureView,
-        haze: &wgpu::TextureView,
+        haze: Option<&wgpu::TextureView>,
     ) {
         let mut s = size;
         let mut bloom = Vec::new();
@@ -333,34 +393,7 @@ impl Post {
             bloom.push(target(device, "bloom", s, HDR, 1));
         }
         let tone = target(device, "tone", size, TONE, 1);
-        let group = |a, b, c| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("post"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self.uniform.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(a),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::TextureView(b),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: wgpu::BindingResource::TextureView(c),
-                    },
-                ],
-            })
-        };
+        let group = |a, b, c| self.group(device, [a, b, c]);
         let k = &self.black;
         let down = (0..BLOOM_MIPS)
             .map(|i| group(if i == 0 { hdr } else { &bloom[i - 1] }, k, k))
@@ -369,7 +402,8 @@ impl Post {
         self.sized = Some(Sized {
             down,
             up,
-            compose: group(hdr, haze, &bloom[0]),
+            compose: group(hdr, haze.unwrap_or(k), &bloom[0]),
+            joined: haze.is_none(),
             out: group(&tone, k, k),
             guard: device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("guard"),
@@ -460,8 +494,8 @@ impl Post {
         for i in (0..BLOOM_MIPS - 1).rev() {
             pass("bloom", &z.bloom[i], wgpu::LoadOp::Load, &self.up, &z.up[i]);
         }
-        let tone = if film { &self.film } else { &self.tone };
-        pass("tone", &z.tone, clear, tone, &z.compose);
+        let kind = usize::from(film) + 2 * usize::from(z.joined);
+        pass("tone", &z.tone, clear, &self.tone[kind], &z.compose);
         {
             let mut p = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("guard"),

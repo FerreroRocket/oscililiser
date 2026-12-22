@@ -118,6 +118,10 @@ pub struct CathedralArgs {
     /// Turn reactive environments on (`cathedral.reactive_world`).
     #[arg(long)]
     reactive: bool,
+    /// Draw this share of each edge (0.33..1) and rebuild the full size over time, with a plain stand-in for
+    /// DLSS that gets the same inputs. It gathers during `--history`.
+    #[arg(long)]
+    upscale: Option<f32>,
     /// Also write the show's state, one row per output frame.
     #[arg(long)]
     state_csv: Option<PathBuf>,
@@ -373,6 +377,12 @@ pub fn run(args: CathedralArgs, mut config: Config) -> Result<()> {
     let mut off = Offscreen::new(args.width, args.height, &model, config.cathedral.quality)
         .map_err(|e| anyhow!("can't start the renderer: {e}"))?;
     off.renderer().set_look(config.cathedral.look);
+    if let Some(share) = args.upscale {
+        off.renderer().set_upscaled_share(share);
+        off.renderer().set_upscaler(Some(Box::new(
+            osc_cathedral_render::rebuild::Rebuild::default(),
+        )));
+    }
     let mut conductor = Conductor::new(&config);
     let mut controls = conductor.controls();
     controls.world = args.world;

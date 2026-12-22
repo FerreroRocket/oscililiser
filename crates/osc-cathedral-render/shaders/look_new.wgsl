@@ -113,6 +113,7 @@ fn wrapped(at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, n: vec3<f32>, layer: i32
     w /= w.x + w.y + w.z;
     var o = Tex(vec3<f32>(0.0), vec4<f32>(0.0), vec3<f32>(0.0));
     var all = 0.0;
+    let fine = F.land3.z;
     for (var a = 0; a < 3; a++) {
         if w[a] < 0.06 { continue; }
         // Seen along x: z across, y up; along y: x, z; along z: x, y.
@@ -121,8 +122,8 @@ fn wrapped(at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, n: vec3<f32>, layer: i32
         var gy = dy.zy;
         if a == 1 { uv = at.xz; gx = dx.xz; gy = dy.xz; }
         if a == 2 { uv = at.xy; gx = dx.xy; gy = dy.xy; }
-        let c = textureSampleGrad(skin_tex, skin_samp, uv, layer, gx, gy).rgb;
-        let m = textureSampleGrad(form_tex, skin_samp, uv, layer, gx, gy);
+        let c = textureSampleGrad(skin_tex, skin_samp, uv, layer, gx * fine, gy * fine).rgb;
+        let m = textureSampleGrad(form_tex, skin_samp, uv, layer, gx * fine, gy * fine);
         let t = m.xy * 2.0 - 1.0;
         o.skin += c * w[a];
         o.form += vec4<f32>(m.zw, 0.0, 0.0) * w[a];

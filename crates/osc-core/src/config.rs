@@ -114,7 +114,10 @@ pub struct CathedralConfig {
     /// Render quality.
     pub quality: ShowQuality,
     /// Lower the resolution by itself to hold this frame rate. 0 = never: always the window's own.
+    /// With `dlss` on it picks how small the picture is drawn; 0 = two thirds of the size.
     pub target_fps: f32,
+    /// NVIDIA DLSS: draw fewer pixels and rebuild the full size (needs an RTX card).
+    pub dlss: bool,
     /// Start fullscreen.
     pub fullscreen: bool,
     /// Vertical field of view. Degrees, 50..100.
@@ -153,6 +156,7 @@ impl Default for CathedralConfig {
             alcove_colors: Vec::new(),
             quality: ShowQuality::Auto,
             target_fps: 0.0,
+            dlss: false,
             fullscreen: false,
             fov_deg: 72.0,
             mouse_sensitivity: 1.0,

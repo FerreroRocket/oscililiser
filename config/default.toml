@@ -672,7 +672,8 @@ land_waves = 1.0               # reactive worlds: how high mountains, hills and 
 building_wobble = 1.0          # reactive worlds: how far the Undercity's buildings pump, lean and shift, 0..2 (0 = they stand still)
 alcove_colors = []             # one "#rrggbb" per alcove lamp (36); "" = the theme's colour
 quality = "auto"               # auto | low | medium | high
-target_fps = 0.0               # 0 = always the full resolution of the window; else lower it (softer) to hold this frame rate
+target_fps = 0.0               # 0 = always the full resolution of the window; else lower it (softer) to hold this frame rate. With dlss on: how small the picture is drawn (0 = two thirds of the size)
+dlss = false                   # NVIDIA DLSS: draw fewer pixels and rebuild the full size; needs an RTX card (U while running)
 fullscreen = false             # start fullscreen
 fov_deg = 72.0                 # vertical field of view, degrees, 50..100
 mouse_sensitivity = 1.0        # mouse look speed, 0.1..5

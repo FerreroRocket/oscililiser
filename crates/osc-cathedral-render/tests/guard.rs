@@ -3,6 +3,8 @@
 use osc_cathedral::Model;
 use osc_cathedral::model::{Module, Piece, Vertex, material};
 use osc_cathedral_render::offscreen::Offscreen;
+use osc_cathedral_render::rebuild::Rebuild;
+use osc_cathedral_render::upscale::{Frame, Upscaler};
 use osc_core::VoiceFrame;
 use osc_core::cathedral::{
     CathedralState, KeyLight, LandShape, LandShock, LandShow, NUM_ZONES, Skin, SkinMix, World,
@@ -61,6 +63,45 @@ fn wall() -> Model {
 }
 
 const LOOKS: [CathedralLook; 2] = [CathedralLook::Classic, CathedralLook::New];
+
+/// With and without an upscaler (the stand-in for DLSS).
+const CASES: [(CathedralLook, bool); 4] = [
+    (CathedralLook::Classic, false),
+    (CathedralLook::New, false),
+    (CathedralLook::Classic, true),
+    (CathedralLook::New, true),
+];
+
+fn rebuild() -> Box<dyn Upscaler> {
+    Box::new(Rebuild::default())
+}
+
+/// Works for a while.
+struct Failing(Rebuild, u32);
+
+impl Upscaler for Failing {
+    fn name(&self) -> &'static str {
+        "failing"
+    }
+    fn ready(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: [u32; 2],
+    ) -> Result<([u32; 2], [u32; 2]), String> {
+        self.0.ready(device, queue, size)
+    }
+    fn encode(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame<'_>,
+    ) -> Result<(), String> {
+        self.1 = self.1.checked_sub(1).ok_or("broken")?;
+        self.0.encode(device, queue, encoder, frame)
+    }
+}
 
 fn open(look: CathedralLook) -> Option<Offscreen> {
     match Offscreen::new(W, H, &wall(), ShowQuality::Low) {
@@ -180,8 +221,9 @@ fn play(gpu: &mut Offscreen, frames: u32, bright: impl Fn(u32) -> bool) -> f32 {
 
 #[test]
 fn a_blinding_reveal_rises_slowly() {
-    for look in LOOKS {
+    for (look, up) in [CASES[0], CASES[1], CASES[2]] {
         let Some(mut gpu) = open(look) else { return };
+        gpu.renderer().set_upscaler(up.then(rebuild));
         let best = play(&mut gpu, 150, |f| f > 3);
         assert!(best > 0.3, "it must still get bright in the end: {best}");
     }
@@ -189,8 +231,9 @@ fn a_blinding_reveal_rises_slowly() {
 
 #[test]
 fn alternating_at_10_hz_never_flashes() {
-    for look in LOOKS {
+    for (look, up) in [CASES[0], CASES[1], CASES[3]] {
         let Some(mut gpu) = open(look) else { return };
+        gpu.renderer().set_upscaler(up.then(rebuild));
         // The first frame passes, so start in the dark.
         let best = play(&mut gpu, 90, |f| f > 2 && f % 6 < 3);
         assert!(best < 0.06, "flashes must stay faint: {best}");
@@ -199,8 +242,9 @@ fn alternating_at_10_hz_never_flashes() {
 
 #[test]
 fn resizing_or_changing_the_tier_does_not_reset_it() {
-    for look in LOOKS {
+    for (look, up) in CASES {
         let Some(mut gpu) = open(look) else { return };
+        gpu.renderer().set_upscaler(up.then(rebuild));
         let voices = VoiceFrame::default();
         let dark = tiles(&gpu.frame(&state(false, 0.0), &voices));
         assert!(dark.iter().all(|&v| v < 0.01));
@@ -213,8 +257,9 @@ fn resizing_or_changing_the_tier_does_not_reset_it() {
 
 #[test]
 fn the_strobe_passes_and_is_not_remembered() {
-    for look in LOOKS {
+    for (look, up) in CASES {
         let Some(mut gpu) = open(look) else { return };
+        gpu.renderer().set_upscaler(up.then(rebuild));
         let voices = VoiceFrame::default();
         gpu.frame(&state(false, 0.0), &voices);
         let mut s = state(false, 1.0 / 60.0);
@@ -285,5 +330,60 @@ fn toggling_reactive_worlds_in_every_world_never_flashes() {
             }
             last = Some(now);
         }
+    }
+}
+
+#[test]
+fn switching_the_upscaler_does_not_reset_it() {
+    for look in LOOKS {
+        let Some(mut gpu) = open(look) else { return };
+        let voices = VoiceFrame::default();
+        gpu.frame(&state(false, 0.0), &voices);
+        for f in 1..6 {
+            gpu.renderer().set_upscaler((f % 2 == 1).then(rebuild));
+            let now = tiles(&gpu.frame(&state(true, f as f32 / 60.0), &voices));
+            let most = f as f32 * 0.3 / 60.0 + SLACK;
+            let fast = now.iter().filter(|&&v| v > most).count();
+            assert!(fast < 4, "{fast}");
+        }
+    }
+}
+
+#[test]
+fn a_failing_upscaler_gives_way() {
+    let Some(mut gpu) = open(CathedralLook::New) else {
+        return;
+    };
+    let voices = VoiceFrame::default();
+    let failing = Failing(Rebuild::default(), 20);
+    gpu.renderer().set_upscaler(Some(Box::new(failing)));
+    let mut last = 0.0;
+    for f in 0..40 {
+        let mut s = state(true, f as f32 / 60.0);
+        s.max_rise = 1000.0;
+        let now = tiles(&gpu.frame(&s, &voices)).iter().sum::<f32>() / 16.0;
+        if f > 2 {
+            assert!((now - last).abs() < 0.12, "frame {f}: {last} to {now}");
+        }
+        last = now;
+    }
+    assert!(last > 0.2);
+    assert_eq!(gpu.renderer().upscaling(), None);
+    assert_eq!(
+        gpu.renderer().take_upscale_error().as_deref(),
+        Some("broken")
+    );
+    assert_eq!(gpu.renderer().take_upscale_error(), None);
+}
+
+#[test]
+fn no_exposure_is_black() {
+    // How new graphics start in the middle of the show.
+    for look in LOOKS {
+        let Some(mut gpu) = open(look) else { return };
+        let mut s = state(true, 0.0);
+        s.exposure = 0.0;
+        let now = tiles(&gpu.frame(&s, &VoiceFrame::default()));
+        assert!(now.iter().all(|&v| v < 0.01), "{now:?}");
     }
 }

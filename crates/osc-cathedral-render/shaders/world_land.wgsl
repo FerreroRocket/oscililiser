@@ -405,7 +405,7 @@ fn vs_sparks(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> 
         light = pow(unit(sin(go * (0.6 + 1.4 * h.x) + h.y * TAU + 0.02 * p.x)), 8.0) * (0.5 + 1.3 * note) * (0.4 + h.z);
         light *= dot(w, vec4<f32>(1.0, 0.8, 0.7, 0.15));
     }
-    let s = sprite(p, r, 1.15 * clamp(F.size.y / 1080.0, 1.0, 1.6), v);
+    let s = sprite(p, r, 1.15 * clamp(F.size.y / F.land3.w / 1080.0, 1.0, 1.6), v);
     // Smaller than a pixel: dimmer, but these are points of light, so not by its whole area.
     let c = mix(land_color(0.33 * tone(xz) + 0.25 * h.z), vec3<f32>(1.0), select(0.55, 0.15, flying));
     let fade = exp(-distance(p, F.eye.xyz) / 700.0);

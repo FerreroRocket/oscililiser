@@ -20,7 +20,9 @@ Updated 2026-12-22: v0.7.0 (reactive worlds) is released from the Phase 16/17 br
 - **Phase 17** (reactive environments: the land and skies outside the Cathedral change shape and colour and dance) is built on the same
   branch, off by default, released as v0.7.0: `docs/history/PHASE17.md`. The first preview ran at about 90 fps on the user's PC; open: the fps
   with the clouds that came after it.
-- **Licence:** GPL-3.0 (the user's choice). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
+- **Phase 18** (NVIDIA DLSS upscaling for the Cathedral, off by default) is built on the same branch, **not released**:
+  `docs/history/PHASE18.md`. It has never run on an NVIDIA card; the user has to try it. A release needs their go-ahead.
+- **Licence:** GPL-3.0 (the user's choice), with a permission to combine it with NVIDIA's SDK (`LICENSE-EXCEPTION`). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
 - **Version:** root `Cargo.toml` is at 0.7.0. Bump it for the next release.
 
@@ -41,7 +43,7 @@ Around that:
 - **Twinkly tree** (`[tree]`, off by default; a personal extra): `osc-app/src/tree.rs` streams the show to Twinkly lights over
   the LAN, and `osc-show/src/tree.rs` maps `SceneParams` to LED colours. Tested against a fake device only.
 
-Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `docs/history/` (PHASE16.md is the latest).
+Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `docs/history/` (PHASE18.md is the latest).
 
 ## Open issues and ideas (none in progress)
 - **Phase 15 (docs/history/PHASE15.md):**

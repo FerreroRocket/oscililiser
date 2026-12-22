@@ -22,6 +22,8 @@ pub enum Pick {
     Floor,
     /// Shadow casters, simplified.
     Casters,
+    /// Only what moved since the last frame (see [`Scene::remember`]).
+    Moving,
 }
 
 /// One instanced draw.
@@ -84,6 +86,8 @@ pub struct Scene {
     indices: wgpu::Buffer,
     instances: wgpu::Buffer,
     pose_buf: wgpu::Buffer,
+    last_buf: wgpu::Buffer,
+    last: Option<Vec<Pose>>,
     uniform: wgpu::Buffer,
     /// Set as group 1.
     pub group: wgpu::BindGroup,
@@ -207,16 +211,17 @@ impl Scene {
         );
         let piece_buf = init("stones", bytemuck::cast_slice(&pieces), storage);
         let pose_buf = init("poses", bytemuck::cast_slice(&poses), storage);
+        let last_buf = init("last poses", bytemuck::cast_slice(&poses), storage);
         let seg_buf = init("neon segments", bytemuck::cast_slice(&model.segs), storage);
         let uniform = init(
             "scene uniform",
             bytemuck::bytes_of(&SceneUniform::default()),
             wgpu::BufferUsages::UNIFORM,
         );
-        // Main, lines, ghost, mirror and two shadow views, each perhaps with a copy sorted for depth.
+        // Main, lines, ghost, mirror, what moves and two shadow views, each perhaps with a copy sorted for depth.
         let instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("visible stones"),
-            size: (model.pieces.len().max(1) * 4 * 12) as u64,
+            size: (model.pieces.len().max(1) * 4 * 14) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -290,10 +295,25 @@ impl Scene {
             indices: index_buf,
             instances,
             pose_buf,
+            last_buf,
+            last: None,
             uniform,
             group,
             layout,
             list: Vec::new(),
+        }
+    }
+
+    /// The poses of the last frame, for its motion.
+    pub fn last_poses(&self) -> &wgpu::Buffer {
+        &self.last_buf
+    }
+
+    /// Before [`Scene::update`], when the motion matters: keep the poses.
+    pub fn remember(&mut self, queue: &wgpu::Queue) {
+        let old = self.last.replace(self.poses.clone());
+        if old.as_ref() != self.last.as_ref() {
+            queue.write_buffer(&self.last_buf, 0, bytemuck::cast_slice(&self.poses));
         }
     }
 
@@ -374,7 +394,7 @@ impl Scene {
         let tiny = match pick {
             Pick::Casters => 0.012,
             Pick::AboveFloor => 0.016,
-            Pick::All | Pick::Floor => 0.0,
+            Pick::All | Pick::Floor | Pick::Moving => 0.0,
         };
         let mut out = DrawList::default();
         let mut far = Vec::new();
@@ -391,6 +411,10 @@ impl Scene {
                     Pick::All | Pick::Casters => true,
                     Pick::AboveFloor => !floor,
                     Pick::Floor => floor,
+                    Pick::Moving => {
+                        let last = self.last.as_ref();
+                        last.is_some_and(|l| l[at] != self.poses[at])
+                    }
                 };
                 let pose = &self.poses[at];
                 if !wanted || pose.shrink < 1e-3 {

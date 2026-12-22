@@ -19,6 +19,8 @@ pub const COLORS: &str = "cathedral.alcove_colors";
 pub const WORLDS: &str = "cathedral.worlds";
 /// Settings key of the reactive environments.
 pub const REACTIVE: &str = "cathedral.reactive_world";
+/// NVIDIA DLSS upscaling.
+pub const DLSS: &str = "cathedral.dlss";
 
 /// Text size of the compact rows.
 const SZ: f32 = 17.0;
@@ -395,7 +397,7 @@ fn keys(ui: &mut Ui, rect: Rect) {
 }
 
 pub const KEY_HELP: [&str; 2] = [
-    "CLICK look · ESC release/quit · WASD walk · SPACE up · CTRL/C down · SHIFT run · V fly · G look",
+    "CLICK look · ESC release/quit · WASD walk · SPACE up · CTRL/C down · SHIFT run · V fly · G look · U DLSS",
     "T tour · 1-6 world · B break · N skeleton · L strobe · R reactive · F11 full screen · F1 panel · F3 fps · H help",
 ];
 
@@ -889,20 +891,36 @@ fn show_settings(panel: &mut Panel, ui: &mut Ui) {
 }
 
 fn view_settings(panel: &mut Panel, ui: &mut Ui) {
-    ui.spacing_mut().item_spacing.y = 1.0;
+    // No gap between rows: the box is full at the smallest window.
+    ui.spacing_mut().item_spacing.y = 0.0;
     for s in VIEW_SLIDERS {
         slider(panel, ui, s);
     }
+    // Right under AUTO-SCALE TO, the last slider: the two work together. Full screen shares the row, so
+    // that the box still fits the smallest window.
+    ui.horizontal(|ui| {
+        let mut dlss = panel.settings.bool_at(DLSS);
+        if crt_check(ui, &mut dlss, "DLSS")
+            .on_hover_text(format!(
+                "Needs an NVIDIA RTX card. Draws fewer pixels and rebuilds the full size; AUTO-SCALE TO picks how many.\n{DLSS}"
+            ))
+            .changed()
+        {
+            let r = panel.apply(DLSS, Value::Boolean(dlss));
+            err(panel, r);
+        }
+        ui.add_space(16.0);
+        let mut full = panel.settings.bool_at("cathedral.fullscreen");
+        if crt_check(ui, &mut full, "Start in full screen")
+            .on_hover_text("cathedral.fullscreen (F11 toggles it while running)")
+            .changed()
+        {
+            let r = panel.apply("cathedral.fullscreen", Value::Boolean(full));
+            err(panel, r);
+        }
+    });
     combo(panel, ui, "LOOK", "cathedral.look", &LOOKS);
     combo(panel, ui, "QUALITY", "cathedral.quality", &QUALITIES);
-    let mut full = panel.settings.bool_at("cathedral.fullscreen");
-    if crt_check(ui, &mut full, "Start in full screen")
-        .on_hover_text("cathedral.fullscreen (F11 toggles it while running)")
-        .changed()
-    {
-        let r = panel.apply("cathedral.fullscreen", Value::Boolean(full));
-        err(panel, r);
-    }
 }
 
 #[cfg(test)]
@@ -1006,6 +1024,9 @@ mod tests {
         assert!(p.settings.setting(COLORS).is_some());
         q.apply(REACTIVE, Value::Boolean(true)).unwrap();
         assert!(q.settings.bool_at(REACTIVE));
+        assert!(!q.settings.bool_at(DLSS), "off by default");
+        q.apply(DLSS, Value::Boolean(true)).unwrap();
+        assert!(q.settings.bool_at(DLSS));
     }
 
     #[test]

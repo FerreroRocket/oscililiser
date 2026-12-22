@@ -32,18 +32,44 @@ jobs:
           }
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "version=$($tag.TrimStart('v'))" >> $env:GITHUB_OUTPUT
+      # The DLSS SDK (NVIDIA's licence; not in this repository) and the Vulkan headers it is bound against.
+      - name: DLSS SDK and Vulkan headers
+        shell: pwsh
+        run: |
+          $dlss = Join-Path $env:RUNNER_TEMP "DLSS"
+          # Only what is used: the whole of it is over a gigabyte.
+          git clone --depth 1 --filter=blob:none --sparse --branch v310.9.1 https://github.com/NVIDIA/DLSS $dlss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $dlss sparse-checkout set include lib/Windows_x86_64/x64 lib/Windows_x86_64/rel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $head = git -C $dlss rev-parse HEAD
+          if ($head -ne "374959484e79a640feaba44c93ac8cfb0a03f5b5") { throw "DLSS v310.9.1 is $head, not the commit expected" }
+          $headers = Join-Path $env:RUNNER_TEMP "Vulkan-Headers"
+          git clone --depth 1 --branch v1.4.309 https://github.com/KhronosGroup/Vulkan-Headers $headers
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sdk = Join-Path $env:RUNNER_TEMP "VulkanSDK"
+          New-Item -ItemType Directory -Force -Path "$sdk/Include" | Out-Null
+          Copy-Item -Recurse "$headers/include/*" "$sdk/Include"
+          if (-not (Test-Path "$sdk/Include/vulkan/vulkan.h")) { throw "no vulkan.h" }
+          "DLSS_SDK=$dlss" >> $env:GITHUB_ENV
+          "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
       - name: Build
-        run: cargo build --release -p osc-app
+        run: cargo build --release -p osc-app --features dlss
       - name: Stage files
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $d = "dist/oscililiser"
           New-Item -ItemType Directory -Force -Path "$d/licenses" | Out-Null
           Copy-Item target/release/osc-app.exe "$d/oscililiser.exe"
           Copy-Item packaging/README.txt "$d/README.txt"
           Copy-Item LICENSE "$d/licenses/oscililiser-LICENSE.txt"
+          Copy-Item LICENSE-EXCEPTION "$d/licenses/oscililiser-LICENSE-EXCEPTION.txt"
           Copy-Item crates/osc-panel/assets/VT323-OFL.txt "$d/licenses/VT323-OFL.txt"
           Copy-Item config/default.toml "$d/default-settings-reference.toml"
+          Copy-Item "$env:DLSS_SDK/lib/Windows_x86_64/rel/nvngx_dlss.dll" "$d/nvngx_dlss.dll"
+          Copy-Item "$env:DLSS_SDK/LICENSE.txt" "$d/licenses/NVIDIA-RTX-SDKs-LICENSE.txt"
+          Copy-Item packaging/NVIDIA-DLSS-NOTICES.txt "$d/licenses/NVIDIA-DLSS-NOTICES.txt"
       - name: Portable zip
         shell: pwsh
         run: Compress-Archive -Path dist/oscililiser/* -DestinationPath "dist/oscililiser-${{ steps.v.outputs.version }}-portable.zip"

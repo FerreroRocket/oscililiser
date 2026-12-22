@@ -21,6 +21,7 @@ TOML config (serde) hot-reloaded with notify.
 - osc-render: wgpu: phosphor, bloom, CRT, stage.rs (volumetric), vector.rs.
 - osc-cathedral: PURE, the Cathedral (Phase 16): ground plan, procedural church, Conductor (music → CathedralState), walker.
 - osc-cathedral-render: wgpu: draws a CathedralState (church and the worlds outside).
+- osc-dlss: NVIDIA DLSS as the Cathedral's upscaler (cargo feature `dlss`; needs NVIDIA's SDK, which is never committed).
 - osc-settings: layered settings.
 - osc-panel: egui control panel.
 - osc-app: binary (panel launcher, visualiser, Cathedral).
@@ -38,7 +39,7 @@ TOML config (serde) hot-reloaded with notify.
 - `osc-lab render <track> --at t --out f.png`, or `--clip a..b --out c.mp4`, with `[--style stage|hybrid|scope|classic|oscilliscape]
   [--quality low|medium|high] [--edge]`. Without a GPU, set `WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless`.
 - `osc-lab cathedral <track|annotation.toml> --at t --out f.png`, or `--clip a..b --out c.mp4`, with
-  `[--view walk|tour|"x,y,z,yaw,pitch"] [--look new|classic] [--theme ..] [--world ..] [--whole|--broken] [--skeleton] [--reactive] [--state-csv f]`;
+  `[--view walk|tour|"x,y,z,yaw,pitch"] [--look new|classic] [--theme ..] [--world ..] [--whole|--broken] [--skeleton] [--reactive] [--upscale 0.667] [--state-csv f]`;
   `osc-lab cathedral-song --out song.wav` writes a synthesised drum & bass track to try it with.
 - `cargo run -p osc-app --release` opens the panel (Windows), which runs the visualiser as a child. Flags: `--visualise`,
   `--cathedral`, `--edge`, `--fullscreen`, `--windowed`, `--sync-out`, `--settings <file>`, `--list-devices`.

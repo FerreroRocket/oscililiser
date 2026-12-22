@@ -92,15 +92,13 @@ fn film(c: vec3<f32>) -> vec3<f32> {
     return clamp(o * mix(vec3<f32>(0.97, 1.0, 1.05), vec3<f32>(1.02, 1.0, 0.97), smoothstep(0.02, 0.5, l)), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-// a = scene, b = haze (half size, a = distance), c = bloom.
-@fragment
-fn fs_tone(i: Uv) -> @location(0) vec4<f32> {
-    let px = vec2<i32>(i.clip.xy);
+// The scene (a) seen through its haze (b: half size, a = distance).
+fn hazed(px: vec2<i32>, uv: vec2<f32>) -> vec3<f32> {
     var c = sane(textureLoad(a_tex, px, 0).rgb);
 
     // Depth-aware upsampling: weigh the four nearest haze texels by how alike their distances are.
     let hs = vec2<f32>(textureDimensions(b_tex));
-    let hp = i.uv * hs - 0.5;
+    let hp = uv * hs - 0.5;
     let base = floor(hp);
     let f = hp - base;
     let lim = vec2<i32>(hs) - 1;
@@ -119,6 +117,21 @@ fn fs_tone(i: Uv) -> @location(0) vec4<f32> {
     let l = luminance(c);
     let punch = clamp(pow(max(l, 1e-4) / 0.30, 0.38), 0.25, 1.35);
     c *= mix(1.0, punch, smoothstep(80.0, 118.0, here));
+    return c;
+}
+// The same for an upscaler, which gets the picture before anything else happens to it.
+@fragment
+fn fs_join(i: Uv) -> @location(0) vec4<f32> {
+    return vec4<f32>(clamp(hazed(vec2<i32>(i.clip.xy), i.uv), vec3<f32>(0.0), vec3<f32>(1000.0)), 1.0);
+}
+
+// a = scene, b = haze, c = bloom.
+override JOINED: bool = false; // a has its haze already
+@fragment
+fn fs_tone(i: Uv) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(i.clip.xy);
+    var c: vec3<f32>;
+    if JOINED { c = sane(textureLoad(a_tex, px, 0).rgb); } else { c = hazed(px, i.uv); }
 
     let bloom = textureSampleLevel(c_tex, samp, i.uv, 0.0).rgb;
     c += bloom * P.out.y;

@@ -38,7 +38,7 @@ const KEYS: &str = "\
   V walk / fly · T tour on / off · 1-6 hold a world (again: let go)
   B building whole / broken / auto · N neon skeleton on / off / auto · L strobe on / off
   F11 or F fullscreen · G look new / classic · R reactive worlds on / off · F1 control panel · [ ] sync delay (sync-out) · I debug line · H this help
-  F3 or P frames per second on / off";
+  F3 or P frames per second on / off · U NVIDIA DLSS on / off";
 
 /// Longest time step the walker takes (after a stall it must not jump through a wall).
 const MAX_DT: f32 = 0.1;
@@ -64,6 +64,8 @@ enum Command {
     Look,
     /// Reactive environments on / off.
     Reactive,
+    /// DLSS upscaling on / off.
+    Dlss,
     /// Sync-out delay, ms.
     Delay(f64),
 }
@@ -164,6 +166,7 @@ fn command(code: Option<KeyCode>, logical: &Key) -> Option<Command> {
             "l" => Some(Command::Strobe),
             "g" => Some(Command::Look),
             "r" => Some(Command::Reactive),
+            "u" => Some(Command::Dlss),
             "[" => Some(Command::Delay(-10.0)),
             "]" => Some(Command::Delay(10.0)),
             _ => None,
@@ -253,7 +256,8 @@ impl Fps {
     /// How often the numbers change, seconds.
     const EVERY: f32 = 0.5;
 
-    /// A frame took `seconds`; `size` is what it was rendered at, `output` what it is shown at.
+    /// A frame took `seconds`; `size` is what it was rendered at, `output` what it is shown at, `upscaler`
+    /// what rebuilds the one from the other.
     fn frame(
         &mut self,
         seconds: f32,
@@ -261,6 +265,7 @@ impl Fps {
         output: [u32; 2],
         quality: &str,
         look: CathedralLook,
+        upscaler: Option<&str>,
     ) {
         self.sum += seconds;
         self.frames += 1;
@@ -270,8 +275,9 @@ impl Fps {
         }
         let mean = self.sum / self.frames as f32;
         let [w, h] = size;
+        let upscaler = upscaler.map_or(String::new(), |u| format!(" {u}"));
         self.text = format!(
-            "{:.0} FPS\n{:.1} MS / WORST {:.1}\n{:.0}% {w}X{h} {quality} {}",
+            "{:.0} FPS\n{:.1} MS / WORST {:.1}\n{:.0}% {w}X{h}{upscaler} {quality} {}",
             1.0 / mean,
             mean * 1000.0,
             self.worst * 1000.0,
@@ -359,6 +365,92 @@ struct Gpu {
     text: Text,
     /// `None` until the church is built.
     scene: Option<(Model, CathedralRenderer)>,
+    /// DLSS, if the device was made for it. After `scene`: the renderer's upscaler is dropped first.
+    dlss: Option<osc_dlss::Session>,
+}
+
+/// What the window is drawn with.
+struct Graphics {
+    surface: wgpu::Surface<'static>,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    dlss: Option<osc_dlss::Session>,
+}
+
+fn adapter_for(instance: &wgpu::Instance, surface: &wgpu::Surface<'_>) -> Result<wgpu::Adapter> {
+    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        force_fallback_adapter: false,
+        compatible_surface: Some(surface),
+        ..Default::default()
+    }))
+    .context("no compatible GPU adapter")
+}
+
+fn print_gpu(adapter: &wgpu::Adapter) {
+    let info = adapter.get_info();
+    outln!("GPU: {} ({:?})", info.name, info.backend);
+}
+
+fn plain_graphics(window: &Arc<Window>) -> Result<Graphics> {
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let surface = instance.create_surface(window.clone())?;
+    let adapter = adapter_for(&instance, &surface)?;
+    print_gpu(&adapter);
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
+    Ok(Graphics {
+        surface,
+        adapter,
+        device,
+        queue,
+        dlss: None,
+    })
+}
+
+/// The same with DLSS's extensions, on Vulkan. On an error nothing of it stays behind.
+fn dlss_graphics(window: &Arc<Window>) -> Result<Graphics, String> {
+    let mut graphics = osc_dlss::instance()?;
+    let surface = graphics
+        .instance
+        .create_surface(window.clone())
+        .map_err(|e| e.to_string())?;
+    let adapter = adapter_for(&graphics.instance, &surface).map_err(|e| e.to_string())?;
+    let (device, queue, session) = graphics.device(&adapter, &Default::default())?;
+    print_gpu(&adapter);
+    Ok(Graphics {
+        surface,
+        adapter,
+        device,
+        queue,
+        dlss: Some(session),
+    })
+}
+
+/// What asking for DLSS (or for no DLSS) takes.
+#[derive(Debug, PartialEq)]
+enum DlssStep {
+    Off,
+    /// Hand the renderer an upscaler.
+    On,
+    /// Make the graphics again, with DLSS's extensions.
+    Rebuild,
+    /// It was tried: say why not.
+    Unavailable,
+}
+
+fn dlss_step(on: bool, session: bool, unavailable: bool) -> DlssStep {
+    match (on, session, unavailable) {
+        (false, _, _) => DlssStep::Off,
+        (true, true, _) => DlssStep::On,
+        (true, false, true) => DlssStep::Unavailable,
+        (true, false, false) => DlssStep::Rebuild,
+    }
+}
+
+fn unavailable_line(why: &str) -> String {
+    format!("DLSS isn't available: {why}; drawing without it")
 }
 
 /// Build the church and everything the GPU needs for it on a thread of its own: it takes seconds (shaders
@@ -423,6 +515,15 @@ struct App {
     style: CathedralLook,
     /// Reactive environments: the settings', until `R` changes it for this session.
     reactive: bool,
+    /// DLSS asked for: the settings', until `U` changes it for this session.
+    dlss: bool,
+    /// Why DLSS can't be had here, once that is known.
+    no_dlss: Option<String>,
+    /// DLSS was switched on with graphics made without it: make them again before the next frame.
+    rebuild: bool,
+    /// Start the new graphics from black: their flash guard lets the first frame pass, and only the rest rise
+    /// slowly.
+    dark: bool,
     /// The last frame couldn't be drawn: don't spin.
     stalled: bool,
     error: Option<anyhow::Error>,
@@ -430,7 +531,7 @@ struct App {
 }
 
 impl App {
-    fn create_gpu(&self, event_loop: &ActiveEventLoop) -> Result<Gpu> {
+    fn create_window(&self, event_loop: &ActiveEventLoop) -> Result<Arc<Window>> {
         let monitor = event_loop
             .available_monitors()
             .nth(self.config.display.monitor)
@@ -440,27 +541,39 @@ impl App {
             .cathedral
             .fullscreen
             .then_some(Fullscreen::Borderless(monitor));
-        let window = Arc::new(
+        Ok(Arc::new(
             event_loop.create_window(
                 Window::default_attributes()
                     .with_title(format!("{TITLE} — loading"))
                     .with_inner_size(PhysicalSize::new(1600, 900))
                     .with_fullscreen(fullscreen),
             )?,
-        );
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let surface = instance.create_surface(window.clone())?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: false,
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        }))
-        .context("no compatible GPU adapter")?;
+        ))
+    }
+
+    fn create_gpu(&mut self, window: Arc<Window>) -> Result<Gpu> {
+        let with_dlss = if self.dlss {
+            dlss_graphics(&window)
+                .inspect_err(|why| {
+                    outln!("{}", unavailable_line(why));
+                    self.no_dlss = Some(why.clone());
+                    self.dlss = false;
+                })
+                .ok()
+        } else {
+            None
+        };
+        let Graphics {
+            surface,
+            adapter,
+            device,
+            queue,
+            dlss,
+        } = match with_dlss {
+            Some(g) => g,
+            None => plain_graphics(&window)?,
+        };
         let info = adapter.get_info();
-        outln!("GPU: {} ({:?})", info.name, info.backend);
-        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
         let size = window.inner_size();
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
@@ -493,7 +606,70 @@ impl App {
             cap_fps,
             last_draw: Instant::now(),
             scene: None,
+            dlss,
         })
+    }
+
+    /// Make the window's graphics and start building the church for them.
+    fn start(&mut self, window: Arc<Window>) -> Result<()> {
+        let gpu = self
+            .create_gpu(window)
+            .context("can't start the renderer")?;
+        self.scene = Some(build_scene(&gpu, self.config.cathedral.quality)?);
+        self.gpu = Some(gpu);
+        Ok(())
+    }
+
+    /// The same window with new graphics (DLSS needs other ones). Not while a frame is held, and not while
+    /// the church is still being built.
+    fn restart(&mut self) -> Result<()> {
+        self.rebuild = false;
+        let Some(gpu) = self.gpu.take() else {
+            return Ok(());
+        };
+        let window = gpu.window.clone();
+        window.set_title(&format!("{TITLE} — loading"));
+        // The window takes one surface at a time: all of the old goes first.
+        drop(gpu);
+        self.scene = None;
+        self.start(window)?;
+        self.dark = true;
+        if self.dlss {
+            outln!("DLSS ON");
+        }
+        Ok(())
+    }
+
+    /// DLSS on or off.
+    fn set_dlss(&mut self, on: bool) {
+        self.dlss = on;
+        self.rebuild = false;
+        let session = self.gpu.as_ref().is_some_and(|g| g.dlss.is_some());
+        match dlss_step(on, session, self.no_dlss.is_some()) {
+            DlssStep::Off => {
+                if let Some((_, r)) = self.gpu.as_mut().and_then(|g| g.scene.as_mut()) {
+                    r.set_upscaler(None);
+                }
+                outln!("DLSS off");
+            }
+            DlssStep::On => {
+                if let Some(gpu) = &mut self.gpu
+                    && let (Some(dlss), Some((_, r))) = (&gpu.dlss, &mut gpu.scene)
+                {
+                    r.set_upscaler(Some(dlss.upscaler()));
+                }
+                outln!("DLSS ON");
+            }
+            DlssStep::Rebuild => {
+                self.rebuild = true;
+                outln!("DLSS: restarting the graphics for it");
+            }
+            DlssStep::Unavailable => {
+                self.dlss = false;
+                let why = self.no_dlss.as_deref().unwrap_or_default();
+                outln!("{}", unavailable_line(why));
+            }
+        }
     }
 
     /// Give up (printed, and the exit code says so).
@@ -577,6 +753,7 @@ impl App {
                     if self.reactive { "ON" } else { "off" }
                 );
             }
+            Command::Dlss => self.set_dlss(!self.dlss),
             Command::Delay(ms) => match &self.feed.sync {
                 Some(ctl) => ctl.nudge(ms),
                 None => outln!("[ / ] change the audio delay in sync-out mode only"),
@@ -636,6 +813,10 @@ impl App {
             self.reactive = r.config.cathedral.reactive_world;
         }
         self.conductor.set_reactive(self.reactive);
+        // And `U`.
+        if r.has("cathedral.dlss") {
+            self.set_dlss(r.config.cathedral.dlss);
+        }
         r.print();
         self.config = r.config;
     }
@@ -659,6 +840,11 @@ impl App {
         // The settings may have changed meanwhile.
         renderer.set_quality(self.config.cathedral.quality);
         renderer.set_look(self.style);
+        if self.dlss
+            && let Some(dlss) = &gpu.dlss
+        {
+            renderer.set_upscaler(Some(dlss.upscaler()));
+        }
         renderer.resize(&gpu.device, gpu.config.width, gpu.config.height);
         let (full, _) = model.triangles();
         outln!(
@@ -675,6 +861,13 @@ impl App {
 
     fn draw(&mut self, event_loop: &ActiveEventLoop) {
         if let Err(e) = self.load() {
+            self.fail(event_loop, e);
+            return;
+        }
+        if self.rebuild
+            && self.gpu.as_ref().is_some_and(|g| g.scene.is_some())
+            && let Err(e) = self.restart()
+        {
             self.fail(event_loop, e);
             return;
         }
@@ -738,6 +931,10 @@ impl App {
                 });
                 let mut state = self.show;
                 state.camera = self.walker.camera(&self.show);
+                if std::mem::take(&mut self.dark) {
+                    state.exposure = 0.0;
+                    state.strobe = 0.0;
+                }
                 renderer.render(
                     &gpu.device,
                     &gpu.queue,
@@ -746,11 +943,22 @@ impl App {
                     &state,
                     &snap.voices,
                 );
+                if let Some(why) = renderer.take_upscale_error() {
+                    self.dlss = false;
+                    outln!("DLSS was switched off: {why}");
+                }
                 let output = [gpu.config.width, gpu.config.height];
                 let quality = renderer.tier().name();
                 let look = renderer.look();
-                self.fps
-                    .frame(frame_s, renderer.internal(), output, quality, look);
+                let upscaler = renderer.upscaling();
+                self.fps.frame(
+                    frame_s,
+                    renderer.internal(),
+                    output,
+                    quality,
+                    look,
+                    upscaler,
+                );
                 if self.fps.shown {
                     gpu.text
                         .draw(&gpu.queue, &mut encoder, &view, output, &self.fps.text);
@@ -793,15 +1001,12 @@ impl ApplicationHandler for App {
         if self.gpu.is_some() {
             return;
         }
-        match self.create_gpu(event_loop) {
-            Ok(g) => match build_scene(&g, self.config.cathedral.quality) {
-                Ok(rx) => {
-                    self.scene = Some(rx);
-                    self.gpu = Some(g);
-                }
-                Err(e) => self.fail(event_loop, e),
-            },
-            Err(e) => self.fail(event_loop, e.context("can't start the renderer")),
+        let started = self
+            .create_window(event_loop)
+            .context("can't start the renderer")
+            .and_then(|window| self.start(window));
+        if let Err(e) = started {
+            self.fail(event_loop, e);
         }
     }
 
@@ -1025,6 +1230,10 @@ pub(crate) fn run(args: &Args) -> Result<()> {
         fps: Fps::default(),
         style: config.cathedral.look,
         reactive: config.cathedral.reactive_world,
+        dlss: config.cathedral.dlss,
+        no_dlss: None,
+        rebuild: false,
+        dark: false,
         stalled: false,
         error: None,
         stop,
@@ -1093,6 +1302,8 @@ mod tests {
             Some(Command::Reactive)
         );
         assert!(KEYS.contains("R reactive worlds"));
+        assert_eq!(command(Some(KeyCode::KeyU), &ch("u")), Some(Command::Dlss));
+        assert!(KEYS.contains("U NVIDIA DLSS"));
         let f3 = Key::Named(NamedKey::F3);
         assert_eq!(command(Some(KeyCode::F3), &f3), Some(Command::Fps));
         // AZERTY's digit row types punctuation.
@@ -1124,11 +1335,40 @@ mod tests {
         let mut f = Fps::default();
         for i in 0..100 {
             let s = if i == 50 { 0.02 } else { 0.01 };
-            f.frame(s, [1440, 810], [1920, 1080], "High", CathedralLook::New);
+            f.frame(
+                s,
+                [1440, 810],
+                [1920, 1080],
+                "High",
+                CathedralLook::New,
+                None,
+            );
         }
         assert!(f.text.starts_with("9"), "{}", f.text);
         assert!(f.text.ends_with("75% 1440X810 High NEW"), "{}", f.text);
         assert!(!f.shown);
+        for _ in 0..100 {
+            f.frame(
+                0.01,
+                [1280, 720],
+                [1920, 1080],
+                "High",
+                CathedralLook::New,
+                Some("DLSS"),
+            );
+        }
+        assert!(f.text.ends_with("67% 1280X720 DLSS High NEW"), "{}", f.text);
+    }
+
+    #[test]
+    fn dlss_rebuilds_once_at_most() {
+        // Graphics made with it: an upscaler is all it takes, on or off.
+        assert_eq!(dlss_step(true, true, false), DlssStep::On);
+        assert_eq!(dlss_step(false, true, false), DlssStep::Off);
+        // Made without: make them again, unless that has already failed.
+        assert_eq!(dlss_step(true, false, false), DlssStep::Rebuild);
+        assert_eq!(dlss_step(true, false, true), DlssStep::Unavailable);
+        assert_eq!(dlss_step(false, false, true), DlssStep::Off);
     }
 
     #[test]
