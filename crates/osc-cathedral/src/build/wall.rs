@@ -2,12 +2,12 @@
 
 use super::church::{Church, Id};
 use super::gothic::{
-    ArchWall, Plane, Tracery, arc, arch_path, corbel, foils, glass, jamb_path, leaf, ring, sites,
-    stroke, window_outline,
+    ArchWall, Plane, Tracery, arc, arch_path, foils, glass, jamb_path, leaf, ring, sites, stroke,
+    window_outline,
 };
 use super::math::{Frame, V, Y, steps, v};
 use super::mesh::{Mesh, Pt};
-use super::profile::{Arch, Prof, bar, orders, reveal, string};
+use super::profile::{Arch, Pen, Prof, bar, orders, reveal, string};
 use super::{ARCADE_SPRING, Bay, FACE, Walls};
 use crate::model::material;
 use crate::plan;
@@ -99,7 +99,7 @@ pub fn surround(
                     outer,
                     spring,
                     (w[0], w[1]),
-                    (11 / n).max(3),
+                    (9 / n).max(3),
                     g > 0.0,
                     spring,
                     1.0,
@@ -165,21 +165,26 @@ pub fn colonnette(m: &mut Mesh, at: V, r: f32, h: f32) {
         m.wire_y(&[at, at + Y * h]);
         return;
     }
-    let p = Prof::poly(&[
-        (0.0, 0.0),
-        (r + 0.05 * k, 0.0),
-        (r + 0.05 * k, 0.05 * k),
-        (r + 0.012 * k, 0.10 * k),
-        (r + 0.026 * k, 0.125 * k),
-        (r, 0.15 * k),
-        (r, h - 0.26 * k),
-        (r + 0.02 * k, h - 0.25 * k),
-        (r + 0.004 * k, h - 0.21 * k),
-        (r + 0.075 * k, h - 0.06 * k),
-        (r + 0.075 * k, h),
-        (0.0, h),
-    ]);
-    m.lathe(at, &p, if r < 0.08 { 8 } else { 12 }, false);
+    let p = Pen::new(0.0, 0.0)
+        .to(r + 0.05 * k, 0.0)
+        .to(r + 0.05 * k, 0.05 * k)
+        .to(r + 0.012 * k, 0.10 * k)
+        .vein(true)
+        .to(r + 0.026 * k, 0.125 * k)
+        .vein(false)
+        .to(r, 0.15 * k)
+        .to(r, h - 0.26 * k)
+        .vein(true)
+        .to(r + 0.02 * k, h - 0.24 * k)
+        .vein(false)
+        .to(r + 0.004 * k, h - 0.21 * k)
+        .to(r + 0.075 * k, h - 0.06 * k)
+        .vein(true)
+        .to(r + 0.075 * k, h)
+        .vein(false)
+        .to(0.0, h)
+        .close();
+    m.lathe(at, &p, if r < 0.08 { 7 } else { 12 }, false);
     if !m.lod {
         m.with(material::GOLD, |m| {
             for i in 0..6 {
@@ -386,7 +391,7 @@ fn triforium(c: &mut Church) -> Triforium {
             stroke(
                 m,
                 &q,
-                &window_outline(a, 12.0, 13.7, 6)
+                &window_outline(a, 12.0, 13.7, 4)
                     .iter()
                     .map(|p| (p.0 + x, p.1))
                     .collect::<Vec<_>>(),
@@ -476,6 +481,16 @@ pub fn build(c: &mut Church, w: &Walls) {
                 1.0,
             );
             m.sweep(&prof, &p, false);
+            let p = arch_path(
+                &pl,
+                outer,
+                ARCADE_SPRING,
+                (k[0], k[1]),
+                6,
+                true,
+                ARCADE_SPRING,
+                1.0,
+            );
             for a in [-1.0, 1.0] {
                 m.wire_path(&p, a * 0.6, 0.16);
                 m.wire_path(&p, a * 0.22, 0.52);
@@ -520,7 +535,6 @@ pub fn build(c: &mut Church, w: &Walls) {
     let string2 = string_part(c, "string course", FACE, 15.36, 3.5, 0.42, 0.24);
     let tri = triforium(c);
     let cler = clerestory(c);
-    let _ = corbel;
 
     let upper = |c: &mut Church, bay: &Bay, deep: bool| {
         for z in [-3.5, 0.0] {

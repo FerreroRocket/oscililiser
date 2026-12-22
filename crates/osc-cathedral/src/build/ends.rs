@@ -2,10 +2,10 @@
 
 use super::church::{Church, Id};
 use super::gothic::{
-    ArchWall, Kind, Plane, Tracery, arc, canopy, figure, flat_path, foils, gable, glass, pinnacle,
-    ring, stroke, window_outline,
+    ArchWall, Kind, Plane, Tracery, canopy, figure, foils, gable, glass, pinnacle, ring, stroke,
+    window_outline,
 };
-use super::math::{Frame, V, Y, hash, mix, steps, v};
+use super::math::{Frame, V, Y, mix, steps, v};
 use super::mesh::{Mesh, Pt};
 use super::profile::{Arch, Prof, bar, reveal, string};
 use super::wall::{arch_wall, colonnette, face, panes, surround};
@@ -405,7 +405,7 @@ fn pipe(m: &mut Mesh, at: V, r: f32, h: f32) {
         (r * 1.08, h),
         (0.0, h),
     ]);
-    m.lathe(at, &p, 10, false);
+    m.lathe(at, &p, 8, false);
     if !m.lod {
         // The mouth.
         let f = Frame::at(at);
@@ -781,5 +781,4 @@ fn transept(c: &mut Church) {
             );
         }
     }
-    let _ = (arc, flat_path, hash);
 }

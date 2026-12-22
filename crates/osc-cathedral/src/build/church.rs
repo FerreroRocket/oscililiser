@@ -5,6 +5,7 @@ use super::mesh::{Mesh, Vert};
 use crate::model::{Collider, Model, Module, NO_LAMP, Piece, Vertex, material};
 use crate::plan;
 use osc_core::cathedral::Zone;
+use std::collections::HashMap;
 
 /// A mesh and where it stands.
 struct Part {
@@ -16,6 +17,12 @@ struct Part {
     radius: f32,
     shadow: bool,
     stones: Vec<Stone>,
+}
+
+impl Part {
+    fn is_wall(&self) -> bool {
+        self.stones[0].zone != Zone::Furniture && self.radius > 0.45
+    }
 }
 
 /// One placed stone.
@@ -117,21 +124,16 @@ impl Church {
     /// Bake and pack.
     pub fn finish(mut self) -> Model {
         self.parts.retain(|p| !p.stones.is_empty());
-        let solid = self.voxels();
-        // Occlusion, in parallel (each part on its own, so the result doesn't depend on the split).
-        let solid = &solid;
-        let n = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-        let mut jobs: Vec<Vec<&mut Part>> = (0..n).map(|_| Vec::new()).collect();
-        for (i, p) in self.parts.iter_mut().enumerate() {
-            jobs[i % n].push(p);
-        }
-        std::thread::scope(|s| {
-            for job in jobs {
-                s.spawn(move || {
-                    for p in job {
-                        shade(p, solid);
-                    }
-                });
+        // Statues and altars stand right beside their lamps and must not hide the walls from them.
+        let walls = self.voxels(Part::is_wall);
+        let mut solid = self.voxels(|p| !p.is_wall());
+        solid.add(&walls);
+        // Each part on its own, so the result doesn't depend on who does it.
+        let todo = std::sync::Mutex::new(self.parts.iter_mut());
+        parallel(|_| {
+            let next = || todo.lock().ok().and_then(|mut t| t.next());
+            while let Some(p) = next() {
+                shade(p, &solid);
             }
         });
         let mut m = Model {
@@ -158,6 +160,7 @@ impl Church {
                 s
             }));
             let first_piece = m.pieces.len() as u32;
+            let probes = probes(&p.lod);
             for (i, s) in p.stones.iter().enumerate() {
                 let pos = s.at.pt(p.centre.mul(s.scale));
                 m.pieces.push(Piece {
@@ -168,7 +171,7 @@ impl Church {
                     flow_base: s.flow.0,
                     flow_scale: s.flow.1,
                     zone: s.zone as u32,
-                    lamps: lamps(p, s, solid, &alcoves),
+                    lamps: lamps(p, s, &probes, &walls, &alcoves),
                 });
             }
             m.modules.push(Module {
@@ -188,24 +191,44 @@ impl Church {
         m
     }
 
-    /// The whole church in 25 cm cells.
-    fn voxels(&self) -> Voxels {
-        let mut g = Voxels::new(v(-23.0, -1.5, -80.0), v(23.0, 34.0, 4.0), 0.25);
-        for p in &self.parts {
-            for s in &p.stones {
-                let w: Vec<V> = p
-                    .lod
-                    .verts
-                    .iter()
-                    .map(|x| s.at.pt(x.p.mul(s.scale)))
-                    .collect();
-                for t in p.lod.idx.chunks_exact(3) {
-                    g.fill([t[0], t[1], t[2]].map(|i| w[i as usize]));
+    /// The chosen parts of the church in 25 cm cells.
+    fn voxels(&self, chosen: impl Fn(&Part) -> bool + Sync) -> Voxels {
+        let empty = || Voxels::new(v(-23.0, -1.5, -80.0), v(23.0, 34.0, 4.0), 0.25);
+        let grids = parallel(|(i, n)| {
+            let mut g = empty();
+            for p in self.parts.iter().filter(|p| chosen(p)) {
+                for s in p.stones.iter().skip(i).step_by(n) {
+                    let w: Vec<V> = p
+                        .lod
+                        .verts
+                        .iter()
+                        .map(|x| s.at.pt(x.p.mul(s.scale)))
+                        .collect();
+                    for t in p.lod.idx.chunks_exact(3) {
+                        g.fill([t[0], t[1], t[2]].map(|i| w[i as usize]));
+                    }
                 }
             }
+            g
+        });
+        let mut all = empty();
+        for g in grids {
+            all.add(&g);
         }
-        g
+        all
     }
+}
+
+/// Run a job on every core; it gets its number and how many there are.
+fn parallel<T: Send>(job: impl Fn((usize, usize)) -> T + Sync) -> Vec<T> {
+    let n = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let job = &job;
+    std::thread::scope(|s| {
+        let all: Vec<_> = (0..n).map(|i| s.spawn(move || job((i, n)))).collect();
+        all.into_iter()
+            .map(|t| t.join().expect("a worker died"))
+            .collect()
+    })
 }
 
 fn pack(x: &Vert, c: V) -> Vertex {
@@ -241,6 +264,11 @@ impl Voxels {
             bits: vec![0; d[0] * d[1] * d[2] / 64 + 1],
         }
     }
+    fn add(&mut self, o: &Voxels) {
+        for (a, b) in self.bits.iter_mut().zip(&o.bits) {
+            *a |= b;
+        }
+    }
     fn index(&self, p: V) -> Option<usize> {
         let q = (p - self.lo) * (1.0 / self.size);
         if q.0 < 0.0 || q.1 < 0.0 || q.2 < 0.0 {
@@ -256,9 +284,27 @@ impl Voxels {
     }
     fn fill(&mut self, [a, b, c]: [V; 3]) {
         let step = self.size * 0.7;
+        // Walk along the shortest side, so that slivers take few steps.
+        let l = [(b - a).len(), (c - b).len(), (a - c).len()];
+        let (a, b, c) = if l[0] <= l[1] && l[0] <= l[2] {
+            (a, c, b)
+        } else if l[1] <= l[2] {
+            (b, a, c)
+        } else {
+            (a, b, c)
+        };
         let (u, w) = (b - a, c - a);
-        let nu = (u.len().max((c - b).len()) / step).ceil().max(1.0) as usize;
-        let nw = (w.len().max((c - b).len()) / step).ceil().max(1.0) as usize;
+        let nu = (u.len() / step).ceil() as usize;
+        let nw = (w.len() / step).ceil() as usize;
+        if nu < 2 && nw < 2 {
+            for p in [a, (a + b + c) * (1.0 / 3.0)] {
+                if let Some(k) = self.index(p) {
+                    self.bits[k / 64] |= 1 << (k % 64);
+                }
+            }
+            return;
+        }
+        let (nu, nw) = (nu.max(1), nw.max(1));
         for i in 0..=nu {
             let s = i as f32 / nu as f32;
             for j in 0..=nw {
@@ -340,16 +386,21 @@ fn shade(p: &mut Part, solid: &Voxels) {
         for t in mesh.idx.chunks_exact(3) {
             own.fill([t[0], t[1], t[2]].map(|i| mesh.verts[i as usize].p));
         }
+        // The surroundings change slowly: neighbours share a look at them.
+        let mut seen: HashMap<[i16; 6], f32> = HashMap::new();
         for x in &mut mesh.verts {
             let near = own.open(x.p, x.n, 9);
-            let far: f32 = ctx
-                .iter()
-                .map(|s| {
-                    let inv = v(1.0 / s.scale.0, 1.0 / s.scale.1, 1.0 / s.scale.2);
-                    solid.open(s.at.pt(x.p.mul(s.scale)), s.at.rot(x.n.mul(inv)).unit(), 14)
-                })
-                .sum::<f32>()
-                / ctx.len() as f32;
+            let (p, n) = (x.p * 4.0, x.n * 1.4);
+            let key = [p.0, p.1, p.2, n.0, n.1, n.2].map(|f| f.round() as i16);
+            let far: f32 = *seen.entry(key).or_insert_with(|| {
+                ctx.iter()
+                    .map(|s| {
+                        let inv = v(1.0 / s.scale.0, 1.0 / s.scale.1, 1.0 / s.scale.2);
+                        solid.open(s.at.pt(x.p.mul(s.scale)), s.at.rot(x.n.mul(inv)).unit(), 14)
+                    })
+                    .sum::<f32>()
+                    / ctx.len() as f32
+            });
             // Dark, never black.
             x.ao = 0.04 + 0.96 * x.ao * near.powf(1.2) * (0.25 + 0.75 * far);
             if x.mat == material::FLAME || x.mat == material::GLASS {
@@ -359,17 +410,41 @@ fn shade(p: &mut Part, solid: &Voxels) {
     }
 }
 
-/// The lamps that reach a stone and can see it.
-fn lamps(p: &Part, s: &Stone, solid: &Voxels, alcoves: &[plan::Alcove]) -> [u8; 8] {
-    let centre = s.at.pt(p.centre.mul(s.scale));
-    let r = p.radius * s.scale.0.max(s.scale.1).max(s.scale.2);
-    let step = (p.lod.verts.len() / 12).max(1);
-    let probes: Vec<(V, V)> = p
-        .lod
-        .verts
+/// Where to look at a stone from the lamps: the middles of its largest faces, spread over it.
+fn probes(m: &Mesh) -> Vec<(V, V)> {
+    let mut all: Vec<(f32, V, V)> = m
+        .idx
+        .chunks_exact(3)
+        .map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.verts[i as usize].p);
+            let n = (b - a).cross(c - a);
+            (n.len(), (a + b + c) * (1.0 / 3.0), n.unit())
+        })
+        .collect();
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // The larger half of them.
+    let half = all.len().div_ceil(2);
+    let step = (half / 14).max(1);
+    all[..half]
         .iter()
         .step_by(step)
-        .map(|x| (s.at.pt(x.p.mul(s.scale)), s.at.rot(x.n)))
+        .map(|x| (x.1, x.2))
+        .collect()
+}
+
+/// The lamps that reach a stone and can see it.
+fn lamps(
+    p: &Part,
+    s: &Stone,
+    probes: &[(V, V)],
+    walls: &Voxels,
+    alcoves: &[plan::Alcove],
+) -> [u8; 8] {
+    let centre = s.at.pt(p.centre.mul(s.scale));
+    let r = p.radius * s.scale.0.max(s.scale.1).max(s.scale.2);
+    let probes: Vec<(V, V)> = probes
+        .iter()
+        .map(|x| (s.at.pt(x.0.mul(s.scale)), s.at.rot(x.1)))
         .collect();
     let mut found: Vec<(f32, u8)> = alcoves
         .iter()
@@ -378,15 +453,19 @@ fn lamps(p: &Part, s: &Stone, solid: &Voxels, alcoves: &[plan::Alcove]) -> [u8; 
             if (centre - l).len() - r > a.radius {
                 return None;
             }
-            let mut near = f32::MAX;
-            let mut seen = false;
-            for (q, n) in &probes {
+            // A lamp is not a point: its light also starts a little in front of it.
+            let front = l + V::from(a.facing) * 0.7;
+            let near = probes
+                .iter()
+                .map(|(q, _)| (*q - l).len())
+                .fold(f32::MAX, f32::min);
+            let seen = probes.iter().any(|(q, n)| {
                 let d = (*q - l).len();
-                near = near.min(d);
-                if d < a.radius && !seen {
-                    seen = d < 0.6 || (n.dot(l - *q) > -0.2 * d && solid.clear(l, *q + *n * 0.2));
-                }
-            }
+                d < a.radius
+                    && (d < 0.6
+                        || n.dot(l - *q) > -0.2 * d
+                            && [l, front].iter().any(|l| walls.clear(*l, *q + *n * 0.2)))
+            });
             seen.then_some((near / a.radius, a.index as u8))
         })
         .collect();

@@ -6,7 +6,6 @@ use super::math::{Frame, V, Y, v};
 use super::mesh::Mesh;
 use super::profile::{Prof, ProfPt, Shaft, cluster, cluster_with};
 use super::{ARCADE_SPRING, Walls};
-use crate::model::material;
 use crate::plan;
 use osc_core::cathedral::Zone;
 use std::f32::consts::PI;
@@ -317,5 +316,4 @@ pub fn build(c: &mut Church, w: &Walls) {
             c.round(f.o, 1.36);
         }
     }
-    let _ = material::STONE;
 }

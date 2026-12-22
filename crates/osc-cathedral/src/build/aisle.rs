@@ -10,7 +10,7 @@ use super::mesh::Mesh;
 use super::piers::{Plan, cut};
 use super::profile::{Arch, Prof, Shaft, cluster, reveal, rib};
 use super::vault::{Cell, Vault};
-use super::wall::{arch_wall, colonnette, face, string_part, surround};
+use super::wall::{arch_wall, colonnette, face, surround};
 use super::{Bay, OUTER, Walls};
 use crate::model::material;
 use crate::plan;
@@ -203,7 +203,7 @@ fn room(c: &mut Church) -> Vec<(Id, Option<f32>)> {
                 c.part("chapel rib", |m| {
                     let pl = Plane::new(v(o, 0.0, 0.0), v(0.0, 0.0, 1.0), v(-1.0, 0.0, 0.0));
                     let prof = rib(0.10, 0.22);
-                    let p = arch_path(&pl, arch, sp, (0.0, 1.0), 9, g > 0.0, sp, 1.0);
+                    let p = arch_path(&pl, arch, sp, (0.0, 1.0), 6, g > 0.0, sp, 1.0);
                     m.sweep(&prof, &p, false);
                     m.wire_path(&p, 0.0, 0.22);
                     let j = super::gothic::jamb_path(&pl, g * arch.w, 0.0, sp);
@@ -371,8 +371,6 @@ pub fn build(c: &mut Church, w: &Walls) {
         let a = 100f32.to_radians();
         capital(m, &p, 6.4, SPRING + 0.03, 0.13, 8, (PI - a, PI + a), true);
     });
-    let string = string_part(c, "aisle string", OUTER, 2.35, 3.5, 0.3, 0.16);
-    let _ = string;
     let centre = (OUTER + INNER) / 2.0;
     let mid = v(centre, 0.0, 0.0);
     let shut = shut_wall(c);
