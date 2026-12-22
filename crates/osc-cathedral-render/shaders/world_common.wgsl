@@ -263,3 +263,11 @@ fn sprite(p: vec3<f32>, r: f32, min_px: f32, v: u32) -> Beam {
 fn under(p: vec3<f32>) -> bool {
     return mirrored() && p.y < 0.0;
 }
+// How solid a world's big objects are: they gather out of grains as the world arrives, by cross-fade or `reveal`.
+fn solid(kind: f32) -> f32 {
+    return share(kind) * smoothstep(0.0, 0.6, F.world2.x);
+}
+// True where a gathering object is still missing at p. `grain` in metres.
+fn missing(p: vec3<f32>, amount: f32, grain: f32) -> bool {
+    return amount < 0.999 && n3(p / (grain * 24.0)).g * 0.7 + hash31(floor(p / grain * 3.0)) * 0.3 > amount * 1.05;
+}

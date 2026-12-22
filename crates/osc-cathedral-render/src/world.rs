@@ -116,6 +116,8 @@ const ITEMS: &[Item] = &{
     use Blend::*;
     use Shape::*;
     [
+        item(2, "koi", Koi, [1; 3], KOI, true, Solid),
+        item(2, "koi_far", KoiFar, [2, 4, 6], KOI, true, Solid),
         item(6, "backdrop", Free(3), [1; 3], 63, false, Sky),
         item(6, "moon", Free(6), [1; 3], NIGHT | KOI, false, Glow),
         item(
@@ -130,6 +132,11 @@ const ITEMS: &[Item] = &{
         item(1, "orb_glow", Free(6), [50, 90, 130], NEBULA, true, Glow),
         item(1, "orbs", Free(400 * 6), [50, 90, 130], NEBULA, true, Glow),
         item(1, "links", Free(96 * 6), [5, 8, 12], NEBULA, true, Glow),
+        item(2, "koi_far_fins", KoiFarFins, [2, 4, 6], KOI, true, Glow),
+        item(2, "koi_fins", KoiFins, [1; 3], KOI, true, Glow),
+        item(2, "ribbons", Free(170 * 6), [18; 3], KOI, true, Glow),
+        item(2, "bolts", Free(48 * 6), [12, 15, 18], KOI, true, Glow),
+        item(2, "petals", Free(6), [400, 800, 1200], KOI, true, Glow),
     ]
 };
 
