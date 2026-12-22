@@ -56,9 +56,9 @@ fn skin_caustics(s: Spot, t: f32, hit: f32) -> vec3<f32> {
     let streak = textureSampleLevel(grain_tex, repeat_samp, vec3<f32>(s.uv.x * 0.35, s.uv.y * 0.02 + t * 0.02, 0.3), 0.0).a;
     let deep = F.colors[2].rgb * 0.5 + F.colors[0].rgb * 0.16;
     let patch_ = smoothstep(0.25, 0.8, textureSampleLevel(cells_tex, repeat_samp, s.rest * 0.035 + t * 0.004, 0.0).a);
-    var c = deep * (0.12 + 0.75 * streak * streak + 0.4 * patch_);
-    c += F.colors[0].rgb * big * (0.75 + hit) * (0.25 + patch_);
-    c += mix(F.colors[1].rgb, F.colors[3].rgb, 0.4) * small * big * (0.45 + 0.7 * hit);
+    var c = deep * (0.08 + 0.6 * streak * streak + 0.3 * patch_);
+    c += F.colors[0].rgb * big * (0.42 + hit * 0.8) * (0.1 + patch_);
+    c += mix(F.colors[1].rgb, F.colors[3].rgb, 0.4) * small * big * (0.22 + 0.5 * hit);
     c += F.colors[3].rgb * s.edge * (0.5 + 0.9 * streak);
     c += F.colors[1].rgb * s.vein * 0.35;
     return c;
@@ -125,11 +125,10 @@ fn skin_gold(s: Spot, t: f32, hit: f32) -> vec3<f32> {
     var c = blood * (0.10 + 0.5 * n * n) * (0.5 + 0.5 * s.ao);
     c += blood * s.vein * 0.7;
     c += gold * line * (0.55 + 1.5 * flow * flow + 1.6 * hit);
-    // Filigree on plain walls.
-    let r = textureSampleLevel(cells_tex, repeat_samp, vec3<f32>(s.uv * 0.09, 0.37), 0.0).g;
-    let aa = s.px * 1.5;
-    let w = 1.0 - smoothstep(0.035, 0.075 + aa, r);
-    c += gold * w * (0.22 + 0.5 * flow) * (1.0 - s.vein);
+    // Filigree on plain walls: fine veins of gold that come and go.
+    let r = textureSampleLevel(cells_tex, repeat_samp, vec3<f32>(s.uv * 0.12, 0.37), 0.0).b;
+    let w = smoothstep(0.90 - s.px, 0.99, r) * smoothstep(0.35, 0.7, n);
+    c += gold * w * (0.15 + 0.6 * flow) * (1.0 - s.vein);
     return c;
 }
 

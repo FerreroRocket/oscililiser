@@ -291,7 +291,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     if F.skin.w > 0.001 && mat_id != 1u {
         let s = Spot(rest, unroll(rest, rest_n), rest_n, flow, vein, edge, ao_raw, px);
         let facing = 0.35 + 0.65 * max(dot(n, normalize(vec3<f32>(-p.x, 7.0 - p.y, 0.0) + vec3<f32>(0.0, 0.001, 0.0))), 0.0);
-        let sticks = albedo * 1.5 + f0 * 0.25;
+        let sticks = mix(albedo, vec3<f32>(luminance(albedo)), 0.7) * 1.35 + f0 * 0.25;
         color += skin_light(s) * sticks * (0.3 + 0.7 * ao) * mix(facing, 1.0, 0.45) * (1.0 - 0.5 * joint);
     }
 
@@ -332,7 +332,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         let halo = exp(-d * (24.0 - 10.0 * crack));
         let flick = 0.75 + 0.25 * sin(F.eye.w * 9.0 + rest.y * 3.0 + rest.z * 2.0);
         let heat = mix(F.colors[1].rgb, F.colors[0].rgb, 0.4);
-        let hot = max(line, joint * 0.35) * reach * flick * select(1.0, 0.35, mat_id == 1u);
+        let hot = max(line, joint * 0.12) * reach * flick * select(1.0, 0.35, mat_id == 1u);
         color *= 1.0 - 0.6 * line * reach;
         color += (heat * 3.6 + F.colors[3].rgb * 1.2) * hot * crack;
         color += heat * halo * reach * crack * 0.55;
