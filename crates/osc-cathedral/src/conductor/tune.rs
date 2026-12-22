@@ -79,3 +79,6 @@ pub const DRIFT_GAP_BARS: (f32, f32) = (32.0, 48.0);
 pub const DRIFT_GAP_S: f32 = 60.0;
 /// Bars a gentle opening takes to close.
 pub const DRIFT_FALL_BARS: u32 = 4;
+
+/// After the start or a `Resume` only a real drop may open the church. s.
+pub const WHOLE_AT_FIRST_S: f64 = 45.0;

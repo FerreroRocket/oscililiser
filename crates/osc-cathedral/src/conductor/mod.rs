@@ -120,6 +120,8 @@ pub struct Conductor {
     drift_neon: bool,
     drift_since: f64,
     drift_bars: u32,
+    /// When the music started (or resumed): the church stays whole for a while.
+    born: Option<f64>,
     /// The running drop.
     score: Option<Drop>,
     drops: u32,
@@ -170,6 +172,7 @@ impl Conductor {
             drift_neon: false,
             drift_since: 0.0,
             drift_bars: 0,
+            born: None,
             score: None,
             drops: 0,
             tron: false,
@@ -406,6 +409,22 @@ impl Conductor {
     }
 
     /// May the score break the building?
+    /// Too soon after the start to break the church for anything but a real drop.
+    fn young(&self) -> bool {
+        self.born.is_none_or(|b| self.ear.t - b < WHOLE_AT_FIRST_S)
+    }
+
+    /// The low end slams back, without being a drop: a jolt, the veins, the key lights and a lifting vault.
+    fn slam(&mut self, at: f64, strength: f32) {
+        let free = self.controls.whole != Some(true);
+        let amount = if free { self.cfg.destruction } else { 0.0 };
+        let young = self.young();
+        self.breakup.lift(at, &self.ear, strength, amount, young);
+        self.keys.cut(at, KEY_CUT_S);
+        self.key_bar = self.bar;
+        self.impact(at, strength);
+    }
+
     fn may_burst(&self) -> Option<f32> {
         let amount = self.score.map_or(0.0, |d| d.amount);
         (amount > 0.0 && self.controls.whole != Some(true)).then_some(amount)
@@ -646,7 +665,11 @@ impl Conductor {
             self.organ.pattern = self.looks.n;
             return;
         }
-        if self.section == Section::Drop {
+        if self.section == Section::Drop && self.young() {
+            // Early on, an unannounced drop is only a hit.
+            self.score = None;
+            self.slam(self.ear.t, 0.8);
+        } else if self.section == Section::Drop {
             // A drop the events didn't announce: the score starts all the same.
             self.begin_score(0.9);
             if let Some(amount) = self.may_burst() {
@@ -698,23 +721,13 @@ impl Conductor {
             EventKind::Crash => self.hits.shake.hit(at, 0.5 * s, 0.012, 0.25),
             EventKind::DropStart => self.drop(at, 0.75 + 0.25 * s, eye),
             EventKind::SubReturn => {
-                // A smaller drop, unless the real one is here or coming.
+                // Unless the real drop is here or coming.
                 if s > 0.7 && at - self.last_drop > REBURST_GAP_S && !self.ear.drop_within(0.5) {
-                    let amount = 0.6 * s * self.cfg.destruction;
-                    if amount > 0.0
-                        && !self.breakup.is_blasted()
-                        && self.controls.whole != Some(true)
-                        && self.ear.energy > 0.45
-                    {
-                        let neon = self.cfg.skeleton;
-                        self.breakup
-                            .burst(at, &self.ear, eye, amount.min(1.0), neon, self.bar);
-                    }
-                    self.flash(at, FLASH_IMPACT);
-                    self.impact(at, s);
+                    self.slam(at, s);
                 }
             }
             EventKind::Resume => {
+                self.born = Some(at);
                 self.looks.choose(&self.ear, &self.cfg, self.bar);
                 self.section_bar = self.bar;
             }
@@ -739,9 +752,11 @@ impl Conductor {
             self.last_drop = f64::NEG_INFINITY;
             self.score = None;
             self.tron = false;
+            self.born = self.born.map(|b| b + now - then);
             self.drift.interrupt(self.bar, t);
             (self.drift_neon, self.drift_bars) = (false, 0);
         }
+        self.born.get_or_insert(t);
         if !self.theme_set {
             self.theme_set = true;
             self.looks.choose_theme(&self.ear, &self.cfg, 0.8);
@@ -842,7 +857,7 @@ impl Conductor {
         let look = if self.ear.silent {
             Look::Majesty
         } else if self.looks.look == Look::Skeleton
-            && (self.breakup.is_open() || self.score.is_some())
+            && (self.breakup.is_open() || self.score.is_some() || self.young())
         {
             Look::Alcoves
         } else {

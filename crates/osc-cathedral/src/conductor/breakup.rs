@@ -51,6 +51,10 @@ enum Phase {
     Open,
     /// Opened gently: hovering until called home.
     Gentle,
+    /// The vault lifted by a hit, to settle again from `until`.
+    Lift {
+        until: f64,
+    },
     /// Stones flying home, to land at `land`; `again` = burst once more a bar later.
     Returning {
         land: f64,
@@ -123,7 +127,10 @@ impl Breakup {
     pub fn is_blasted(&self) -> bool {
         !matches!(
             self.phase,
-            Phase::Closed | Phase::Gentle | Phase::Returning { gentle: true, .. }
+            Phase::Closed
+                | Phase::Gentle
+                | Phase::Lift { .. }
+                | Phase::Returning { gentle: true, .. }
         )
     }
 
@@ -169,6 +176,24 @@ impl Breakup {
                 gentle: true,
             };
         }
+    }
+
+    /// A hit: the stones jolt and the vault lifts for a few bars. `slight` = only loosen it.
+    pub fn lift(&mut self, at: f64, ear: &Ear, strength: f32, amount: f32, slight: bool) {
+        let amount = amount.clamp(0.0, 1.0);
+        self.jolt.hit(at, strength, 0.012, ear.beats_s(1.0) as f32);
+        if !matches!(self.phase, Phase::Closed | Phase::Lift { .. }) || amount <= 0.0 {
+            return;
+        }
+        let secs = ear.beats_s(1.0);
+        let vault = &mut self.zones[Zone::NaveVault as usize];
+        let (out, float) = if slight { (0.0, 0.15) } else { (0.2, 0.4) };
+        vault[OUT].go(out * amount, at, secs, Ease::Out);
+        vault[FLOAT].go(float * amount, at, secs, Ease::Out);
+        let bars = if slight { 1.0 } else { 3.0 };
+        self.phase = Phase::Lift {
+            until: at + ear.beats_s(BAR * bars),
+        };
     }
 
     /// Where a burst starts: ahead of the eye, inside the church.
@@ -467,6 +492,15 @@ impl Breakup {
                     }
                 } else {
                     Phase::Closed
+                };
+            }
+            Phase::Lift { until } if t >= until => {
+                let land = t + ear.beats_s(BAR);
+                self.call_home(t, land, false, Ease::Smooth);
+                self.phase = Phase::Returning {
+                    land,
+                    again: false,
+                    gentle: true,
                 };
             }
             Phase::Held { until } if t >= until => {
