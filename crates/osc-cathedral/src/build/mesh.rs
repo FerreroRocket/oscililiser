@@ -391,25 +391,29 @@ impl Mesh {
             }
         }
         if !open {
-            for (r, n) in [(rows[0], -Y), (rows[rows.len() - 1], Y)] {
-                let every = if plan.1.len() > 60 { 2 } else { 1 };
-                let c = self.push(v(0.0, r.1, 0.0), n);
-                let ring: Vec<u32> = plan
-                    .1
-                    .iter()
-                    .step_by(every)
-                    .map(|p| {
-                        let l = p.0.hypot(p.1).max(1e-6);
-                        let s = (l + r.0.min(0.05)) / l;
-                        self.push(v(p.0 * s, r.1, p.1 * s), n)
-                    })
-                    .collect();
-                for i in 0..ring.len() {
-                    self.tri(c, ring[i], ring[(i + 1) % ring.len()]);
-                }
-            }
+            self.bed(plan, rows[0].1, -Y);
+            self.bed(plan, rows[rows.len() - 1].1, Y);
         }
         self.flow(m, |p| p.1);
+    }
+
+    /// The flat top or bottom of a plan.
+    pub fn bed(&mut self, plan: &(Vec<ProfPt>, Vec<(f32, f32)>), y: f32, n: V) {
+        let every = match plan.1.len() {
+            0..40 => 1,
+            40..90 => 2,
+            _ => 3,
+        };
+        let c = self.push(v(0.0, y, 0.0), n);
+        let ring: Vec<u32> = plan
+            .1
+            .iter()
+            .step_by(every)
+            .map(|p| self.push(v(p.0, y, p.1), n))
+            .collect();
+        for i in 0..ring.len() {
+            self.tri(c, ring[i], ring[(i + 1) % ring.len()]);
+        }
     }
 
     /// A stone with a (curved) front `front(u, v)` and back, u and v in 0..1 on the grid lines `us` × `vs`.

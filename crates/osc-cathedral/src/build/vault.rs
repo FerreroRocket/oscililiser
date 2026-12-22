@@ -108,7 +108,7 @@ pub fn web(
                 let k = m.mark();
                 let nt = if t1 - t0 > 0.9 { 5 } else { 3 };
                 m.slab(
-                    &steps(0.0, 1.0, 4),
+                    &steps(0.0, 1.0, 3),
                     &steps(0.0, 1.0, nt),
                     &front,
                     &back,

@@ -141,7 +141,7 @@ pub fn build(c: &mut Church) {
     });
     let gab = c.part("ciborium gable", |m| {
         m.with(material::GOLD, |m| {
-            gable(m, &front.out(0.02), 1.72, 7.0, 3.5, 0.085, true)
+            gable(m, &front.out(0.17), 1.72, 6.9, 3.9, 0.085, Some(8.2))
         });
     });
     // The little vault inside.
@@ -223,7 +223,7 @@ fn spire_stage(m: &mut Mesh, y0: f32, y1: f32, r: f32) {
         stroke(m, &pl, &p, false, 0.035, 0.06);
         foils(m, &pl, (0.0, sp + 0.12), w * 0.75, 3, 90.0, 0.02, 0.04);
         m.with(material::GOLD, |m| {
-            gable(m, &pl, w * 0.98, y1 - 1.0, 0.95, 0.03, false)
+            gable(m, &pl, w * 0.98, y1 - 1.0, 0.95, 0.03, None)
         });
         let b = TAU * (i as f32 + 0.5) / 8.0;
         let e = v(b.cos(), 0.0, b.sin()) * r;
@@ -350,7 +350,18 @@ fn altar_table(c: &mut Church, mid: Frame) {
                             60 + (i + 7 * row) as u32,
                         );
                         let top = y + if tall { 1.5 } else { 0.86 };
-                        gable(m, &q, 0.18, top, 0.42, 0.018, true);
+                        gable(
+                            m,
+                            &Plane {
+                                o: v(x, 0.0, q.o.2),
+                                ..q
+                            },
+                            0.18,
+                            top,
+                            if tall { 0.42 } else { 0.2 },
+                            0.014,
+                            Some(0.0),
+                        );
                         for g in [-1.0, 1.0] {
                             colonnette(m, v(x + g * 0.19, y + 0.05, -0.93), 0.014, top - y - 0.02);
                         }

@@ -150,19 +150,31 @@ pub fn panes(
 /// A slim column `h` high on `at`, with base and leafy cap.
 pub fn colonnette(m: &mut Mesh, at: V, r: f32, h: f32) {
     let k = r / 0.07;
+    if r < 0.04 {
+        // Tiny ones: a shaft between two rings.
+        let p = Prof::poly(&[
+            (0.0, 0.0),
+            (r * 1.8, 0.0),
+            (r, r * 2.0),
+            (r, h - r * 4.0),
+            (r * 2.0, h - r),
+            (r * 2.0, h),
+            (0.0, h),
+        ]);
+        m.lathe(at, &p, 6, false);
+        m.wire_y(&[at, at + Y * h]);
+        return;
+    }
     let p = Prof::poly(&[
         (0.0, 0.0),
         (r + 0.05 * k, 0.0),
         (r + 0.05 * k, 0.05 * k),
-        (r + 0.035 * k, 0.08 * k),
         (r + 0.012 * k, 0.10 * k),
         (r + 0.026 * k, 0.125 * k),
         (r, 0.15 * k),
         (r, h - 0.26 * k),
         (r + 0.02 * k, h - 0.25 * k),
-        (r + 0.02 * k, h - 0.23 * k),
         (r + 0.004 * k, h - 0.21 * k),
-        (r + 0.055 * k, h - 0.07 * k),
         (r + 0.075 * k, h - 0.06 * k),
         (r + 0.075 * k, h),
         (0.0, h),
@@ -276,7 +288,7 @@ fn triforium(c: &mut Church) -> Triforium {
     let arch = c.part("triforium arch", |m| {
         let prof = orders(&[(0.20, 0.07), (0.11, 0.15)], 0.026);
         for g in [true, false] {
-            let p = arch_path(&pl, outer, TRI_SPRING, (0.0, 1.0), 5, g, TRI_SPRING, 1.0);
+            let p = arch_path(&pl, outer, TRI_SPRING, (0.0, 1.0), 4, g, TRI_SPRING, 1.0);
             m.sweep(&prof, &p, false);
             m.wire_path(&p, 0.19, 0.06);
         }
@@ -306,7 +318,7 @@ fn triforium(c: &mut Church) -> Triforium {
         }
         let q = pl.out(0.15);
         m.relief = true;
-        stroke(m, &q, &ring((0.0, 15.18), 0.21, 14), true, 0.028, 0.045);
+        stroke(m, &q, &ring((0.0, 15.18), 0.21, 10), true, 0.028, 0.045);
         foils(m, &q, (0.0, 15.18), 0.18, 3, 90.0, 0.02, 0.035);
     });
     let column = c.part("triforium column", |m| {
@@ -328,7 +340,7 @@ fn triforium(c: &mut Church) -> Triforium {
         let r = (y1 - y0 - 0.05) / 2.0 - 0.04;
         for z in [-0.35, 0.35] {
             let k = (z, (y0 + y1) / 2.0 + 0.025);
-            stroke(m, &pl, &ring(k, r, 12), true, 0.026, 0.045);
+            stroke(m, &pl, &ring(k, r, 10), true, 0.026, 0.045);
             foils(m, &pl, k, r - 0.015, 4, 45.0, 0.02, 0.035);
         }
     });
@@ -382,7 +394,6 @@ fn triforium(c: &mut Church) -> Triforium {
                 0.045,
                 0.07,
             );
-            foils(m, &q, (x, 13.85), 0.33, 3, 90.0, 0.03, 0.05);
         }
     });
     for i in 0..3 {

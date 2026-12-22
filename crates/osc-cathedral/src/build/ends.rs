@@ -554,7 +554,7 @@ fn organ(c: &mut Church) {
                     v(0.0, 0.0, -1.0),
                 );
                 m.with(material::WOOD, |m| {
-                    gable(m, &at, (b - a) / 2.0 - 0.06, top - 1.35, 1.0, 0.045, false)
+                    gable(m, &at, (b - a) / 2.0 - 0.06, top - 1.35, 1.0, 0.045, None)
                 });
             });
             put(c, id);
@@ -615,7 +615,7 @@ fn transept(c: &mut Church) {
         9.6,
         spring,
         8,
-        0.75,
+        0.52,
         21,
     ));
     for g in [-1.0f32, 1.0] {
@@ -690,7 +690,9 @@ fn transept(c: &mut Church) {
             }
         }
     }));
-    ids.push(c.part("shrine gable", |m| gable(m, &q, 2.1, 6.6, 4.4, 0.10, true)));
+    ids.push(c.part("shrine gable", |m| {
+        gable(m, &q.out(0.2), 2.1, 6.3, 4.7, 0.10, Some(7.85))
+    }));
     for g in [-1.0f32, 1.0] {
         ids.push(c.part("shrine pier", |m| {
             for (dx, dz) in [(0.0, 0.0), (0.16, 0.12), (-0.16, 0.12)] {

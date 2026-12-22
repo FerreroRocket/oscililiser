@@ -95,7 +95,7 @@ fn small_altar(m: &mut Mesh, kind: Kind, seed: u32) {
             colonnette(m, v(x + g * 0.29, 1.36, 0.30), 0.028, h);
         }
         let pl = Plane::new(v(x, 0.0, 0.30), v(1.0, 0.0, 0.0), n);
-        gable(m, &pl, 0.32, 1.36 + h, 0.62, 0.032, true);
+        gable(m, &pl, 0.32, 1.36 + h, 0.62, 0.032, Some(0.0));
         m.with(material::GOLD, |m| {
             let k = if i == 0.0 {
                 kind

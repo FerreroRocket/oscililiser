@@ -131,6 +131,9 @@ pub fn arc(c: P2, r: f32, a0: f32, a1: f32, n: usize) -> Vec<P2> {
 
 /// A tracery bar along a flat curve, with its neon line.
 pub fn stroke(m: &mut Mesh, pl: &Plane, pts: &[P2], ring: bool, w: f32, d: f32) {
+    if m.lod && m.relief && w < 0.035 {
+        return;
+    }
     let path = flat_path(pl, pts, ring);
     // The slim ones are plain blades.
     let p = match (m.relief, w < 0.06) {
@@ -241,7 +244,7 @@ impl Tracery {
         for g in [-1.0, 1.0] {
             let c = cx + g * a.w / 2.0;
             for h in [-1.0f32, 1.0] {
-                let pts: Vec<P2> = steps(0.0, 1.0, if lv > 1 { 9 } else { 6 })
+                let pts: Vec<P2> = steps(0.0, 1.0, if lv > 1 { 8 } else { 5 })
                     .into_iter()
                     .map(|s| {
                         let (x, y) = sub.at(s);
@@ -255,7 +258,7 @@ impl Tracery {
         let (y, r) = crown_circle(a, sub, drop);
         let r = r - b.0 * 0.4;
         let c = (cx, spring + y);
-        let n = if lv == self.levels { 28 } else { 18 };
+        let n = if lv == self.levels { 24 } else { 14 };
         stroke(m, pl, &ring(c, r, n), true, b.0, b.1);
         let k = if lv == self.levels {
             self.foils
@@ -350,7 +353,7 @@ pub fn glass(m: &mut Mesh, pl: &Plane, outline: &[P2], sites: &[P2], take: &dyn 
                 .fold((0.0, 0.0), |a, b| (a.0 + b.0 / k, a.1 + b.1 / k));
             for (g, n) in [(1.0, pl.n), (-1.0, -pl.n)] {
                 let q = pl.out(0.012 * g);
-                if m.lod {
+                if m.lod || g < 0.0 {
                     let pts: Vec<V> = p.iter().map(|p| q.at(p.0, p.1)).collect();
                     m.face(&pts, n);
                     continue;
@@ -447,7 +450,7 @@ pub fn crocket(m: &mut Mesh, at: Frame, s: f32) {
         m.limb(&p.map(|(p, r)| (at.pt(p * s), r * s)), 3);
         return;
     }
-    if s < 0.05 {
+    if s < 0.07 {
         let p = [
             (v(0.0, 0.0, 0.0), 0.28),
             (v(0.0, 0.7, 0.8), 0.17),
@@ -575,39 +578,72 @@ pub fn pinnacle(m: &mut Mesh, at: V, r: f32, shaft: f32, spire: f32) {
     finial(m, at + Y * (shaft + spire * 0.94), r * 0.45);
 }
 
-/// A steep crocketed gable: half width `w`, foot at `y0`, `h` high, with a cusped circle. `solid` fills it.
-pub fn gable(m: &mut Mesh, pl: &Plane, w: f32, y0: f32, h: f32, bar_w: f32, solid: bool) {
+/// A steep crocketed gable: half width `w`, foot at `y0`, `h` high. From the height `fill` up it is a solid
+/// panel with blind tracery; `None` leaves it open, with a cusped circle.
+pub fn gable(m: &mut Mesh, pl: &Plane, w: f32, y0: f32, h: f32, bar_w: f32, fill: Option<f32>) {
     let d = bar_w * 1.3;
     let pts = [(-w, y0), (0.0, y0 + h), (w, y0)];
     let path = flat_path(pl, &pts, false);
     m.sweep(&bar(bar_w, d), &path, false);
     m.wire_path(&path, 0.0, d);
-    m.wire_y(&[pl.at(-w, y0), pl.at(w, y0)]);
-    if solid {
+    // The triangle above `fill`.
+    let f0 = fill.unwrap_or(y0).max(y0);
+    let (fw, fh) = (w * (y0 + h - f0) / h, y0 + h - f0);
+    m.wire_y(&[pl.at(-fw, f0), pl.at(fw, f0)]);
+    if fill.is_some() {
+        let e = d * 0.35;
         for g in [1.0, -1.0] {
-            let q = pl.out(d * 0.35 * g);
-            m.face(&[q.at(-w, y0), q.at(w, y0), q.at(0.0, y0 + h)], pl.n * g);
+            let q = pl.out(e * g);
+            m.face(&[q.at(-fw, f0), q.at(fw, f0), q.at(0.0, y0 + h)], pl.n * g);
         }
+        let (q, k) = (pl.out(-e), pl.out(e));
         m.face(
-            &[
-                pl.out(-d * 0.35).at(-w, y0),
-                pl.out(-d * 0.35).at(w, y0),
-                pl.out(d * 0.35).at(w, y0),
-                pl.out(d * 0.35).at(-w, y0),
-            ],
+            &[q.at(-fw, f0), q.at(fw, f0), k.at(fw, f0), k.at(-fw, f0)],
             -Y,
         );
+        let foot = [
+            Pt::new(k.at(-fw, f0), Y, pl.n),
+            Pt::new(k.at(fw, f0), Y, pl.n),
+        ];
+        m.sweep_open(&bar(bar_w * 0.7, d * 0.8), &foot, false);
     }
-    // In-circle.
-    let l = w.hypot(h);
-    let r = w * h / (w + l) * 0.86;
-    let c = (0.0, y0 + w * h / (w + l));
-    let q = if solid { pl.out(d * 0.35) } else { *pl };
-    let old = std::mem::replace(&mut m.relief, solid);
-    stroke(m, &q, &ring(c, r * 0.9, 16), true, bar_w * 0.55, d * 0.6);
-    foils(m, &q, c, r * 0.84, 3, 90.0, bar_w * 0.4, d * 0.5);
+    // In-circle, and smaller ones in the corners.
+    let fl = fw.hypot(fh);
+    let ri = fw * fh / (fw + fl);
+    let q = if fill.is_some() {
+        pl.out(d * 0.35)
+    } else {
+        *pl
+    };
+    let old = std::mem::replace(&mut m.relief, fill.is_some());
+    let mut round = |c: P2, r: f32, n: usize| {
+        stroke(
+            m,
+            &q,
+            &ring(c, r, if r < 0.2 { 9 } else { 18 }),
+            true,
+            bar_w * 0.5,
+            d * 0.7,
+        );
+        foils(m, &q, c, r - bar_w * 0.35, n, 90.0, bar_w * 0.38, d * 0.55);
+    };
+    round((0.0, f0 + ri), ri * 0.86, if ri > 0.35 { 6 } else { 3 });
+    if fill.is_some() && ri > 0.35 {
+        // Tangent to the first along the bisectors.
+        let half = (fh / fw).atan() / 2.0;
+        let k = (1.0 - half.sin()) / (1.0 + half.sin());
+        for g in [-1.0, 1.0] {
+            let r = ri * k;
+            round((g * (fw - r / half.tan()), f0 + r), r * 0.84, 3);
+        }
+        let half = PI / 2.0 - 2.0 * half;
+        let k = (1.0 - half.sin()) / (1.0 + half.sin());
+        let r = ri * k;
+        round((0.0, y0 + h - r / half.sin()), r * 0.84, 3);
+    }
     m.relief = old;
-    let n = ((l / (bar_w * 4.5)) as usize).clamp(3, 14);
+    let l = w.hypot(h);
+    let n = ((l / (bar_w * 5.0)) as usize).clamp(3, 12);
     for g in [-1.0, 1.0] {
         let nn = (pl.x * (g * h) + Y * w).unit();
         let along = (pl.x * (-g * w) + Y * h).unit();
@@ -916,7 +952,7 @@ pub fn canopy(m: &mut Mesh, at: Frame, r: f32, h: f32) {
             let d = v(a.cos(), 0.0, a.sin());
             let pl = Plane::new(d * (q * 1.03), d.cross(Y), d);
             if d.2 > -0.6 {
-                gable(m, &pl, r * 0.5, r * 0.1, r * 1.35, r * 0.07, false);
+                gable(m, &pl, r * 0.5, r * 0.1, r * 1.35, r * 0.07, None);
             }
             let a = TAU * (i as f32 + 0.5) / 6.0;
             let c = v(a.cos(), 0.0, a.sin());
@@ -1153,7 +1189,13 @@ impl ArchWall {
                     .into_iter()
                     .skip(1),
             );
-            m.slab(&us, &steps(0.0, 1.0, rows), &f, &|u, t| f(u, t) - n, 0.018);
+            m.slab(
+                &us,
+                &steps(0.0, 1.0, rows),
+                &f,
+                &|u, t| f(u, t) - n,
+                if half < 1.0 { 0.0 } else { 0.018 },
+            );
         } else {
             let f = move |u: f32, t: f32| {
                 let y = mix(y0, y1, t);
@@ -1164,7 +1206,7 @@ impl ArchWall {
                 &steps(0.0, 1.0, rows),
                 &f,
                 &|u, t| f(u, t) - n,
-                0.018,
+                if half < 1.0 { 0.0 } else { 0.018 },
             );
         }
     }

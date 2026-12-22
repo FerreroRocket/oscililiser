@@ -57,7 +57,7 @@ pub fn cut(mut p: Plan, k: f32, keep: f32) -> Plan {
 
 /// Without fillets, for mouldings that run round it.
 fn round(core: f32, s: &[Shaft], lod: bool) -> Plan {
-    cluster_with(core, s, if lod { 90.0 } else { 45.0 }, true)
+    cluster_with(core, s, if lod { 90.0 } else { 60.0 }, true)
 }
 
 fn nave_plan(lod: bool) -> Plan {
@@ -137,9 +137,8 @@ fn ringed(m: &mut Mesh, plan: &Plan, round: &Plan, y0: f32, y1: f32) {
         ],
         true,
     );
-    // Its two beds.
-    m.loft(plan, &[(0.0, y0), (0.0, y0 + 0.01)]);
-    m.loft(plan, &[(0.0, y1 - 0.01), (0.0, y1)]);
+    m.bed(plan, y0, -Y);
+    m.bed(plan, y1, Y);
 }
 
 pub fn build(c: &mut Church, w: &Walls) {

@@ -156,7 +156,7 @@ impl Prof {
         Prof {
             full: finish(&pts, &veins, true),
             lod: finish(&lp, &lv, false),
-            cap: pts,
+            cap: simplify(&pts, &veins, 0.012).0,
             cap_lod: lp,
         }
     }
@@ -631,6 +631,8 @@ pub fn cluster_with(core: f32, shafts: &[Shaft], per: f32, plain: bool) -> (Vec<
             }
         }
 
+        // Slim shafts need fewer sides.
+        let per = if s.r < 0.11 && !lod { per * 1.4 } else { per };
         let half = if s.lit { 9.0 } else { 0.0 };
         let run = |pen: &mut Pen, from: f32, to: f32| {
             let k = (((to - from) / per).ceil() as usize).max(1);
