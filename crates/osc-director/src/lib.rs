@@ -1352,6 +1352,7 @@ impl Director {
 
         // ------------------------------------------------------------------ Oscilliscape (Phase 15)
         let mut scape = ScapeState::default();
+        let (mut phosphor, mut beam, mut post) = (phosphor, beam, post);
         if self.style == ShowStyle::Oscilliscape {
             // The orbs replace every other element. The strobe stays (through the FlashLimiter).
             spawns.clear();
@@ -1381,6 +1382,16 @@ impl Director {
                     ceiling: self.limiter.blinder_ceiling(),
                 },
             );
+            // Crisp lines with a short afterglow when it is harsh, long trails when it floats. The beam and
+            // the bloom hold still: a kick moves its orb, it does not pump the picture.
+            let soft = self.scape.softness();
+            phosphor.tau_slow = lerp(0.15, 0.80, soft).max(phosphor.tau_fast);
+            phosphor.slow_mix = lerp(0.50, 0.62, soft);
+            beam.width_px = (self.render.beam_width_px * 0.85).max(0.1);
+            beam.jitter = 0.0;
+            post.bloom = (self.render.post.bloom * lerp(0.75, 1.05, soft)).max(0.0);
+            post.haze = 0.0;
+            post.halation = self.render.post.halation.max(0.0) * 0.4;
         }
 
         self.started = true;

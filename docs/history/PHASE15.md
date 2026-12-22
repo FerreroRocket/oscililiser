@@ -108,3 +108,29 @@ to 1 per bin. Tunables: `[analysis.voices]`. Lab: `osc-lab voices <track> --rang
 Weaknesses: the lead takes most ambiguous mid content (breaks, consonants, stabs), so it is nearly always
 present and the vocal orb gets little energy; a vocal without vibrato or syllables reads as lead or pad;
 toms and break body split between kick, snare and lead. Nobody has listened to the voices yet: judged by numbers only.
+
+## 15D results: the Oscilliscape
+`osc-scape` (pure) does the choreography; `osc-render/src/scape.rs` only projects it into beam segments. Stills in
+`docs/img/phase15/`: drop strike and breakdown (Breathe), harsh (Selecta), soft (Halcyon).
+
+| Effect | What it does | Driven by | Knob |
+|---|---|---|---|
+| Orbs (`figure.rs`) | Bass: four gimbal rings. Kick: wound coil. Snare: folded rose. Hats: star polygons. Vocal: 3-axis Lissajous. Lead: torus knot. Pad: woven ball. The voice's wave (triggered on a rising crossing, whole periods, mid plus quarter-period/stereo copy) coils along the curve. The same note always draws the same figure; notes morph it | voice wave, level, onset, pitch | `brightness`, `orb_size` |
+| Dance (`dance.rs`) | Stage, ring, wedge, helix, constellation, cluster: a new one every 8 bars (4 when harsh) or with a section. A step per beat, then hold. The louder of vocal and lead comes forward. Orbs make way on screen | beat clock, sections | `motion` |
+| Lightning (`links.rs`) | Up to 3 forked arcs crawl between lively orbs (rise ≥ 0.35 s). A **strike** joins an orb to several others and fades | harshness, density; kick, snare, crash, drop | `lightning` |
+| Harmony strands | Standing waves between pitched orbs, node count from the interval (octave 2, fifth 3, fourth 4 …) | pitch, `harmony` | `softness` |
+| Ribbons, motes | Filaments along a slow curl flow, drifting specks | flow, breakdowns | `softness` |
+| Comets | Thrown orb to orb; coils widen or narrow with the sweep. The same motif id takes the same path | sweeps, motifs, shapes, onsets | (`brightness`) |
+| Ground (`ground.rs`) | 25 scope lines; the spectrum rolls to the horizon, hits send rings out, orb light pools | bands, kick, snare | `landscape` |
+
+- **Drop:** tension gathers the orbs; the drop strikes all six from the bass orb and flings them wide, then 0.8 s later
+  they take the next formation. `SubReturn` is a smaller one.
+- **Harsh ↔ soft** is one slow value (flow, harshness, jitter, density, section). The Director also sets the phosphor by
+  it: `tau_slow` 0.15 s (harsh) to 0.8 s (soft). In this style the beam width and bloom do not pump with kicks.
+- **No voices** (`valid = false`): `synth.rs` makes stand-ins from `MusicState`. One `if` in `Scape::voices` switches.
+- **Colours:** hues spread from the scope colour, pulled towards the palette's own. Amber and mono stay in family. A preset
+  colour on Lissajous, Zigzag, SplitLaser, Spotlight, SpotBeam, Lasers or Sweeps sets bass, kick, snare, hats, vocal, lead or pad.
+- **Safety:** a strike lights only in a granted frame and then only fades; strobe off ends it at once (unit tests). Mean
+  linear frame luminance over nine 4–12 s clips (default settings): at most 3 rises of ≥ 0.10 in any second, all on
+  drops with the strobe. Without strobe flashes the largest frame-to-frame step was about 0.01.
+- **Cost on the MX450 at 1080p:** 8–11 ms a frame, geometry and GPU together (stage style: 12 ms). Geometry alone 1.0–1.1 ms.

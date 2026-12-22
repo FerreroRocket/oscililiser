@@ -689,7 +689,7 @@ impl Renderer {
         if scene.scape.active {
             crate::scape::build(
                 &scene.scape,
-                scene.beam.k,
+                &scene.beam,
                 view.width,
                 view.height,
                 &mut self.segments,
