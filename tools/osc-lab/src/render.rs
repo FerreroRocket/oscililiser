@@ -109,6 +109,10 @@ pub(crate) fn parse_quality(s: &str) -> Result<osc_core::config::ShowQuality, St
     parse_enum(s, "quality", "auto | low | medium | high")
 }
 
+pub(crate) fn parse_look(s: &str) -> Result<osc_core::config::CathedralLook, String> {
+    parse_enum(s, "look", "new | classic")
+}
+
 /// Load `--preset` into `config.color` and make it active (see [`RenderArgs::preset`]).
 pub fn apply_preset_file(config: &mut Config, path: &Path) -> Result<String> {
     use osc_core::color::{ColorConfig, ColorPreset};

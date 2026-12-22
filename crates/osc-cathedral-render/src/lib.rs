@@ -10,24 +10,33 @@
 //!
 //! A frame: shadow maps (only when something moved) → the floor's mirror image → the scene (depth prepass,
 //! stone, world, glass, neon lines) → haze → bloom → tone mapping → guard → output.
+//!
+//! There are two looks (`cathedral.look`). The classic one is release 0.5.0's, unchanged. The new one ([`look`])
+//! adds bounced light (after the shadow maps), contact shadows (between prepass and stone) and a pass that
+//! joins and steadies the samples (after the scene), and swaps the `look_*` functions of the shaders.
 
+mod bounce;
 pub mod flight;
 pub mod frame;
+mod look;
 mod noise;
 pub mod offscreen;
 mod pipes;
 mod post;
 pub mod quality;
 pub mod scene;
+mod skins;
 pub mod text;
 mod timer;
+pub mod voxel;
 pub mod world;
 
 use frame::{DEPTH, FrameBind, FrameLayout, FrameUniform, HDR, View};
+use look::{Look, LookPipes, LookTargets};
 use osc_cathedral::Model;
 use osc_core::VoiceFrame;
 use osc_core::cathedral::{CathedralState, KeyLight, NUM_KEYS};
-use osc_core::config::ShowQuality;
+use osc_core::config::{CathedralLook, ShowQuality};
 use pipes::{Builder, PassPipes, SharedPipes};
 use post::{Post, attach, target};
 use quality::{Governor, Tier};
@@ -66,11 +75,37 @@ struct Tiered {
     pipes: PassPipes,
     haze: wgpu::RenderPipeline,
     haze_layout: wgpu::BindGroupLayout,
+    look: Option<LookPipes>,
     shadow_array: wgpu::TextureView,
     shadow_maps: [wgpu::TextureView; NUM_KEYS],
     /// Material group without the mirror image (for drawing it).
     bare: wgpu::BindGroup,
     drawn: [Option<ShadowKey>; NUM_KEYS],
+}
+
+/// Everything compiled for one look. The other one's is kept, so switching back is instant.
+struct Kit {
+    new_look: bool,
+    builder: Builder,
+    shared: SharedPipes,
+    tiered: Option<Tiered>,
+}
+
+impl Kit {
+    fn new(
+        device: &wgpu::Device,
+        frame: &FrameLayout,
+        scene: &Scene,
+        look: Option<&wgpu::BindGroupLayout>,
+    ) -> Kit {
+        let builder = Builder::new(device, &frame.layout, scene, look);
+        Kit {
+            new_look: look.is_some(),
+            shared: builder.shared(device),
+            builder,
+            tiered: None,
+        }
+    }
 }
 
 /// What depends on the internal size.
@@ -84,8 +119,10 @@ struct Targets {
     mirror_depth: wgpu::TextureView,
     mirror_size: [u32; 2],
     haze: wgpu::TextureView,
-    haze_group: wgpu::BindGroup,
+    /// Classic look only (the new one has its own).
+    haze_group: Option<wgpu::BindGroup>,
     material: wgpu::BindGroup,
+    look: Option<LookTargets>,
 }
 
 /// The renderer: owns the church's GPU buffers and every pass.
@@ -96,14 +133,18 @@ pub struct CathedralRenderer {
     keys: [FrameBind; NUM_KEYS],
     scene: Scene,
     world: World,
-    builder: Builder,
-    shared: SharedPipes,
+    /// Built when the new look is first drawn.
+    look: Option<Look>,
+    voxels: voxel::Voxels,
+    kit: Kit,
+    spare: Option<Kit>,
     post: Post,
     compare: wgpu::Sampler,
     clamp: wgpu::Sampler,
     adapter: wgpu::AdapterInfo,
+    quality: ShowQuality,
+    choice: CathedralLook,
     want: Tier,
-    tiered: Option<Tiered>,
     targets: Option<Targets>,
     output: [u32; 2],
     governor: Governor,
@@ -127,7 +168,7 @@ impl CathedralRenderer {
         model.check()?;
         let frame = FrameLayout::new(device);
         let scene = Scene::new(device, queue, model);
-        let builder = Builder::new(device, &frame.layout, &scene);
+        let kit = Kit::new(device, &frame, &scene, None);
         let sampler = |compare| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("clamp"),
@@ -142,13 +183,16 @@ impl CathedralRenderer {
             mirror: frame.bind(device),
             keys: std::array::from_fn(|_| frame.bind(device)),
             world: World::new(device, queue, &frame, &[1, 4]),
-            shared: builder.shared(device),
+            look: None,
+            voxels: voxel::Voxels::new(model),
+            spare: None,
             post: Post::new(device, &frame.layout, format),
             compare: sampler(Some(wgpu::CompareFunction::GreaterEqual)),
             clamp: sampler(None),
             adapter: adapter.clone(),
+            quality,
+            choice: CathedralLook::Classic,
             want: Tier::pick(quality, adapter),
-            tiered: None,
             targets: None,
             output: [0, 0],
             governor: Governor::default(),
@@ -156,13 +200,25 @@ impl CathedralRenderer {
             stats: Stats::default(),
             frame,
             scene,
-            builder,
+            kit,
         })
     }
 
     /// Change the tier (rebuilds targets on the next frame).
     pub fn set_quality(&mut self, quality: ShowQuality) {
-        self.want = Tier::pick(quality, &self.adapter);
+        self.quality = quality;
+        self.want = Tier::pick(quality, &self.adapter).with_look(self.choice);
+    }
+
+    /// Change the look (the new one's first frame takes a moment to build).
+    pub fn set_look(&mut self, look: CathedralLook) {
+        self.choice = look;
+        self.set_quality(self.quality);
+    }
+
+    /// The look in use.
+    pub fn look(&self) -> CathedralLook {
+        self.choice
     }
 
     /// The tier in use.
@@ -214,7 +270,7 @@ impl CathedralRenderer {
         let bind = |binding, resource| wgpu::BindGroupEntry { binding, resource };
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("material"),
-            layout: &self.builder.material,
+            layout: &self.kit.builder.material,
             entries: &[
                 bind(0, wgpu::BindingResource::TextureView(shadow)),
                 bind(1, wgpu::BindingResource::Sampler(&self.compare)),
@@ -225,8 +281,29 @@ impl CathedralRenderer {
     }
 
     /// Build whatever the tier or the size made obsolete.
-    fn prepare(&mut self, device: &wgpu::Device) {
-        if self.tiered.as_ref().is_none_or(|t| t.tier != self.want) {
+    fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if self.want.new_look && self.look.is_none() {
+            let frame = &self.frame.layout;
+            match Look::new(device, queue, frame, &self.scene, &self.voxels) {
+                Ok(l) => self.look = Some(l),
+                Err(e) => {
+                    eprintln!("cathedral: the new look can't start ({e}); using the classic one");
+                    self.set_look(CathedralLook::Classic);
+                }
+            }
+        }
+        if self.kit.new_look != self.want.new_look {
+            let layout = self.look.as_ref().filter(|_| self.want.new_look);
+            let next = self.spare.take().unwrap_or_else(|| {
+                Kit::new(device, &self.frame, &self.scene, layout.map(|l| &l.layout))
+            });
+            self.spare = Some(std::mem::replace(&mut self.kit, next));
+            if let Some(t) = &mut self.kit.tiered {
+                t.drawn = [None; NUM_KEYS];
+            }
+            self.targets = None;
+        }
+        if self.kit.tiered.as_ref().is_none_or(|t| t.tier != self.want) {
             let tier = self.want;
             let shadow = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("shadow maps"),
@@ -247,11 +324,16 @@ impl CathedralRenderer {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
                 ..Default::default()
             });
-            let (haze, haze_layout) = self.builder.haze(device, tier.samples, tier.haze_steps);
+            let (haze, haze_layout) = self.kit.builder.haze(device, tier.samples, tier.haze_steps);
             let black = target(device, "no mirror", [1, 1], HDR, 1);
-            self.tiered = Some(Tiered {
+            let look = self.look.as_mut().filter(|_| tier.new_look).map(|l| {
+                l.bounce.rebind(device, &shadow_array, &self.compare);
+                l.pipes(device, &self.frame.layout, tier.samples)
+            });
+            self.kit.tiered = Some(Tiered {
                 tier,
-                pipes: self.builder.pass(device, tier.samples),
+                look,
+                pipes: self.kit.builder.pass(device, tier.samples),
                 haze,
                 haze_layout,
                 shadow_maps: std::array::from_fn(|i| {
@@ -272,7 +354,7 @@ impl CathedralRenderer {
         if self.targets.as_ref().is_some_and(|t| t.size == size) {
             return;
         }
-        let Some(t) = &self.tiered else { return };
+        let Some(t) = &self.kit.tiered else { return };
         let samples = t.tier.samples;
         let mirror_size = if t.tier.mirror {
             size.map(|v| (v / 2).max(1))
@@ -285,17 +367,26 @@ impl CathedralRenderer {
         let mirror = target(device, "mirror", mirror_size, HDR, 1);
         let haze = target(device, "haze", half, HDR, 1);
         self.post.resize(device, size, &hdr, &haze);
+        let look = match (&mut self.look, &t.look) {
+            (Some(l), Some(p)) => Some(l.targets(device, p, &t.haze_layout, size, samples, &depth)),
+            _ => None,
+        };
+        let classic = look.is_none();
         self.targets = Some(Targets {
             size,
-            msaa: (samples > 1).then(|| target(device, "scene msaa", size, HDR, samples)),
-            haze_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("scene depth"),
-                layout: &t.haze_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&depth),
-                }],
+            msaa: (samples > 1 && classic)
+                .then(|| target(device, "scene msaa", size, HDR, samples)),
+            haze_group: classic.then(|| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("scene depth"),
+                    layout: &t.haze_layout,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&depth),
+                    }],
+                })
             }),
+            look,
             material: self.material(device, &t.shadow_array, &mirror),
             mirror_depth: target(device, "mirror depth", mirror_size, DEPTH, 1),
             mirror_size,
@@ -319,8 +410,8 @@ impl CathedralRenderer {
         if self.output[0] == 0 || self.output[1] == 0 {
             return;
         }
-        self.prepare(device);
-        let (Some(tiered), Some(targets)) = (&mut self.tiered, &self.targets) else {
+        self.prepare(device, queue);
+        let (Some(tiered), Some(targets)) = (&mut self.kit.tiered, &self.targets) else {
             return;
         };
         let tier = tiered.tier;
@@ -437,12 +528,26 @@ impl CathedralRenderer {
             pass.set_bind_group(0, &self.keys[i].group, &[]);
             pass.set_bind_group(1, &scene.group, &[]);
             pass.set_pipeline(if dissolving {
-                &self.shared.shadow_dissolve
+                &self.kit.shared.shadow_dissolve
             } else {
-                &self.shared.shadow
+                &self.kit.shared.shadow
             });
             scene.bind_meshes(&mut pass);
             scene.draw(&mut pass, list, false);
+        }
+
+        // ---- bounced light
+        let mut probes = 0;
+        if let (Some(l), Some(_)) = (&mut self.look, &targets.look) {
+            probes = l.bounce.encode(
+                queue,
+                encoder,
+                &self.main,
+                &scene.group,
+                s.time,
+                tier.rays,
+                &mut self.timer,
+            );
         }
 
         // ---- the floor's mirror image
@@ -462,29 +567,63 @@ impl CathedralRenderer {
                 pass.set_bind_group(0, &self.mirror.group, &[]);
                 pass.set_bind_group(1, &scene.group, &[]);
                 pass.set_bind_group(2, &tiered.bare, &[]);
+                if let Some(l) = &targets.look {
+                    pass.set_bind_group(3, &l.stone[probes], &[]);
+                }
                 scene.bind_meshes(pass);
             };
             if stone {
                 church(&mut pass);
-                pass.set_pipeline(&self.shared.mirror_stone);
+                pass.set_pipeline(&self.kit.shared.mirror_stone);
                 scene.draw(&mut pass, list, false);
             }
             self.world.draw(&mut pass, &self.mirror, 1);
             church(&mut pass);
             if stone {
-                pass.set_pipeline(&self.shared.mirror_glass);
+                pass.set_pipeline(&self.kit.shared.mirror_glass);
                 scene.draw(&mut pass, list, true);
             }
             if lines {
-                pass.set_pipeline(&self.shared.mirror_lines);
+                pass.set_pipeline(&self.kit.shared.mirror_lines);
                 scene.draw_lines(&mut pass, list);
             }
         }
 
+        // ---- the new look needs the depth first, for its contact shadows
+        if let (Some(l), Some(t), Some(p)) = (&self.look, &targets.look, &tiered.look) {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("depth"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(depth_ops(&targets.depth, wgpu::StoreOp::Store)),
+                timestamp_writes: self.timer.as_mut().and_then(|t| t.render("depth")),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &self.main.group, &[]);
+            pass.set_bind_group(1, &scene.group, &[]);
+            pass.set_pipeline(if dissolving {
+                &tiered.pipes.pre_dissolve
+            } else {
+                &tiered.pipes.pre
+            });
+            scene.bind_meshes(&mut pass);
+            scene.draw(&mut pass, &main_list, false);
+            drop(pass);
+            l.contact(encoder, p, t, &self.main, &mut self.timer);
+        }
+
         // ---- the scene
         {
-            let color = match &targets.msaa {
-                Some(ms) => wgpu::RenderPassColorAttachment {
+            let color = match (&targets.look, &targets.msaa) {
+                (Some(l), _) => wgpu::RenderPassColorAttachment {
+                    view: &l.color,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: clear,
+                        store: wgpu::StoreOp::Store,
+                    },
+                },
+                (_, Some(ms)) => wgpu::RenderPassColorAttachment {
                     view: ms,
                     depth_slice: None,
                     resolve_target: Some(&targets.hdr),
@@ -493,7 +632,7 @@ impl CathedralRenderer {
                         store: wgpu::StoreOp::Discard,
                     },
                 },
-                None => wgpu::RenderPassColorAttachment {
+                (_, None) => wgpu::RenderPassColorAttachment {
                     view: &targets.hdr,
                     depth_slice: None,
                     resolve_target: None,
@@ -506,7 +645,18 @@ impl CathedralRenderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene"),
                 color_attachments: &[Some(color)],
-                depth_stencil_attachment: Some(depth_ops(&targets.depth, wgpu::StoreOp::Store)),
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &targets.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: if targets.look.is_some() {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(0.0)
+                        },
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
                 timestamp_writes: self.timer.as_mut().and_then(|t| t.render("scene")),
                 ..Default::default()
             });
@@ -515,11 +665,16 @@ impl CathedralRenderer {
                 pass.set_bind_group(0, &self.main.group, &[]);
                 pass.set_bind_group(1, &scene.group, &[]);
                 pass.set_bind_group(2, &targets.material, &[]);
+                if let Some(l) = &targets.look {
+                    pass.set_bind_group(3, &l.stone[probes], &[]);
+                }
                 scene.bind_meshes(pass);
             };
             church(&mut pass);
-            pass.set_pipeline(if dissolving { &p.pre_dissolve } else { &p.pre });
-            scene.draw(&mut pass, &main_list, false);
+            if targets.look.is_none() {
+                pass.set_pipeline(if dissolving { &p.pre_dissolve } else { &p.pre });
+                scene.draw(&mut pass, &main_list, false);
+            }
             pass.set_pipeline(if dissolving { &p.stone_open } else { &p.stone });
             scene.draw(&mut pass, &main_list, false);
             self.world.draw(&mut pass, &self.main, tier.samples);
@@ -536,6 +691,19 @@ impl CathedralRenderer {
             }
         }
 
+        if let (Some(l), Some(t), Some(p)) = (&mut self.look, &targets.look, &tiered.look) {
+            l.settle(
+                queue,
+                encoder,
+                p,
+                t,
+                &targets.hdr,
+                &self.main,
+                (&camera, s.time, s.exposure),
+                &mut self.timer,
+            );
+        }
+
         // ---- haze
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -548,10 +716,15 @@ impl CathedralRenderer {
             pass.set_bind_group(0, &self.main.group, &[]);
             pass.set_bind_group(1, &scene.group, &[]);
             pass.set_bind_group(2, &tiered.bare, &[]);
-            pass.set_bind_group(3, &targets.haze_group, &[]);
+            let own = match &targets.look {
+                Some(l) => Some(&l.haze[probes]),
+                None => targets.haze_group.as_ref(),
+            };
+            pass.set_bind_group(3, own, &[]);
             pass.draw(0..3, 0..1);
         }
-        self.post.encode(encoder, &self.main, view, &mut self.timer);
+        self.post
+            .encode(encoder, &self.main, view, tier.new_look, &mut self.timer);
         if let Some(t) = &self.timer {
             t.end(encoder);
         }

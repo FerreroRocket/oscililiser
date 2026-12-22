@@ -17,6 +17,7 @@ osc-cathedral.workspace = true
 wgpu.workspace = true
 bytemuck.workspace = true
 pollster.workspace = true
+zune-jpeg.workspace = true
 
 [dev-dependencies]
 png.workspace = true

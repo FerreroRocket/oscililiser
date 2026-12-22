@@ -55,6 +55,7 @@ winit = "0.30.13"
 windows = "0.101.0"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 pollster = "1.0.3"
+zune-jpeg = { version = "0.4.21", default-features = false, features = ["x86", "neon"] }
 # ui
 egui = "0.38.1"
 egui-wgpu = "0.38.1"

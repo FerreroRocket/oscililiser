@@ -12,7 +12,7 @@ use osc_analysis::Analyzer;
 use osc_cathedral::{Conductor, Input, Model, WalkInput, WalkMode, Walker};
 use osc_cathedral_render::offscreen::Offscreen;
 use osc_core::cathedral::{CathedralCamera, CathedralState, World};
-use osc_core::config::{CathedralTheme, ShowQuality};
+use osc_core::config::{CathedralLook, CathedralTheme, ShowQuality};
 use osc_core::{Config, Event, MusicState, VoiceFrame};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -94,6 +94,9 @@ pub struct CathedralArgs {
     /// auto | low | medium | high (default: `cathedral.quality`).
     #[arg(long, value_parser = crate::render::parse_quality)]
     quality: Option<ShowQuality>,
+    /// new | classic (default: `cathedral.look`).
+    #[arg(long, value_parser = crate::render::parse_look)]
+    look: Option<CathedralLook>,
     /// walk | tour | "x,y,z,yaw,pitch" (metres; degrees, yaw 0 looks at the altar, positive left).
     #[arg(long, default_value = "walk", value_parser = parse_view, allow_hyphen_values = true)]
     view: View,
@@ -330,6 +333,9 @@ pub fn run(args: CathedralArgs, mut config: Config) -> Result<()> {
     if let Some(q) = args.quality {
         config.cathedral.quality = q;
     }
+    if let Some(l) = args.look {
+        config.cathedral.look = l;
+    }
     if !(args.fps >= 1.0 && args.width > 0 && args.height > 0) {
         bail!("--width, --height and --fps must be positive");
     }
@@ -355,6 +361,7 @@ pub fn run(args: CathedralArgs, mut config: Config) -> Result<()> {
     let model = osc_cathedral::build();
     let mut off = Offscreen::new(args.width, args.height, &model, config.cathedral.quality)
         .map_err(|e| anyhow!("can't start the renderer: {e}"))?;
+    off.renderer().set_look(config.cathedral.look);
     let mut conductor = Conductor::new(&config);
     let mut controls = conductor.controls();
     controls.world = args.world;

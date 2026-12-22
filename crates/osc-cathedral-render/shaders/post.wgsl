@@ -73,6 +73,25 @@ fn tone(c: vec3<f32>) -> vec3<f32> {
     return mix(c / m * y, vec3<f32>(y), burn);
 }
 
+// The new look: halfway between keeping the hue and letting each colour saturate by itself, as film does.
+// Bright coloured light rolls off towards white, and the darks keep their detail.
+override FILM: bool = false;
+fn curve(x: vec3<f32>) -> vec3<f32> {
+    let y = pow(max(x, vec3<f32>(0.0)) * 1.42, vec3<f32>(1.10));
+    return clamp((y * (y + 0.040)) / (y * (y + 0.66) + 0.085), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+fn film(c: vec3<f32>) -> vec3<f32> {
+    let m = max(c.r, max(c.g, c.b));
+    if m < 1e-5 { return vec3<f32>(0.0); }
+    let hue = c / m * curve(vec3<f32>(m)).x;
+    var o = mix(hue, curve(c), 0.45);
+    let burn = smoothstep(3.0, 22.0, m) * 0.8;
+    o = mix(o, curve(vec3<f32>(m)), burn);
+    // Cool shadows, warm lights: barely there.
+    let l = luminance(o);
+    return clamp(o * mix(vec3<f32>(0.97, 1.0, 1.05), vec3<f32>(1.02, 1.0, 0.97), smoothstep(0.02, 0.5, l)), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 // a = scene, b = haze (half size, a = distance), c = bloom.
 @fragment
 fn fs_tone(i: Uv) -> @location(0) vec4<f32> {
@@ -107,12 +126,13 @@ fn fs_tone(i: Uv) -> @location(0) vec4<f32> {
     let q = (i.uv - 0.5) * vec2<f32>(1.0, 0.85);
     c *= 1.0 - 0.55 * dot(q, q);
     // A little extra saturation: this is a light show.
-    c = max(mix(vec3<f32>(luminance(c)), c, 1.2), vec3<f32>(0.0));
-    c = tone(min(c, vec3<f32>(1000.0)) * F.clock.z);
+    c = max(mix(vec3<f32>(luminance(c)), c, select(1.2, 1.12, FILM)), vec3<f32>(0.0));
+    c = min(c, vec3<f32>(1000.0)) * F.clock.z;
+    if FILM { c = film(c); } else { c = tone(c); }
     // Film grain, strongest in the mid tones.
     let g = hash31(vec3<f32>(i.clip.xy, P.out.w % 64.0 * 7.0)) - 0.5;
     let s = sqrt(c);
-    return vec4<f32>(s + g * 0.018 * s * (1.3 - s), 1.0); // stored as square roots
+    return vec4<f32>(s + g * select(0.018, 0.010, FILM) * s * (1.3 - s), 1.0); // stored as square roots
 }
 
 @group(2) @binding(0) var<storage, read> guard: array<f32, 20>;

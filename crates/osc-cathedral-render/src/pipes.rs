@@ -8,6 +8,11 @@ const SKINS: &str = include_str!("../shaders/skins.wgsl");
 const STONE: &str = include_str!("../shaders/stone.wgsl");
 const LINES: &str = include_str!("../shaders/lines.wgsl");
 const HAZE: &str = include_str!("../shaders/haze.wgsl");
+const LOOK_CLASSIC: &str = include_str!("../shaders/look_classic.wgsl");
+const LOOK_NEW: &str = include_str!("../shaders/look_new.wgsl");
+const HAZE_CLASSIC: &str = include_str!("../shaders/haze_classic.wgsl");
+const HAZE_NEW: &str = include_str!("../shaders/haze_new.wgsl");
+const GI_COMMON: &str = include_str!("../shaders/gi_common.wgsl");
 
 /// Pipelines for passes with one sample count.
 pub struct PassPipes {
@@ -51,6 +56,7 @@ pub struct Builder {
     layout_plain: wgpu::PipelineLayout,
     frame: wgpu::BindGroupLayout,
     scene: wgpu::BindGroupLayout,
+    new_look: bool,
 }
 
 struct Spec<'a> {
@@ -108,8 +114,13 @@ fn hdr(
 }
 
 impl Builder {
-    /// Compile the shaders.
-    pub fn new(device: &wgpu::Device, frame: &wgpu::BindGroupLayout, scene: &Scene) -> Builder {
+    /// Compile the shaders. `look` is the new look's group 3; without it they are the classic ones.
+    pub fn new(
+        device: &wgpu::Device,
+        frame: &wgpu::BindGroupLayout,
+        scene: &Scene,
+        look: Option<&wgpu::BindGroupLayout>,
+    ) -> Builder {
         let fs = wgpu::ShaderStages::FRAGMENT;
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -153,13 +164,18 @@ impl Builder {
                 immediate_size: 0,
             })
         };
+        let mut groups = vec![Some(frame), Some(&scene.layout), Some(&material)];
+        groups.extend(look.map(Some));
+        let stone: &[&str] = if look.is_some() {
+            &[GEOMETRY, SKINS, STONE, GI_COMMON, LOOK_NEW]
+        } else {
+            &[GEOMETRY, SKINS, STONE, LOOK_CLASSIC]
+        };
         Builder {
-            stone: shader(device, "stone", &[GEOMETRY, SKINS, STONE]),
+            new_look: look.is_some(),
+            stone: shader(device, "stone", stone),
             lines: shader(device, "lines", &[GEOMETRY, LINES]),
-            layout: layout(
-                "stone",
-                &[Some(frame), Some(&scene.layout), Some(&material)],
-            ),
+            layout: layout("stone", &groups),
             layout_plain: layout("church depth", &[Some(frame), Some(&scene.layout)]),
             material,
             frame: frame.clone(),
@@ -265,7 +281,8 @@ impl Builder {
     pub fn pass(&self, device: &wgpu::Device, samples: u32) -> PassPipes {
         let pre = |label, fs| Spec {
             vs: "vs_depth",
-            target: hdr(None, wgpu::ColorWrites::empty()),
+            // The new look needs the depth before it shades: a pass of its own, without colour.
+            target: hdr(None, wgpu::ColorWrites::empty()).filter(|_| !self.new_look),
             write_depth: true,
             compare: wgpu::CompareFunction::Greater,
             plain: true,
@@ -359,19 +376,28 @@ impl Builder {
             "texture_depth_2d"
         };
         let source = HAZE.replace("DEPTH_TEXTURE", kind);
-        let module = shader(device, "haze", &[GEOMETRY, &source]);
+        let parts: &[&str] = if self.new_look {
+            &[GEOMETRY, &source, GI_COMMON, HAZE_NEW]
+        } else {
+            &[GEOMETRY, &source, HAZE_CLASSIC]
+        };
+        let module = shader(device, "haze", parts);
+        let mut entries = vec![wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: samples > 1,
+            },
+            count: None,
+        }];
+        if self.new_look {
+            entries.extend(crate::look::haze_entries());
+        }
         let depth = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene depth"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Depth,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: samples > 1,
-                },
-                count: None,
-            }],
+            entries: &entries,
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("haze"),

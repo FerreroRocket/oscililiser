@@ -43,7 +43,7 @@ fn fs_haze(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
         }
         // Keys: march through the shadow maps.
         let on = F.key_color[0].w + F.key_color[1].w;
-        if on > 0.5 {
+        if on > 0.5 || LOOK_AIR {
             let reach = min(dist, 75.0);
             let jitter = fract(52.9829189 * fract(dot(floor(at.xy), vec2<f32>(0.06711056, 0.00583715))));
             for (var s = 0; s < STEPS; s++) {
@@ -53,6 +53,7 @@ fn fs_haze(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
                 let p = eye + dir * t;
                 let smoke = textureSampleLevel(cells_tex, repeat_samp, p * 0.017 + vec3<f32>(0.0, -0.006, 0.004) * F.eye.w, 0.0).a;
                 let dens = 0.35 + 1.3 * smoke * smoke * 1.6;
+                sum += look_air(p, dir) * (dens * dt);
                 for (var k = 0u; k < 2u; k++) {
                     if F.key_color[k].w < 0.5 { continue; }
                     let to = F.key_pos[k].xyz - p;

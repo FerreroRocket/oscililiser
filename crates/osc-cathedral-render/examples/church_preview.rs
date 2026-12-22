@@ -1,14 +1,14 @@
 //! Render named scenarios of the church to PNG files.
 //!
 //! `church_preview <out dir> <scenario>[,<scenario>...] [--size 640x360] [--quality low|medium|high]
-//!  [--cam x,y,z] [--yaw deg] [--pitch deg] [--fov deg] [--time s] [--world name] [--reveal 0..1] [--repeat n]
+//!  [--look new|classic] [--cam x,y,z] [--yaw deg] [--pitch deg] [--fov deg] [--time s] [--world name] [--reveal 0..1] [--repeat n]
 //!  [--slow 1]`
 
 use osc_cathedral::Model;
 use osc_cathedral::model::{Module, Piece, Seg, Vertex, material};
 use osc_cathedral_render::offscreen::Offscreen;
 use osc_core::cathedral::*;
-use osc_core::config::ShowQuality;
+use osc_core::config::{CathedralLook, ShowQuality};
 use osc_core::{NUM_VOICES, VoiceFrame};
 use std::f32::consts::TAU;
 
@@ -37,6 +37,10 @@ fn main() {
         Some("medium") => ShowQuality::Medium,
         _ => ShowQuality::High,
     };
+    let look = match flag("--look").as_deref() {
+        Some("classic") => CathedralLook::Classic,
+        _ => CathedralLook::New,
+    };
     let built = osc_cathedral::build();
     let model = if built.pieces.is_empty() {
         stand_in()
@@ -51,6 +55,7 @@ fn main() {
     );
     std::fs::create_dir_all(out).expect("output folder");
     let mut gpu = Offscreen::new(w, h, &model, quality).expect("GPU");
+    gpu.renderer().set_look(look);
     println!("{}", gpu.adapter());
     if flag("--slow").is_some() {
         // Pretend the GPU can't keep up, to see the reduced resolution.

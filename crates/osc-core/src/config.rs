@@ -72,10 +72,23 @@ pub enum CathedralTheme {
     Acid,
 }
 
+/// How the Cathedral is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CathedralLook {
+    /// Bounced light, soft shadows, scanned materials.
+    #[default]
+    New,
+    /// As in release 0.5.0.
+    Classic,
+}
+
 /// `[cathedral]`: Phase 16, the Cathedral.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CathedralConfig {
+    /// New or classic picture.
+    pub look: CathedralLook,
     /// Colour theme.
     pub theme: CathedralTheme,
     /// Overall brightness. 0.2..1.5.
@@ -114,6 +127,7 @@ impl Default for CathedralConfig {
     fn default() -> Self {
         use crate::cathedral::World;
         CathedralConfig {
+            look: CathedralLook::New,
             theme: CathedralTheme::Auto,
             brightness: 1.0,
             pulse: 1.0,

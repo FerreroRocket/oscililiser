@@ -59,6 +59,16 @@ impl Timer {
         })
     }
 
+    /// For a compute pass.
+    pub fn compute(&mut self, name: &'static str) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
+        let i = self.slot(name)?;
+        Some(wgpu::ComputePassTimestampWrites {
+            query_set: &self.set,
+            beginning_of_pass_write_index: Some(i),
+            end_of_pass_write_index: Some(i + 1),
+        })
+    }
+
     /// Copy the times out.
     pub fn end(&self, encoder: &mut wgpu::CommandEncoder) {
         let n = self.names.len() as u32 * 2;

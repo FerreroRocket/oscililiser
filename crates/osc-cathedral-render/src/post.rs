@@ -90,6 +90,29 @@ pub fn target(
     } else {
         wgpu::TextureUsages::TEXTURE_BINDING
     };
+    make_target(device, label, size, format, samples, sampled)
+}
+
+/// The same, readable by shaders however many samples it has.
+pub fn sampled_target(
+    device: &wgpu::Device,
+    label: &str,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+    samples: u32,
+) -> wgpu::TextureView {
+    let sampled = wgpu::TextureUsages::TEXTURE_BINDING;
+    make_target(device, label, size, format, samples, sampled)
+}
+
+fn make_target(
+    device: &wgpu::Device,
+    label: &str,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+    samples: u32,
+    sampled: wgpu::TextureUsages,
+) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
@@ -129,6 +152,7 @@ pub struct Post {
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
     tone: wgpu::RenderPipeline,
+    film: wgpu::RenderPipeline,
     out: wgpu::RenderPipeline,
     measure: wgpu::ComputePipeline,
     decide: wgpu::ComputePipeline,
@@ -251,6 +275,15 @@ impl Post {
             down: pipe(&plain, "fs_down", HDR, None),
             up: pipe(&plain, "fs_up", HDR, Some(add)),
             tone: pipe(&plain, "fs_tone", TONE, None),
+            film: fullscreen_pipeline(
+                device,
+                &plain,
+                &module,
+                ("vs_uv", "fs_tone"),
+                TONE,
+                None,
+                &[("FILM", 1.0)],
+            ),
             out: pipe(&final_, "fs_out", format, None),
             measure: compute("measure"),
             decide: compute("decide"),
@@ -399,6 +432,7 @@ impl Post {
         encoder: &mut wgpu::CommandEncoder,
         frame: &FrameBind,
         output: &wgpu::TextureView,
+        film: bool,
         timer: &mut Option<Timer>,
     ) {
         let Some(z) = &self.sized else { return };
@@ -426,7 +460,8 @@ impl Post {
         for i in (0..BLOOM_MIPS - 1).rev() {
             pass("bloom", &z.bloom[i], wgpu::LoadOp::Load, &self.up, &z.up[i]);
         }
-        pass("tone", &z.tone, clear, &self.tone, &z.compose);
+        let tone = if film { &self.film } else { &self.tone };
+        pass("tone", &z.tone, clear, tone, &z.compose);
         {
             let mut p = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("guard"),

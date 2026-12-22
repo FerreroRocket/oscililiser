@@ -1,6 +1,6 @@
 //! Quality tiers and the resolution that adapts to the frame rate.
 
-use osc_core::config::ShowQuality;
+use osc_core::config::{CathedralLook, ShowQuality};
 
 /// What a tier costs.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -17,6 +17,10 @@ pub struct Tier {
     pub haze_steps: u32,
     /// Farther stones are simplified. Metres.
     pub lod_dist: f32,
+    /// Rays per light probe and frame (new look only).
+    pub rays: u32,
+    /// Bounced light, soft shadows, scanned materials (`cathedral.look`).
+    pub new_look: bool,
 }
 
 const LOW: Tier = Tier {
@@ -26,6 +30,8 @@ const LOW: Tier = Tier {
     mirror: false,
     haze_steps: 10,
     lod_dist: 9.0,
+    rays: 4,
+    new_look: false,
 };
 const MEDIUM: Tier = Tier {
     detail: 1,
@@ -34,6 +40,8 @@ const MEDIUM: Tier = Tier {
     mirror: true,
     haze_steps: 14,
     lod_dist: 18.0,
+    rays: 8,
+    new_look: false,
 };
 const HIGH: Tier = Tier {
     detail: 2,
@@ -42,12 +50,27 @@ const HIGH: Tier = Tier {
     mirror: true,
     haze_steps: 20,
     lod_dist: 34.0,
+    rays: 12,
+    new_look: false,
 };
 
 impl Tier {
     /// Its name as in the settings.
     pub fn name(&self) -> &'static str {
         ["low", "medium", "high"][self.detail.min(2) as usize]
+    }
+
+    /// The same tier for a look. The new one has finer shadow maps and haze.
+    pub fn with_look(self, look: CathedralLook) -> Tier {
+        if look == CathedralLook::Classic {
+            return self;
+        }
+        Tier {
+            shadow: self.shadow * 3 / 2,
+            haze_steps: self.haze_steps * 3 / 2,
+            new_look: true,
+            ..self
+        }
     }
 
     /// The tier for a setting; `Auto` looks at the adapter.

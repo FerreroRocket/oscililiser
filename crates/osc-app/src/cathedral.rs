@@ -15,7 +15,7 @@ use osc_cathedral::{Conductor, Controls, Input, Model, WalkInput, WalkMode, Walk
 use osc_cathedral_render::CathedralRenderer;
 use osc_cathedral_render::text::Text;
 use osc_core::cathedral::{CathedralState, World};
-use osc_core::config::{PresentPreference, ShowQuality};
+use osc_core::config::{CathedralLook, PresentPreference, ShowQuality};
 use osc_core::{Config, MusicState};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -37,7 +37,7 @@ const KEYS: &str = "\
   WASD / arrows walk · Space jump (up) · Ctrl or C down (flying) · Shift run
   V walk / fly · T tour on / off · 1-6 hold a world (again: let go)
   B building whole / broken / auto · N neon skeleton on / off / auto · L strobe on / off
-  F11 or F fullscreen · F1 control panel · [ ] sync delay (sync-out) · I debug line · H this help
+  F11 or F fullscreen · G look new / classic · F1 control panel · [ ] sync delay (sync-out) · I debug line · H this help
   F3 or P frames per second on / off";
 
 /// Longest time step the walker takes (after a stall it must not jump through a wall).
@@ -60,6 +60,8 @@ enum Command {
     Whole,
     Skeleton,
     Strobe,
+    /// The new look or the classic one.
+    Look,
     /// Sync-out delay, ms.
     Delay(f64),
 }
@@ -158,6 +160,7 @@ fn command(code: Option<KeyCode>, logical: &Key) -> Option<Command> {
             "b" => Some(Command::Whole),
             "n" => Some(Command::Skeleton),
             "l" => Some(Command::Strobe),
+            "g" => Some(Command::Look),
             "[" => Some(Command::Delay(-10.0)),
             "]" => Some(Command::Delay(10.0)),
             _ => None,
@@ -217,6 +220,21 @@ fn hold(c: &mut Controls, cmd: Command) -> Option<String> {
     }
 }
 
+/// The other look (`G`).
+fn other(look: CathedralLook) -> CathedralLook {
+    match look {
+        CathedralLook::New => CathedralLook::Classic,
+        CathedralLook::Classic => CathedralLook::New,
+    }
+}
+
+fn look_name(look: CathedralLook) -> &'static str {
+    match look {
+        CathedralLook::New => "NEW",
+        CathedralLook::Classic => "CLASSIC",
+    }
+}
+
 /// The frame-rate display (`F3`).
 #[derive(Default)]
 struct Fps {
@@ -233,7 +251,14 @@ impl Fps {
     const EVERY: f32 = 0.5;
 
     /// A frame took `seconds`; `size` is what it was rendered at, `output` what it is shown at.
-    fn frame(&mut self, seconds: f32, size: [u32; 2], output: [u32; 2], quality: &str) {
+    fn frame(
+        &mut self,
+        seconds: f32,
+        size: [u32; 2],
+        output: [u32; 2],
+        quality: &str,
+        look: CathedralLook,
+    ) {
         self.sum += seconds;
         self.frames += 1;
         self.worst = self.worst.max(seconds);
@@ -243,11 +268,12 @@ impl Fps {
         let mean = self.sum / self.frames as f32;
         let [w, h] = size;
         self.text = format!(
-            "{:.0} FPS\n{:.1} MS / WORST {:.1}\n{:.0}% {w}X{h} {quality}",
+            "{:.0} FPS\n{:.1} MS / WORST {:.1}\n{:.0}% {w}X{h} {quality} {}",
             1.0 / mean,
             mean * 1000.0,
             self.worst * 1000.0,
             100.0 * w as f32 / output[0].max(1) as f32,
+            look_name(look),
         );
         (self.sum, self.frames, self.worst) = (0.0, 0, 0.0);
     }
@@ -390,6 +416,8 @@ struct App {
     captured: bool,
     tour: Tour,
     fps: Fps,
+    /// The look asked for: the settings', until `G` changes it for this session.
+    style: CathedralLook,
     /// The last frame couldn't be drawn: don't spin.
     stalled: bool,
     error: Option<anyhow::Error>,
@@ -526,6 +554,15 @@ impl App {
                 self.walker.set_mode(m);
                 outln!("{m:?}");
             }
+            Command::Look => {
+                let renderer = self.gpu.as_mut().and_then(|g| g.scene.as_mut());
+                // The renderer may have fallen back to classic by itself.
+                self.style = other(renderer.as_ref().map_or(self.style, |(_, r)| r.look()));
+                if let Some((_, r)) = renderer {
+                    r.set_look(self.style);
+                }
+                outln!("look: {}", look_name(self.style).to_lowercase());
+            }
             Command::Delay(ms) => match &self.feed.sync {
                 Some(ctl) => ctl.nudge(ms),
                 None => outln!("[ / ] change the audio delay in sync-out mode only"),
@@ -572,6 +609,12 @@ impl App {
         {
             renderer.set_quality(r.config.cathedral.quality);
         }
+        if r.has("cathedral.look") {
+            self.style = r.config.cathedral.look;
+            if let Some((_, renderer)) = self.gpu.as_mut().and_then(|g| g.scene.as_mut()) {
+                renderer.set_look(self.style);
+            }
+        }
         r.print();
         self.config = r.config;
     }
@@ -594,6 +637,7 @@ impl App {
         };
         // The settings may have changed meanwhile.
         renderer.set_quality(self.config.cathedral.quality);
+        renderer.set_look(self.style);
         renderer.resize(&gpu.device, gpu.config.width, gpu.config.height);
         let (full, _) = model.triangles();
         outln!(
@@ -683,8 +727,9 @@ impl App {
                 );
                 let output = [gpu.config.width, gpu.config.height];
                 let quality = renderer.tier().name();
+                let look = renderer.look();
                 self.fps
-                    .frame(frame_s, renderer.internal(), output, quality);
+                    .frame(frame_s, renderer.internal(), output, quality, look);
                 if self.fps.shown {
                     gpu.text
                         .draw(&gpu.queue, &mut encoder, &view, output, &self.fps.text);
@@ -957,6 +1002,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
         captured: false,
         tour: Tour::new(Instant::now()),
         fps: Fps::default(),
+        style: config.cathedral.look,
         stalled: false,
         error: None,
         stop,
@@ -1019,6 +1065,7 @@ mod tests {
         assert_eq!(command(Some(KeyCode::KeyT), &ch("T")), Some(Command::Tour));
         assert_eq!(command(Some(KeyCode::KeyI), &ch("i")), Some(Command::Debug));
         assert_eq!(command(Some(KeyCode::KeyP), &ch("p")), Some(Command::Fps));
+        assert_eq!(command(Some(KeyCode::KeyG), &ch("g")), Some(Command::Look));
         let f3 = Key::Named(NamedKey::F3);
         assert_eq!(command(Some(KeyCode::F3), &f3), Some(Command::Fps));
         // AZERTY's digit row types punctuation.
@@ -1050,10 +1097,10 @@ mod tests {
         let mut f = Fps::default();
         for i in 0..100 {
             let s = if i == 50 { 0.02 } else { 0.01 };
-            f.frame(s, [1440, 810], [1920, 1080], "High");
+            f.frame(s, [1440, 810], [1920, 1080], "High", CathedralLook::New);
         }
         assert!(f.text.starts_with("9"), "{}", f.text);
-        assert!(f.text.ends_with("75% 1440X810 High"), "{}", f.text);
+        assert!(f.text.ends_with("75% 1440X810 High NEW"), "{}", f.text);
         assert!(!f.shown);
     }
 

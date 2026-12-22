@@ -34,6 +34,11 @@ pub const THEMES: [Choice; 7] = [
     ("acid", "Acid", "acid green and violet"),
 ];
 
+pub const LOOKS: [Choice; 2] = [
+    ("new", "New", "the new materials and lighting"),
+    ("classic", "Classic (0.5)", "the church as it looked in 0.5"),
+];
+
 pub const QUALITIES: [Choice; 4] = [
     ("auto", "Auto", "picked from the graphics card"),
     ("low", "Low", "integrated graphics"),
@@ -388,7 +393,7 @@ fn keys(ui: &mut Ui, rect: Rect) {
 }
 
 pub const KEY_HELP: [&str; 2] = [
-    "CLICK look · ESC release/quit · WASD walk · SPACE up · CTRL/C down · SHIFT run · V fly",
+    "CLICK look · ESC release/quit · WASD walk · SPACE up · CTRL/C down · SHIFT run · V fly · G look",
     "T tour · 1-6 world · B break · N skeleton · L strobe · F11 full screen · F1 panel · F3 fps · H help",
 ];
 
@@ -867,6 +872,7 @@ fn view_settings(panel: &mut Panel, ui: &mut Ui) {
     for s in VIEW_SLIDERS {
         slider(panel, ui, s);
     }
+    combo(panel, ui, "LOOK", "cathedral.look", &LOOKS);
     combo(panel, ui, "QUALITY", "cathedral.quality", &QUALITIES);
     let mut full = panel.settings.bool_at("cathedral.fullscreen");
     if crt_check(ui, &mut full, "Start in full screen")
@@ -947,6 +953,7 @@ mod tests {
         let base: osc_core::Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
         for (key, choices) in [
             ("cathedral.theme", &THEMES[..]),
+            ("cathedral.look", &LOOKS[..]),
             ("cathedral.quality", &QUALITIES[..]),
         ] {
             let mut p = panel();

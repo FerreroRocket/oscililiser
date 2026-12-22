@@ -1,4 +1,5 @@
 // Stone, marble, gold, glass and flames, lit by two shadowed key lights and the alcoves' lamps.
+// What differs between the two looks is in look_classic.wgsl and look_new.wgsl (the `look_*` functions).
 
 @group(2) @binding(0) var shadow_tex: texture_depth_2d_array;
 @group(2) @binding(1) var shadow_samp: sampler_comparison;
@@ -84,37 +85,9 @@ fn fs_dissolve(i: DepthOut) -> @builtin(sample_mask) u32 {
 
 // ---------------------------------------------------------------- light
 
-fn shadow(k: u32, p: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
-    let q = F.key_vp[k] * vec4<f32>(p + n * 0.05 + l * 0.07, 1.0);
-    if q.w <= 0.05 { return 0.0; }
-    let ndc = q.xy / q.w;
-    if max(abs(ndc.x), abs(ndc.y)) >= 1.0 { return 0.0; }
-    let uv = ndc * vec2<f32>(0.5, -0.5) + 0.5;
-    let z = q.z / q.w;
-    if MIRROR || S.counts.y == 0u {
-        return textureSampleCompareLevel(shadow_tex, shadow_samp, uv, k, z);
-    }
-    // 3x3 bilinear taps, tent weighted; wider far from the light, like a real lamp.
-    let texel = (0.9 + 0.022 * q.w) / f32(textureDimensions(shadow_tex).x);
-    var s = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let w = f32((2 - abs(x)) * (2 - abs(y)));
-            s += w * textureSampleCompareLevel(shadow_tex, shadow_samp, uv + vec2<f32>(f32(x), f32(y)) * texel, k, z);
-        }
-    }
-    return s / 16.0;
-}
-
 struct Lit {
     diffuse: vec3<f32>,
     spec: vec3<f32>,
-}
-
-fn glint(n: vec3<f32>, l: vec3<f32>, v: vec3<f32>, gloss: f32) -> f32 {
-    let h = normalize(l + v);
-    let nh = max(dot(n, h), 0.0);
-    return pow(nh, gloss) * (gloss + 8.0) * 0.04;
 }
 
 fn key_lights(p: vec3<f32>, n: vec3<f32>, flat_n: vec3<f32>, v: vec3<f32>, gloss: f32) -> Lit {
@@ -130,13 +103,13 @@ fn key_lights(p: vec3<f32>, n: vec3<f32>, flat_n: vec3<f32>, v: vec3<f32>, gloss
         let edge = F.key_pos[k].w;
         let spot = smoothstep(edge, mix(edge, 1.0, 0.45), c);
         if spot <= 0.0 { continue; }
-        let s = shadow(k, p, flat_n, l);
+        let s = look_shadow(k, p, flat_n, l);
         if s <= 0.0 { continue; }
         let x = d * 0.1;
         let fall = 1.0 / (0.25 + 0.75 * x * sqrt(x));
-        let e = F.key_color[k].rgb * (spot * s * fall * smoothstep(0.0, 0.08, dot(flat_n, l)));
+        let e = F.key_color[k].rgb * LOOK_KEY * (spot * s * fall * smoothstep(0.0, 0.08, dot(flat_n, l)));
         o.diffuse += e * nl;
-        o.spec += e * nl * glint(n, l, v, gloss);
+        o.spec += e * nl * look_glint(n, l, v, gloss);
     }
     return o;
 }
@@ -168,9 +141,8 @@ fn lamp_light(piece: u32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, gloss: f32, 
         let pure = lamp.rgb / max(max(lamp.r, max(lamp.g, lamp.b)), 1e-4);
         let c = lamp.rgb * mix(vec3<f32>(1.0), pure, min(d * 0.2, 1.2)) + vec3<f32>(0.14, 0.12, 0.10) * (lamp.w / (0.4 + d2));
         let nl = dot(n, l);
-        let wrap = max((nl + 0.18) / 1.18, 0.0);
-        o.diffuse += c * fall * (wrap * wrap * 1.7 + 0.16 * ao);
-        if nl > 0.0 { o.spec += lamp.rgb * fall * nl * glint(n, l, v, gloss); }
+        o.diffuse += c * fall * look_wrap(nl, ao);
+        if nl > 0.0 { o.spec += lamp.rgb * fall * nl * look_glint(n, l, v, gloss); }
     }
     return o;
 }
@@ -190,8 +162,20 @@ fn glass_color(i: VsOut) -> vec3<f32> {
     return mix(theme, pure, 0.30) + 0.02;
 }
 
+// What a look may change about a stone before it is lit.
+struct Surface {
+    albedo: vec3<f32>,
+    bump: vec3<f32>,
+    gloss: f32,
+    f0: vec3<f32>,
+}
+
 struct StoneOut {
     @location(0) color: vec4<f32>,
+}
+
+fn dist_to(p: vec3<f32>) -> f32 {
+    return dot(p - F.eye.xyz, F.cam_fwd.xyz);
 }
 
 fn shade(i: VsOut, front: bool) -> vec4<f32> {
@@ -203,7 +187,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     let mat_id = i.ids.z;
     let p = i.now.xyz;
     let rest = i.rest.xyz;
-    let ao_raw = i.now.w;
+    let ao_raw = i.now.w * look_contact(i.clip.xy, dist_to(i.now.xyz));
     let flow = i.rest.w;
     let to_eye = F.eye.xyz - p;
     let dist = length(to_eye);
@@ -315,21 +299,25 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     let fresh = 1.0 - smoothstep(0.02, 0.10 + 0.16 * g1.a, to_break);
     albedo = mix(albedo, vec3<f32>(0.70, 0.62, 0.52) * (0.55 + 0.7 * g1.a), 0.75 * fresh * f32(mat_id == 0u && !inside));
     bump += (g1.xyz - 0.5) * 1.4 * fresh;
+    // The look's own materials (nothing in the classic one).
+    var skin = Surface(albedo, bump, gloss, f0);
+    look_surface(&skin, i, nl, select(mat_id, 6u, inside), max(fresh, 0.0) * f32(mat_id == 0u), px);
+    albedo = skin.albedo;
+    bump = skin.bump;
+    gloss = skin.gloss;
+    f0 = skin.f0;
     let n = normalize(flat_n + quat_rotate(q, bump));
 
     // ---- light
     let keys = key_lights(p, n, flat_n, v, gloss);
     let lamps = lamp_light(piece, p, n, v, gloss, ao);
-    let up = 0.5 + 0.5 * n.y;
-    var light = F.ambient.rgb * (0.55 + 0.6 * up + 0.7 * abs(n.x)) * ao;
-    // Daylight of the windows washes softly down the walls.
-    light += (F.colors[0].rgb * 0.6 + F.colors[2].rgb * 0.8) * (F.ambient.w * 0.012 * ao * smoothstep(2.0, 24.0, rest.y));
+    var light = look_ambient(p, n, flat_n, rest, ao);
     light += keys.diffuse * (0.35 + 0.65 * smoothstep(0.0, 0.6, ao_raw)) + lamps.diffuse;
     // The world shines in where the walls are gone; loose stones hang right in it.
     let open = max(S.world_light.w * 0.35, loose);
     let rim = falloff(max(dot(n, v), 0.0), 3.0);
     let sky = S.world_light.rgb * (0.3 + 0.7 * max(dot(n, normalize(vec3<f32>(0.35, 0.5, -0.8))), 0.0)) * (0.4 + 0.6 * ao);
-    light += sky * open * 0.9;
+    light += sky * open * 0.9 * LOOK_SKY;
     // Neon over the stone: every edge is a tube that lights the stone beside it, and all of them the room.
     let neon = F.floor.w;
     if neon > 0.003 {
@@ -357,6 +345,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         if zone == ZONE_FLOOR { color *= 0.2; }
     }
     color += S.world_light.rgb * rim * open * 0.55;
+    color += look_gleam(p, n, flat_n, v, gloss, f0, ao);
 
     // ---- projections
     if F.skin.w > 0.001 && mat_id != 1u && !inside {
@@ -486,7 +475,7 @@ fn fs_stone(i: VsOut, @builtin(front_facing) front: bool) -> StoneOut {
     if outside_mirror(i.now.y) { discard; }
     if MIRROR && F.skin2.z > 0.0 && dissolve_at(i.rest.xyz) < F.skin2.z { discard; }
     if MIRROR && crumbled(i) { discard; }
-    return StoneOut(c);
+    return StoneOut(vec4<f32>(c.rgb, look_mark(i)));
 }
 
 // Glass lets the world shine through: colour + alpha x behind.

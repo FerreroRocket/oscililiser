@@ -659,6 +659,7 @@ burst = 0.8                    # rings bursting out on the beat during drops, 0.
 
 # --------------------------------------------------------------------------------------- cathedral
 [cathedral]                    # Phase 16: the Cathedral, a church you walk around in (its own app, started from the panel)
+look = "new"                   # new (bounced light, soft shadows, real materials) | classic (as in 0.5.0, faster)
 theme = "auto"                 # auto (changes with the music) | glacier | ember | prism | neon | aurora | acid
 brightness = 1.0               # overall brightness, 0.2..1.5
 pulse = 1.0                    # how hard alcoves and veins pulse with the music, 0..1.5

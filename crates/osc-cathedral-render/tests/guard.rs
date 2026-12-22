@@ -5,7 +5,7 @@ use osc_cathedral::model::{Module, Piece, Vertex, material};
 use osc_cathedral_render::offscreen::Offscreen;
 use osc_core::VoiceFrame;
 use osc_core::cathedral::{CathedralState, KeyLight, NUM_ZONES, Skin, SkinMix, World};
-use osc_core::config::ShowQuality;
+use osc_core::config::{CathedralLook, ShowQuality};
 
 const W: u32 = 192;
 const H: u32 = 108;
@@ -58,9 +58,14 @@ fn wall() -> Model {
     m
 }
 
-fn open() -> Option<Offscreen> {
+const LOOKS: [CathedralLook; 2] = [CathedralLook::Classic, CathedralLook::New];
+
+fn open(look: CathedralLook) -> Option<Offscreen> {
     match Offscreen::new(W, H, &wall(), ShowQuality::Low) {
-        Ok(o) => Some(o),
+        Ok(mut o) => {
+            o.renderer().set_look(look);
+            Some(o)
+        }
         Err(e) => {
             eprintln!("skipped: {e}");
             None
@@ -153,53 +158,81 @@ fn play(gpu: &mut Offscreen, frames: u32, bright: impl Fn(u32) -> bool) -> f32 {
 
 #[test]
 fn a_blinding_reveal_rises_slowly() {
-    let Some(mut gpu) = open() else { return };
-    let best = play(&mut gpu, 150, |f| f > 3);
-    assert!(best > 0.3, "it must still get bright in the end: {best}");
+    for look in LOOKS {
+        let Some(mut gpu) = open(look) else { return };
+        let best = play(&mut gpu, 150, |f| f > 3);
+        assert!(best > 0.3, "it must still get bright in the end: {best}");
+    }
 }
 
 #[test]
 fn alternating_at_10_hz_never_flashes() {
-    let Some(mut gpu) = open() else { return };
-    // The first frame passes, so start in the dark.
-    let best = play(&mut gpu, 90, |f| f > 2 && f % 6 < 3);
-    assert!(best < 0.06, "flashes must stay faint: {best}");
+    for look in LOOKS {
+        let Some(mut gpu) = open(look) else { return };
+        // The first frame passes, so start in the dark.
+        let best = play(&mut gpu, 90, |f| f > 2 && f % 6 < 3);
+        assert!(best < 0.06, "flashes must stay faint: {best}");
+    }
 }
 
 #[test]
 fn resizing_or_changing_the_tier_does_not_reset_it() {
-    let Some(mut gpu) = open() else { return };
-    let voices = VoiceFrame::default();
-    let dark = tiles(&gpu.frame(&state(false, 0.0), &voices));
-    assert!(dark.iter().all(|&v| v < 0.01));
-    gpu.renderer().set_quality(ShowQuality::Medium);
-    let now = tiles(&gpu.frame(&state(true, 1.0 / 60.0), &voices));
-    let fast = now.iter().filter(|&&v| v > 0.3 / 60.0 + SLACK).count();
-    assert!(fast < 4, "{fast}");
+    for look in LOOKS {
+        let Some(mut gpu) = open(look) else { return };
+        let voices = VoiceFrame::default();
+        let dark = tiles(&gpu.frame(&state(false, 0.0), &voices));
+        assert!(dark.iter().all(|&v| v < 0.01));
+        gpu.renderer().set_quality(ShowQuality::Medium);
+        let now = tiles(&gpu.frame(&state(true, 1.0 / 60.0), &voices));
+        let fast = now.iter().filter(|&&v| v > 0.3 / 60.0 + SLACK).count();
+        assert!(fast < 4, "{fast}");
+    }
 }
 
 #[test]
 fn the_strobe_passes_and_is_not_remembered() {
-    let Some(mut gpu) = open() else { return };
-    let voices = VoiceFrame::default();
-    gpu.frame(&state(false, 0.0), &voices);
-    let mut s = state(false, 1.0 / 60.0);
-    s.strobe = 0.8;
-    let flash = tiles(&gpu.frame(&s, &voices));
-    assert!(flash.iter().all(|&v| (v - 0.8).abs() < 0.03), "{flash:?}");
-    // Straight after it, bright content still starts from the dark.
-    let now = tiles(&gpu.frame(&state(true, 2.0 / 60.0), &voices));
-    assert!(now.iter().filter(|&&v| v > 0.3 / 60.0 + SLACK).count() < 4);
+    for look in LOOKS {
+        let Some(mut gpu) = open(look) else { return };
+        let voices = VoiceFrame::default();
+        gpu.frame(&state(false, 0.0), &voices);
+        let mut s = state(false, 1.0 / 60.0);
+        s.strobe = 0.8;
+        let flash = tiles(&gpu.frame(&s, &voices));
+        assert!(flash.iter().all(|&v| (v - 0.8).abs() < 0.03), "{flash:?}");
+        // Straight after it, bright content still starts from the dark.
+        let now = tiles(&gpu.frame(&state(true, 2.0 / 60.0), &voices));
+        assert!(now.iter().filter(|&&v| v > 0.3 / 60.0 + SLACK).count() < 4);
+    }
 }
 
 #[test]
 fn off_means_off() {
-    let Some(mut gpu) = open() else { return };
-    let voices = VoiceFrame::default();
-    gpu.frame(&state(false, 0.0), &voices);
-    let mut s = state(true, 1.0 / 60.0);
-    s.max_rise = 1000.0;
-    s.broken.zones = [Default::default(); NUM_ZONES];
-    let now = tiles(&gpu.frame(&s, &voices));
-    assert!(now.iter().sum::<f32>() / 16.0 > 0.2);
+    for look in LOOKS {
+        let Some(mut gpu) = open(look) else { return };
+        let voices = VoiceFrame::default();
+        gpu.frame(&state(false, 0.0), &voices);
+        let mut s = state(true, 1.0 / 60.0);
+        s.max_rise = 1000.0;
+        s.broken.zones = [Default::default(); NUM_ZONES];
+        let now = tiles(&gpu.frame(&s, &voices));
+        assert!(now.iter().sum::<f32>() / 16.0 > 0.2);
+    }
+}
+
+#[test]
+fn switching_the_look_does_not_reset_it() {
+    for look in LOOKS {
+        let Some(mut gpu) = open(look) else { return };
+        let voices = VoiceFrame::default();
+        gpu.frame(&state(false, 0.0), &voices);
+        let other = LOOKS[usize::from(look == CathedralLook::Classic)];
+        for f in 1..4 {
+            // There and back, so both the first build and the kept one are covered.
+            gpu.renderer().set_look(if f == 2 { look } else { other });
+            let now = tiles(&gpu.frame(&state(true, f as f32 / 60.0), &voices));
+            let most = f as f32 * 0.3 / 60.0 + SLACK;
+            let fast = now.iter().filter(|&&v| v > most).count();
+            assert!(fast < 4, "{fast}");
+        }
+    }
 }

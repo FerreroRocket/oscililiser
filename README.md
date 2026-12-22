@@ -26,6 +26,7 @@ show vast worlds outside. Start it from the control panel's **Cathedral** tab, o
 | 1–6 | hold a world: night, nebula, koi, aurora, undercity, armada (again: let go) |
 | B · N · L | building whole / broken / auto · neon skeleton on / off / auto · strobe on / off |
 | F11 or F · F1 · H | fullscreen · control panel · print the keys |
+| G | new look / classic (0.5) look, until you quit |
 | F3 or P · [ ] · I | frames per second on / off · sync-out delay · debug line |
 
 > **Photosensitivity warning:** this project produces flashing images. All strobes are rate-limited
