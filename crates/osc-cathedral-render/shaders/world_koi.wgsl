@@ -18,13 +18,11 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
     c += red * (0.20 * exp(-edge * 9.0) + 0.022 * exp(-edge * 1.9));
     var clear = 1.0;
     // Heavy clouds in two decks overhead, rimmed by the moon.
-    // The clouds move with the land; moon and horizon stay.
-    let own = sky_warp(rd, 1.0);
     if y > -0.02 {
         for (var k = 1; k >= 0; k--) {
             let h = 900.0 + 900.0 * f32(k);
-            let t = h / (own.y + 0.10);
-            let p = vec3<f32>(own.x * t + ph * (14.0 - 5.0 * f32(k)), h * 1.7, own.z * t) / 5200.0;
+            let t = h / (rd.y + 0.10);
+            let p = vec3<f32>(rd.x * t + ph * (14.0 - 5.0 * f32(k)), h * 1.7, rd.z * t) / 5200.0;
             let w = n3(p * 0.6 + 0.3).rgb - 0.5;
             let q = p * vec3<f32>(1.0, 1.0, 1.35) + w * 0.13;
             let s = n3(q);
@@ -63,7 +61,7 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
         c = mix(air, below, select(0.0, exp(-sea.w / 5200.0), sea.w < 9e5));
         clear = 0.0;
     }
-    return sky_out(KOI, sky_answer(c, rd, own, one_way(0.08), 0.75 * smoothstep(0.0, 0.2, y)), clear);
+    return sky_out(KOI, sky_answer(c, rd, one_way(0.08)), clear);
 }
 
 // --- the swim ---

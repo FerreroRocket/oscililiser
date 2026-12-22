@@ -339,7 +339,7 @@ fn main() -> Result<(), String> {
         layout.write_waves(&queue, &voices);
         bind.write(&queue, &FrameUniform::pack(s, &voices, &cam, a.size));
         let started = std::time::Instant::now();
-        world.prepare(&device, &mut encoder, &bind, a.size, a.detail);
+        world.prepare(&device, &mut encoder, &bind, a.size, a.detail, None);
         if a.mirror {
             queue.submit([encoder.finish()]);
             encoder = device.create_command_encoder(&Default::default());

@@ -38,19 +38,14 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
     var c = dawn(rd);
     let y = rd.y;
     var clear = smoothstep(0.02, 0.40, y);
-    // Cloud and nebula move with the land; dawn and horizon stay.
-    let moved = sky_warp(rd, 1.0);
-    // The march can't take as much bending as a flat lookup without showing its steps.
-    var bent = rd;
-    if react() > 0.0 { bent = normalize(mix(rd, moved, 0.4)); }
     // A nebula shines through where the sky is dark.
     if y > 0.0 {
-        let w = n3(moved * 0.55 + vec3<f32>(0.7, 0.2, 0.1)).rgb - 0.5;
-        let q = moved * 1.15 + w * 0.45;
+        let w = n3(rd * 0.55 + vec3<f32>(0.7, 0.2, 0.1)).rgb - 0.5;
+        let q = rd * 1.15 + w * 0.45;
         let s = n3(q);
         let f = n3(q * 3.0 + s.rgb * 0.25);
         let centre = normalize(vec3<f32>(-0.10, 0.62, -0.78));
-        let area = exp(-sq(acos(clamp(dot(moved, centre), -1.0, 1.0)) / 0.75)) + 0.25;
+        let area = exp(-sq(acos(clamp(dot(rd, centre), -1.0, 1.0)) / 0.75)) + 0.25;
         let g = smoothstep(0.42, 0.78, s.r * 0.62 + f.r * 0.40) * area * smoothstep(0.05, 0.40, y);
         let hue = mix(tint(vec3<f32>(0.10, 0.50, 1.0), F.colors[0].rgb, 0.2), tint(vec3<f32>(0.90, 0.22, 0.75), F.colors[1].rgb, 0.15), smoothstep(0.40, 0.62, s.b * 0.6 + f.g * 0.4));
         c += hue * g * (0.10 + 0.55 * sq(f.b)) * 0.85;
@@ -71,7 +66,7 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
     var t = t_in * pow(ratio, j - 0.5);
     var inside = false;
     for (var i = 0; i < n; i++) {
-        var p = bent * t;
+        var p = rd * t;
         let dt = t * (ratio - 1.0);
         if p.y > 2300.0 || through < 0.02 {
             break;
@@ -86,7 +81,7 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
                 var hi = t;
                 for (var b = 0; b < 3; b++) {
                     let m = 0.5 * (lo + hi);
-                    let pm = bent * m;
+                    let pm = rd * m;
                     let qm = pm + drift;
                     if cloud(pm, banks(qm)) + puff(qm, qm) > 0.0 {
                         hi = m;
@@ -95,7 +90,7 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
                     }
                 }
                 t = mix(lo, hi, 0.85) + dt * 0.10;
-                p = bent * t;
+                p = rd * t;
                 q = p + drift;
                 h = cloud(p, banks(q));
                 lumps = puff(q, q);
@@ -127,7 +122,7 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
         c = mix(vec3<f32>(0.012, 0.030, 0.095), dawn(normalize(vec3<f32>(rd.x, 0.02, rd.z))), exp(y * 14.0));
     }
     c = c * through + light;
-    return sky_out(ARMADA, sky_answer(c, rd, moved, one_way(0.13), 0.42 * smoothstep(0.0, 0.2, y)), clear * sq(through));
+    return sky_out(ARMADA, sky_answer(c, rd, one_way(0.13)), clear * sq(through));
 }
 
 // --- ships ---

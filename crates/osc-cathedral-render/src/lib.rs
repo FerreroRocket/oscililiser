@@ -513,8 +513,14 @@ impl CathedralRenderer {
         }
         self.stats.shadows = shadow_lists.iter().flatten().count() as u32;
 
-        self.world
-            .prepare(device, encoder, &self.main, targets.size, tier.detail);
+        self.world.prepare(
+            device,
+            encoder,
+            &self.main,
+            targets.size,
+            tier.detail,
+            self.timer.as_mut(),
+        );
 
         // ---- shadow maps
         let depth_ops = |view, store| wgpu::RenderPassDepthStencilAttachment {

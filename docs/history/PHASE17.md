@@ -66,4 +66,14 @@ world.rs. Panel: REACTIVE WORLDS; key `R`; `osc-lab cathedral --reactive`; `chur
 - Flash guard: covers the land at its loudest, and toggling at 10 Hz in every world.
 - Cost on the software renderer, `scene` pass at 960x400, on against off: about 1.7-2.2x in Night, Nebula, Koi and Armada,
   1.3-1.8x in Aurora, 1.1-1.2x in the Undercity. Not measured on a real GPU.
-- Weak spots: Calm is rather flat; steep cloud faces in Armada look like rock; distant hills in Aurora may pop slightly when toggled.
+- Weak spots: Calm land is rather flat; steep cloud faces in Armada look like rock; distant hills in Aurora may pop slightly when toggled.
+
+### Clouds with depth (after the first preview)
+The user: the skies "look like a skybox image being stretched". They were: the painted skies were looked up at bent directions.
+- The bending is gone (`sky_warp`, `sky_form`); painted skies stay put, as what is infinitely far off, and only change colour.
+- `world_air.wgsl`: a volume in metres round the church, marched from the eye in `World::prepare` (pass `air`, size of the sky), laid
+  over the painted sky and, coarser, into the all-round map. `body()` = each land shape as a solid of cloud; `air_of()` = each world's
+  matter and light; two lamps, billows shade themselves; bands, shocks (shells) and lightning light it from inside.
+- `islets`: up to 70 rocks that ride in the shapes; each vertex marches the cloud between it and the eye, so they sink into it.
+- Clouds lie behind all land and church (they are composed with the sky): none pass in front of a mountain.
+- Cost on the software renderer at 960x400: `air` about 30 ms, `scene` +9 to +14 %. Not measured on a real GPU.

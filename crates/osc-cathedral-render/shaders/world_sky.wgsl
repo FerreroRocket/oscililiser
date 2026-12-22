@@ -79,10 +79,6 @@ fn vs_stars(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> S
     if in_band {
         d = normalize(d - BAND * dot(d, BAND) * (1.0 - 0.22 * seed(i, 3u)));
     }
-    if react() > 0.0 {
-        // The stars go with their sky, half as far: all the way they would bunch up along its folds.
-        d = normalize(1.5 * d - 0.5 * sky_warp(d, 1.0 - share(NEBULA)));
-    }
     let clip_d = F.view_proj * vec4<f32>(d, 0.0);
     if clip_d.w < 0.05 {
         return StarV(NOWHERE, vec2<f32>(0.0), vec3<f32>(0.0));

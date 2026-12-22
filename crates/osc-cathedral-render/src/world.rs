@@ -9,6 +9,7 @@ mod koi_mesh;
 mod ship_mesh;
 
 use crate::frame::{DEPTH, FrameBind, FrameLayout, HDR, shader};
+use crate::timer::Timer;
 use bytemuck::{Pod, Zeroable};
 
 /// One vertex of a world's mesh. What `d` means is up to the shader that draws it.
@@ -36,7 +37,7 @@ const COMMON: &str = include_str!("../shaders/world_common.wgsl");
 const REACT: &str = include_str!("../shaders/world_react.wgsl");
 const NOISE: &str = include_str!("../shaders/world_noise.wgsl");
 const ARGS: &str = include_str!("../shaders/world_args.wgsl");
-const SOURCES: [(&str, &str); 8] = [
+const SOURCES: [(&str, &str); 9] = [
     ("world night", include_str!("../shaders/world_night.wgsl")),
     ("world nebula", include_str!("../shaders/world_nebula.wgsl")),
     ("world koi", include_str!("../shaders/world_koi.wgsl")),
@@ -48,6 +49,7 @@ const SOURCES: [(&str, &str); 8] = [
     ("world armada", include_str!("../shaders/world_armada.wgsl")),
     ("world sky", include_str!("../shaders/world_sky.wgsl")),
     ("world land", include_str!("../shaders/world_land.wgsl")),
+    ("world air", include_str!("../shaders/world_air.wgsl")),
 ];
 
 const NIGHT: u32 = 1;
@@ -211,6 +213,16 @@ const ITEMS: &[Item] = &{
             true,
             Solid,
         )),
+        // Rocks that hang in the clouds: cubes of 9 x 9 cells a face, blown up.
+        reactive(item(
+            8,
+            "islets",
+            Free(6 * 81 * 6),
+            [30, 50, 70],
+            NIGHT | NEBULA | KOI | AURORA | ARMADA,
+            true,
+            Solid,
+        )),
         item(6, "backdrop", Free(3), [1; 3], 63, false, Sky),
         item(6, "moon", Free(6), [1; 3], NIGHT | KOI, false, Glow),
         item(
@@ -288,11 +300,28 @@ struct Targets {
     size: [u32; 2],
     sky: wgpu::TextureView,
     group: wgpu::BindGroup,
+    /// The clouds of the reactive environments (light, and how much shows through).
+    air: wgpu::TextureView,
+    air_group: wgpu::BindGroup,
 }
+
+/// Pipelines of the clouds in front of the skies.
+struct Air {
+    /// March them into their own texture.
+    march: wgpu::RenderPipeline,
+    /// Lay that over the sky.
+    over: wgpu::RenderPipeline,
+    /// Both at once, for the all-round map.
+    around: wgpu::RenderPipeline,
+}
+
+/// Rows of the draw table before the items: six skies, then the clouds.
+const SKY_ROWS: usize = 7;
 
 /// Pipelines and buffers of every world.
 pub struct World {
     skies: Vec<wgpu::RenderPipeline>,
+    air: Air,
     /// Per sample count: (samples, one pipeline per item).
     scene: Vec<(u32, Vec<wgpu::RenderPipeline>)>,
     args_pipeline: wgpu::ComputePipeline,
@@ -631,6 +660,57 @@ impl World {
                 })
             })
             .collect();
+        let air = {
+            let over = Some(wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::SrcAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Zero,
+                    dst_factor: wgpu::BlendFactor::SrcAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                },
+            });
+            let over_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("world air over"),
+                bind_group_layouts: &[Some(&frame.layout), Some(&param_layout), Some(&tex_layout)],
+                immediate_size: 0,
+            });
+            let pipeline = |layout, entry, blend| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("world air"),
+                    layout: Some(layout),
+                    vertex: wgpu::VertexState {
+                        module: &modules[8],
+                        entry_point: Some("vs_sky"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &modules[8],
+                        entry_point: Some(entry),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: HDR,
+                            blend,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+            Air {
+                march: pipeline(&sky_layout, "fs_air", None),
+                over: pipeline(&over_layout, "fs_over", over),
+                around: pipeline(&sky_layout, "fs_air", over),
+            }
+        };
         let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("world scene"),
             bind_group_layouts: &[Some(&frame.layout), Some(&param_layout), Some(&tex_layout)],
@@ -688,6 +768,8 @@ impl World {
 
         // What to draw, for the compute pass: the skies first, then the items.
         let mut table: Vec<[u32; 8]> = (0..6).map(|k| [3, 0, 1 << k, 0, 1, 1, 1, 0]).collect();
+        table.push([3, 0, 63, 2, 1, 1, 1, 0]);
+        debug_assert_eq!(table.len(), SKY_ROWS);
         for it in ITEMS {
             let (n, first) = match it.shape {
                 Shape::Free(n) => (n, 0),
@@ -767,6 +849,7 @@ impl World {
         });
         World {
             skies,
+            air,
             scene,
             args_pipeline,
             args_group,
@@ -791,6 +874,7 @@ impl World {
         frame: &FrameBind,
         size: [u32; 2],
         detail: u32,
+        mut timer: Option<&mut Timer>,
     ) {
         self.detail = detail.min(2) as usize;
         // Skies are soft: 1/2 of the size, 1/3 at low.
@@ -798,25 +882,35 @@ impl World {
         let size = size.map(|v| v.div_ceil(part).max(1));
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
             let sky = sky_texture(device, "world sky", size);
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("world skies"),
-                layout: &self.tex_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&sky),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&self.env),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(&self.clamp),
-                    },
-                ],
+            let air = sky_texture(device, "world air", size);
+            let group = |view| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("world skies"),
+                    layout: &self.tex_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(&self.env),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::Sampler(&self.clamp),
+                        },
+                    ],
+                })
+            };
+            let (group, air_group) = (group(&sky), group(&air));
+            self.targets = Some(Targets {
+                size,
+                sky,
+                group,
+                air,
+                air_group,
             });
-            self.targets = Some(Targets { size, sky, group });
         }
         let Some(targets) = &self.targets else {
             return;
@@ -831,29 +925,51 @@ impl World {
             pass.set_bind_group(1, &self.args_group, &[]);
             pass.dispatch_workgroups(1, self.detail as u32 + 1, 1);
         }
-        for (view, params) in [
-            (&targets.sky, &self.params[self.detail]),
-            (&self.env, &self.params[3]),
+        let air_at = self.skies.len() as u64 * 20;
+        let mut begin = |encoder: &mut wgpu::CommandEncoder, label, view: &_, clear| {
+            encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some(label),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(clear),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    timestamp_writes: timer.as_mut().and_then(|t| t.render(label)),
+                    ..Default::default()
+                })
+                .forget_lifetime()
+        };
+        {
+            // Alpha 1: nothing in the way.
+            let mut pass = begin(encoder, "air", &targets.air, wgpu::Color::BLACK);
+            pass.set_pipeline(&self.air.march);
+            pass.set_bind_group(0, &frame.group, &[]);
+            pass.set_bind_group(1, &self.params[self.detail], &[]);
+            pass.draw_indirect(&self.args, air_at);
+        }
+        for (view, params, screen) in [
+            (&targets.sky, &self.params[self.detail], true),
+            (&self.env, &self.params[3], false),
         ] {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("world sky"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
+            let mut pass = begin(encoder, "sky", view, wgpu::Color::TRANSPARENT);
             pass.set_bind_group(0, &frame.group, &[]);
             pass.set_bind_group(1, params, &[]);
             for (i, p) in self.skies.iter().enumerate() {
                 pass.set_pipeline(p);
                 pass.draw_indirect(&self.args, i as u64 * 20);
             }
+            if screen {
+                pass.set_pipeline(&self.air.over);
+                pass.set_bind_group(2, &targets.air_group, &[]);
+            } else {
+                pass.set_pipeline(&self.air.around);
+            }
+            pass.draw_indirect(&self.args, air_at);
         }
     }
 
@@ -873,7 +989,7 @@ impl World {
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         for (i, (it, p)) in ITEMS.iter().zip(pipelines).enumerate() {
             pass.set_pipeline(p);
-            let at = (i + self.skies.len()) as u64 * 20;
+            let at = (i + SKY_ROWS) as u64 * 20;
             if matches!(it.shape, Shape::Free(_)) {
                 pass.draw_indirect(&self.args, at);
             } else {
@@ -926,7 +1042,7 @@ mod tests {
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
-        world.prepare(device, &mut encoder, &bind, SIZE, 0);
+        world.prepare(device, &mut encoder, &bind, SIZE, 0, None);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,

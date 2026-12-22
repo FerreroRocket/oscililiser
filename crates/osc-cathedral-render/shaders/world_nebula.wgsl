@@ -75,9 +75,7 @@ fn towers(rd: vec3<f32>, bend: vec3<f32>, far: bool) -> f32 {
 // Everything out here is so far off that the walk does not move it: it is painted by direction, in layers.
 @fragment
 fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
-    // All of it moves with the land.
-    let own = sky_ray(v);
-    let rd = sky_warp(own, 0.0);
+    let rd = sky_ray(v);
     let ph = phase();
     let bass = F.world2.w;
     // Ionised gas in the show's colours; the edges of the dust burn hotter.
@@ -177,12 +175,14 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
 
     // Two ranks of towers, the far one in the glow.
     let to_core = normalize(CLUSTER - rd * dot(CLUSTER, rd) + vec3<f32>(1e-4));
-    if rd.y < 0.85 && abs(atan2(rd.x, -rd.z)) < 2.4 {
+    // (Flat against the sky: they make way for the real clouds of the reactive environments.)
+    let stand = 1.0 - react() * reveal();
+    if stand > 0.0 && rd.y < 0.85 && abs(atan2(rd.x, -rd.z)) < 2.4 {
         let fade = 1.0 / (0.22 + ca * ca * 1.5);
         let d1 = towers(rd, bend, true);
         if d1 > -0.02 {
             let d2 = towers(normalize(rd + to_core * 0.012), bend, true);
-            let a = smoothstep(-0.003, 0.008, d1);
+            let a = smoothstep(-0.003, 0.008, d1) * stand;
             let lit = clamp((d1 - d2) * 60.0 + 0.1, 0.0, 1.4);
             let haze = main * 0.050 * exp(-ca * 1.6) + deep * 0.012;
             let col = haze + mix(ember, main, 0.45) * sq(lit) * exp(-max(d1, 0.0) * 26.0) * 0.16 * fade;
@@ -193,12 +193,12 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
         if k1 > -0.09 {
             let k2 = towers(normalize(rd + to_core * 0.016), bend, false);
             let slope = (k1 - k2) / 0.016;
-            let a = smoothstep(-0.003, 0.007, k1);
+            let a = smoothstep(-0.003, 0.007, k1) * stand;
             let lit = clamp(slope * 0.75 + 0.05, 0.0, 1.5);
             let depth = max(k1, 0.0);
             // Steam boils off the side that faces the core.
             let steam = smoothstep(-0.085, 0.0, k1) * (1.0 - a) * clamp(slope, 0.0, 1.0);
-            c += mix(main, white, 0.2) * sq(steam) * 0.13 * fade;
+            c += mix(main, white, 0.2) * sq(steam) * 0.13 * fade * stand;
             // A burning edge, relief dying away inwards, then black.
             var col = vec3<f32>(0.0010, 0.0010, 0.0030) + deep * 0.006;
             col += mix(white, ember, smoothstep(0.0, 0.016, depth)) * lit * lit * exp(-depth * 75.0) * 0.55 * fade;
@@ -208,7 +208,7 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
             clear *= 1.0 - a;
         }
     }
-    return sky_out(NEBULA, sky_answer(c, own, rd, 0.18, 1.6), clear);
+    return sky_out(NEBULA, sky_answer(c, rd, 0.18), clear);
 }
 
 // --- orbs ---
