@@ -2468,6 +2468,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "osc-cathedral"
+version = "0.4.0"
+dependencies = [
+ "bytemuck",
+ "osc-core",
+ "osc-director",
+ "toml",
+]
+
+[[package]]
+name = "osc-cathedral-render"
+version = "0.4.0"
+dependencies = [
+ "bytemuck",
+ "osc-cathedral",
+ "osc-core",
+ "png 0.18.1",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "osc-core"
 version = "0.4.0"
 dependencies = [

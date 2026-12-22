@@ -657,6 +657,25 @@ beams = 1.0                    # spotlights and lasers crossing the tree, 0..2
 sparkle = 1.0                  # sparkles from the blinders, 0..2
 burst = 0.8                    # rings bursting out on the beat during drops, 0..2
 
+# --------------------------------------------------------------------------------------- cathedral
+[cathedral]                    # Phase 16: the Cathedral, a church you walk around in (its own app, started from the panel)
+theme = "auto"                 # auto (changes with the music) | glacier | ember | prism | neon | aurora | acid
+brightness = 1.0               # overall brightness, 0.2..1.5
+pulse = 1.0                    # how hard alcoves and veins pulse with the music, 0..1.5
+destruction = 1.0              # how readily the building breaks apart, 0..1.5 (0 = it always stands)
+skeleton = 1.0                 # how often it turns into its neon skeleton, 0..1.5 (0 = never)
+majesty = 1.0                  # how much of the show is quiet, whole architecture, 0..1.5
+worlds = ["nebula", "koi", "aurora", "undercity", "armada"]  # worlds outside, in order; [] = only the night sky
+alcove_colors = []             # one "#rrggbb" per alcove lamp (36); "" = the theme's colour
+quality = "auto"               # auto | low | medium | high
+target_fps = 60.0              # lower the resolution by itself to hold this frame rate (0 = never)
+fullscreen = false             # start fullscreen
+fov_deg = 72.0                 # vertical field of view, degrees, 50..100
+mouse_sensitivity = 1.0        # mouse look speed, 0.1..5
+walk_speed = 4.0               # m/s, 1..12
+shake = 0.6                    # camera shake on heavy hits, 0..1.5 (0 = none)
+tour_after_s = 45.0            # the camera tours by itself after this long without input, s (0 = never)
+
 # --------------------------------------------------------------------------------------- hotkeys
 [hotkeys]
 cycle_mode = "Ctrl+Alt+M"

@@ -44,6 +44,100 @@ pub struct Config {
     /// A Twinkly Christmas tree that plays along (osc-app).
     #[serde(default)]
     pub tree: TreeConfig,
+    /// Phase 16: the Cathedral, its own app started from the panel (osc-app `--cathedral`).
+    #[serde(default)]
+    pub cathedral: CathedralConfig,
+}
+
+// ------------------------------------------------------------------------------------------ cathedral
+
+/// The Cathedral's colour themes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CathedralTheme {
+    /// Changes with the music's sections.
+    #[default]
+    Auto,
+    /// Teal and deep blue.
+    Glacier,
+    /// Molten gold and red.
+    Ember,
+    /// Every colour of stained glass.
+    Prism,
+    /// Magenta and cyan.
+    Neon,
+    /// Teal aurora over warm gold.
+    Aurora,
+    /// Acid green and violet.
+    Acid,
+}
+
+/// `[cathedral]`: Phase 16, the Cathedral.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CathedralConfig {
+    /// Colour theme.
+    pub theme: CathedralTheme,
+    /// Overall brightness. 0.2..1.5.
+    pub brightness: f32,
+    /// How hard alcoves and veins pulse with the music. 0..1.5.
+    pub pulse: f32,
+    /// How readily the building breaks apart (0 = it always stands). 0..1.5.
+    pub destruction: f32,
+    /// How often it turns into its neon skeleton (0 = never). 0..1.5.
+    pub skeleton: f32,
+    /// How much of the show is quiet, whole architecture. 0..1.5.
+    pub majesty: f32,
+    /// The worlds outside, in the order they come round. Empty = only the night sky.
+    pub worlds: Vec<crate::cathedral::World>,
+    /// Colour per alcove lamp as "#rrggbb"; "" or missing = the theme's.
+    pub alcove_colors: Vec<String>,
+    /// Render quality.
+    pub quality: ShowQuality,
+    /// Lower the resolution by itself to hold this frame rate. 0 = never.
+    pub target_fps: f32,
+    /// Start fullscreen.
+    pub fullscreen: bool,
+    /// Vertical field of view. Degrees, 50..100.
+    pub fov_deg: f32,
+    /// Mouse look speed. 0.1..5.
+    pub mouse_sensitivity: f32,
+    /// Walking speed. m/s, 1..12.
+    pub walk_speed: f32,
+    /// Camera shake on heavy hits (0 = none). 0..1.5.
+    pub shake: f32,
+    /// After this long without touching the controls the camera tours by itself. Seconds; 0 = never.
+    pub tour_after_s: f32,
+}
+
+impl Default for CathedralConfig {
+    fn default() -> Self {
+        use crate::cathedral::World;
+        CathedralConfig {
+            theme: CathedralTheme::Auto,
+            brightness: 1.0,
+            pulse: 1.0,
+            destruction: 1.0,
+            skeleton: 1.0,
+            majesty: 1.0,
+            worlds: vec![
+                World::Nebula,
+                World::Koi,
+                World::Aurora,
+                World::Undercity,
+                World::Armada,
+            ],
+            alcove_colors: Vec::new(),
+            quality: ShowQuality::Auto,
+            target_fps: 60.0,
+            fullscreen: false,
+            fov_deg: 72.0,
+            mouse_sensitivity: 1.0,
+            walk_speed: 4.0,
+            shake: 0.6,
+            tour_after_s: 45.0,
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------ tree
@@ -1890,6 +1984,39 @@ impl Config {
         }
         if a.bass_fft_every == 0 {
             errs.push("analysis.bass_fft_every must be ≥ 1".into());
+        }
+        let k = &self.cathedral;
+        for (name, x, lo, hi) in [
+            ("brightness", k.brightness, 0.2, 1.5),
+            ("pulse", k.pulse, 0.0, 1.5),
+            ("destruction", k.destruction, 0.0, 1.5),
+            ("skeleton", k.skeleton, 0.0, 1.5),
+            ("majesty", k.majesty, 0.0, 1.5),
+            ("target_fps", k.target_fps, 0.0, 360.0),
+            ("fov_deg", k.fov_deg, 50.0, 100.0),
+            ("mouse_sensitivity", k.mouse_sensitivity, 0.1, 5.0),
+            ("walk_speed", k.walk_speed, 1.0, 12.0),
+            ("shake", k.shake, 0.0, 1.5),
+            ("tour_after_s", k.tour_after_s, 0.0, 3600.0),
+        ] {
+            if !(lo..=hi).contains(&x) {
+                errs.push(format!("cathedral.{name} must be in {lo}..={hi}"));
+            }
+        }
+        if k.alcove_colors.len() > crate::cathedral::NUM_ALCOVES {
+            errs.push(format!(
+                "cathedral.alcove_colors has {} entries, at most {}",
+                k.alcove_colors.len(),
+                crate::cathedral::NUM_ALCOVES
+            ));
+        }
+        for (i, c) in k.alcove_colors.iter().enumerate() {
+            let hex = c.strip_prefix('#').unwrap_or("");
+            if !c.is_empty() && !(hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit())) {
+                errs.push(format!(
+                    "cathedral.alcove_colors[{i}] must be \"#rrggbb\" or \"\", is {c:?}"
+                ));
+            }
         }
         let v = &a.voices;
         for (name, x, lo, hi) in [
