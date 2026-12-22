@@ -299,6 +299,8 @@ fn vs_islets(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> 
         let b = berth(F.land.y, i);
         home = Islet(home.at + b.at * F.land.z, home.size + b.size * F.land.z);
     }
+    // Clear of hills that were asked to stand higher.
+    home.at.y += 80.0 * max(hill_share() - 1.0, 0.0);
     // They grow in with the land, and change matter when the world is half gone.
     let size = home.size * air_amount() * smoothstep(0.0, 0.35, abs(F.world.z - 0.5)) * F.world.w;
     if size < 0.5 { return o; }

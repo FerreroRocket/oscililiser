@@ -282,7 +282,7 @@ pub fn ui(panel: &mut Panel, ui: &mut Ui) {
     let right_w = (body.width() * 0.39).max(300.0).floor();
     let left = Rect::from_min_max(body.min, pos2(body.right() - right_w - gap, body.bottom()));
     let right = Rect::from_min_max(pos2(left.right() + gap, body.top()), body.max);
-    let worlds_h = 116.0;
+    let worlds_h = 156.0;
 
     let mut a = column(ui, left.with_max_y(left.bottom() - worlds_h));
     group_box(
@@ -736,6 +736,9 @@ fn worlds(panel: &mut Panel, ui: &mut Ui) {
         let r = panel.apply(REACTIVE, Value::Boolean(on));
         err(panel, r);
     }
+    for s in LAND_SLIDERS {
+        slider(panel, ui, s);
+    }
 }
 
 /// How a slider shows its value.
@@ -777,6 +780,12 @@ const SHOW_SLIDERS: [Slider; 6] = [
     ("SKELETON", "cathedral.skeleton", 0.0, 1.5, 0.05, Unit::Percent),
     ("MAJESTY", "cathedral.majesty", 0.0, 1.5, 0.05, Unit::Percent),
     ("SHAKE", "cathedral.shake", 0.0, 1.5, 0.05, Unit::Percent),
+];
+
+#[rustfmt::skip]
+const LAND_SLIDERS: [Slider; 2] = [
+    ("LAND WAVES", "cathedral.land_waves", 0.0, 2.0, 0.05, Unit::Percent),
+    ("BLDG WOBBLE", "cathedral.building_wobble", 0.0, 2.0, 0.05, Unit::Percent),
 ];
 
 #[rustfmt::skip]
@@ -975,7 +984,11 @@ mod tests {
             }
         }
         // Both ends of every slider are valid settings.
-        for (_, key, lo, hi, ..) in SHOW_SLIDERS.into_iter().chain(VIEW_SLIDERS) {
+        for (_, key, lo, hi, ..) in SHOW_SLIDERS
+            .into_iter()
+            .chain(LAND_SLIDERS)
+            .chain(VIEW_SLIDERS)
+        {
             let mut p = panel();
             for v in [lo, hi] {
                 p.apply(key, Value::Float(v))

@@ -12,6 +12,13 @@ const VORTEX: f32 = 5.0;
 fn react() -> f32 {
     return F.land.w;
 }
+// The user's sliders: how high the land rises, and how far the city's buildings move. 1 = as designed, 0..2.
+fn hill_share() -> f32 {
+    return F.land3.x;
+}
+fn wobble() -> f32 {
+    return F.land3.y;
+}
 // The music's spectrum at x = 0 (low) .. 1 (high), smooth between its 8 bands.
 fn band(x: f32) -> f32 {
     let t = clamp(x, 0.0, 1.0) * 7.0;
@@ -111,7 +118,7 @@ fn land_rise(p: vec2<f32>, full: f32) -> f32 {
     if F.land.z < 1.0 { h += (1.0 - F.land.z) * land_form(F.land.x, p); }
     if F.land.z > 0.0 { h += F.land.z * land_form(F.land.y, p); }
     let far = 1.0 - smoothstep(300.0, 1200.0, from_church(p));
-    return react() * room * full * (h * F.land2.x + 0.22 * shocks(p).x * far);
+    return react() * hill_share() * room * full * (h * F.land2.x + 0.22 * shocks(p).x * far);
 }
 // The colour cycle: theme colours run into each other as `x` (turns) and the land's hue go round. All of them
 // are full colours: the deep one at full light, not the pale spark.

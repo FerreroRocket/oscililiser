@@ -146,7 +146,7 @@ struct Rest {
 }
 // With reactive environments: higher waves, higher flight.
 fn lift() -> f32 {
-    return react() * 16.0 * F.land2.x;
+    return react() * hill_share() * 16.0 * F.land2.x;
 }
 fn swim(v: Rest, id: u32) -> Skin {
     let s = swimmer(id);

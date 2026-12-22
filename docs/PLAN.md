@@ -306,6 +306,7 @@ turned to neon by the same analysis. Detail and results: `docs/history/PHASE16.m
   `overlay` is neon over the whole stone. `Collider`s and `Module`s carry a `crumble::Role`.
 - **Reactive environments** (Phase 17): `CathedralState::land` (`LandShow`): shape and next shape, height, travel, colour cycle, 8 bands
   and 4 shocks. `amount` 0 = the worlds as before. Made by `conductor/land.rs`, on with `cathedral.reactive_world` or key `R`.
+  `waves` and `wobble` are the user's sliders (`cathedral.land_waves`, `cathedral.building_wobble`).
 - **`osc-cathedral`** (pure): plan and model of the church, `Conductor` (music → `CathedralState`), `Walker` (camera).
 - **`osc-cathedral-render`**: draws a `CathedralState`. `strobe` comes from the `FlashLimiter`; all other brightening passes
   the renderer's guard, which limits how fast the picture can get brighter.

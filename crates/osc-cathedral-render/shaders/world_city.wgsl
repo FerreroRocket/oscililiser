@@ -448,7 +448,7 @@ fn rock_at(j: u32) -> vec4<f32> {
     p.y += 5.0 * sin(phase() * 0.10 + f32(j) * 2.1);
     if react() > 0.0 {
         // Floating rocks ride their band, and are tossed up by the shocks.
-        p.y += react() * F.land2.x * (22.0 * (band(hash11(f32(j) + 9.0)) - 0.4) + 9.0 * shock_at(p).x);
+        p.y += react() * wobble() * F.land2.x * (22.0 * (band(hash11(f32(j) + 9.0)) - 0.4) + 9.0 * shock_at(p).x);
     }
     return vec4<f32>(p, 14.0 + 20.0 * g.z * g.z);
 }
@@ -470,7 +470,7 @@ fn rib(j: u32, s: f32) -> Rib {
     var o = rib_at_rest(j, s);
     if react() > 0.0 {
         let note = band(hash11(f32(j) * 1.7 + 2.0));
-        o.r *= 1.0 + react() * F.land2.x * (0.10 + 0.30 * note) * sin(s * 17.0 - way(1.1) + f32(j)) * smoothstep(1.0, 0.8, s);
+        o.r *= 1.0 + react() * wobble() * F.land2.x * (0.10 + 0.30 * note) * sin(s * 17.0 - way(1.1) + f32(j)) * smoothstep(1.0, 0.8, s);
     }
     return o;
 }
@@ -681,7 +681,7 @@ fn steps(a: f32, al: f32, l: f32, id: f32) -> vec4<f32> {
     var o = vec4<f32>(0.0);
     if F.land.z < 1.0 { o += (1.0 - F.land.z) * step_of(F.land.x, a, al, l, id); }
     if F.land.z > 0.0 { o += F.land.z * step_of(F.land.y, a, al, l, id); }
-    return o * react() * min(F.land2.x, 1.3);
+    return o * react() * wobble() * min(F.land2.x, 1.3);
 }
 fn plot(left: bool, c: f32, l: f32) -> Plot {
     let w = select(1.0, -1.0, left);
@@ -737,7 +737,7 @@ fn plot(left: bool, c: f32, l: f32) -> Plot {
         let aside = max(max(abs(dot(e, o.side)), abs(e.y)) - 9.0, 0.0);
         let clear_ = max(dot(e, o.out) - 9.0 + 1.6 * aside, o.rest);
         let room = max(min(min(from_church(o.p.xz) - 9.0, abs(o.p.x) - 20.0), clear_), 1.5);
-        let hit = 7.0 * shock_at(o.p).x * react() * F.land2.x;
+        let hit = 7.0 * shock_at(o.p).x * react() * wobble() * F.land2.x;
         o.front = mix(o.front, clamp(o.front + move_.x + hit, 1.5, room), react());
     }
     return o;
@@ -879,7 +879,7 @@ fn hang_radius(i: u32, l: f32) -> f32 {
     var swell = 1.0;
     if react() > 0.0 {
         // Its storeys breathe out in turn.
-        swell += react() * min(F.land2.x, 1.3) * (0.45 * band(fract(floor(l / 2.0) * 0.381966)) - 0.15 + 0.22 * sin(l * 0.9 - way(1.6)));
+        swell += react() * wobble() * min(F.land2.x, 1.3) * (0.45 * band(fract(floor(l / 2.0) * 0.381966)) - 0.15 + 0.22 * sin(l * 0.9 - way(1.6)));
     }
     return (9.0 + 5.0 * h.y) * (1.0 - pow(k, 1.5)) * (0.72 + 0.50 * step_) * swell + 0.9;
 }
@@ -1093,10 +1093,10 @@ fn stack_of(t: Town, i: u32, c: u32) -> Stack {
         let own = f32(i * STACKS + c);
         let far = t.p - CHURCH;
         let m = steps(atan2(far.x, -far.z) / PI, abs(atan2(far.x, -far.z)) * 2.0 / PI - 1.0, 12.0 + far.y / 12.0, own);
-        let grow = clamp(1.0 + 0.030 * m.y + react() * F.land2.x * 0.7 * (band(hash11(own * 0.77)) - 0.35), 0.6, 2.4);
+        let grow = clamp(1.0 + 0.030 * m.y + react() * wobble() * F.land2.x * 0.7 * (band(hash11(own * 0.77)) - 0.35), 0.6, 2.4);
         o.h *= grow;
         o.step_y *= grow;
-        out = max(0.7 * m.x + 0.4 * m.z, -1.0) + 6.0 * shock_at(t.p).x * react();
+        out = max(0.7 * m.x + 0.4 * m.z, -1.0) + 6.0 * shock_at(t.p).x * react() * wobble();
     }
     if t.hangs > 0.5 || t.tall == 0.0 {
         o.at = vec3<f32>(d.x * t.wide * 0.75, (g.x - 0.5) * 5.0, d.y * t.wide * 0.75);

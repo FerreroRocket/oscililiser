@@ -258,7 +258,7 @@ fn orb(i: u32) -> Orb {
         o.p.y += sin(ph * 0.2 + h.z * 9.0) * 5.0;
         if react() > 0.0 {
             // They ride on the land's height and jump with its shocks.
-            o.p.y += react() * (20.0 * F.land2.x + 24.0 * shocks(o.p.xz).x);
+            o.p.y += react() * hill_share() * (20.0 * F.land2.x + 24.0 * shocks(o.p.xz).x);
         }
     } else {
         o.tier = 2u;

@@ -182,6 +182,7 @@ pub struct FrameUniform {
     world3: [f32; 4],
     land: [f32; 4],
     land2: [f32; 4],
+    land3: [f32; 4],
     bands: [[f32; 4]; 2],
     shocks: [[f32; 4]; LAND_SHOCKS],
     voices: [[f32; 4]; NUM_VOICES],
@@ -239,6 +240,7 @@ impl FrameUniform {
         let l = &s.land;
         u.land = [l.a as u32 as f32, l.b as u32 as f32, l.mix, l.amount];
         u.land2 = [l.height, l.travel, l.hue, l.glow];
+        u.land3 = [l.waves, l.wobble, 0.0, 0.0];
         u.bands = [0, 4].map(|k| std::array::from_fn(|i| l.bands[k + i]));
         u.shocks = l.shocks.map(|x| [x.radius, x.level, x.width, x.hue]);
         u.voices = v

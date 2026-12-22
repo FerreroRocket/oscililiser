@@ -119,6 +119,8 @@ fn state(bright: bool, time: f32) -> CathedralState {
         b: LandShape::Vortex,
         mix: 0.5,
         height: 1.5 * k,
+        waves: 2.0,
+        wobble: 2.0,
         travel: time,
         hue: time,
         glow: k,

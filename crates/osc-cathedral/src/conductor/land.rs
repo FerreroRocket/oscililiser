@@ -74,6 +74,8 @@ pub struct Land {
     hue: f64,
     nudge: f32,
     glow: f32,
+    /// The user's sliders, eased: `LandShow::waves` and `wobble`.
+    share: [f32; 2],
     bands: [f32; LAND_BANDS],
     rings: [Option<Ring>; LAND_SHOCKS],
     launched: u32,
@@ -100,6 +102,7 @@ impl Default for Land {
             hue: 0.0,
             nudge: 0.0,
             glow: 0.0,
+            share: [1.0; 2],
             bands: [0.0; LAND_BANDS],
             rings: [None; LAND_SHOCKS],
             launched: 0,
@@ -208,7 +211,8 @@ impl Land {
         self.last_launch = f64::NEG_INFINITY;
     }
 
-    /// Advance one frame. `section` and `build` are the Conductor's; `on` is the user's toggle.
+    /// Advance one frame. `section` and `build` are the Conductor's; `on` is the user's toggle,
+    /// `share` their sliders for the hills and the buildings.
     pub fn update(
         &mut self,
         ear: &Ear,
@@ -216,6 +220,7 @@ impl Land {
         section: Section,
         build: f32,
         on: bool,
+        share: [f32; 2],
     ) -> LandShow {
         let (t, dt) = (ear.t, ear.dt);
         let step = dt / LAND_TOGGLE_S;
@@ -224,6 +229,13 @@ impl Land {
         } else {
             (self.on - step).max(0.0)
         };
+
+        for (now, to) in self.share.iter_mut().zip(share) {
+            if self.on <= 0.0 || (*now - to).abs() < 1e-3 {
+                *now = to;
+            }
+            approach(now, to, LAND_SHARE_TAU_S, dt);
+        }
 
         let silent = ear.silent;
         let quiet = super::looks::calm(ear);
@@ -376,6 +388,8 @@ impl Land {
                 0.0
             },
             height: clean(height, 0.0, 1.5),
+            waves: self.share[0],
+            wobble: self.share[1],
             travel: self.travel as f32,
             hue: self.hue as f32,
             glow: clean(self.glow, 0.0, 1.0),

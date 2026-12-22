@@ -105,6 +105,10 @@ pub struct CathedralConfig {
     pub worlds: Vec<crate::cathedral::World>,
     /// Reactive environments: the landscape outside changes shape and colour and dances.
     pub reactive_world: bool,
+    /// With it: how high the mountains, hills and waves rise (0 = the land lies still). 0..2.
+    pub land_waves: f32,
+    /// With it: how far the Undercity's buildings pump, lean and shift (0 = they stand still). 0..2.
+    pub building_wobble: f32,
     /// Colour per alcove lamp as "#rrggbb"; "" or missing = the theme's.
     pub alcove_colors: Vec<String>,
     /// Render quality.
@@ -144,6 +148,8 @@ impl Default for CathedralConfig {
                 World::Armada,
             ],
             reactive_world: false,
+            land_waves: 1.0,
+            building_wobble: 1.0,
             alcove_colors: Vec::new(),
             quality: ShowQuality::Auto,
             target_fps: 0.0,
@@ -2009,6 +2015,8 @@ impl Config {
             ("destruction", k.destruction, 0.0, 1.5),
             ("skeleton", k.skeleton, 0.0, 1.5),
             ("majesty", k.majesty, 0.0, 1.5),
+            ("land_waves", k.land_waves, 0.0, 2.0),
+            ("building_wobble", k.building_wobble, 0.0, 2.0),
             ("target_fps", k.target_fps, 0.0, 360.0),
             ("fov_deg", k.fov_deg, 50.0, 100.0),
             ("mouse_sensitivity", k.mouse_sensitivity, 0.1, 5.0),

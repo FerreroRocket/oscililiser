@@ -247,6 +247,8 @@ impl Conductor {
         self.cfg.destruction = fix(k.destruction, 0.0, 1.5, 1.0);
         self.cfg.skeleton = fix(k.skeleton, 0.0, 1.5, 1.0);
         self.cfg.majesty = fix(k.majesty, 0.0, 1.5, 1.0);
+        self.cfg.land_waves = fix(k.land_waves, 0.0, 2.0, 1.0);
+        self.cfg.building_wobble = fix(k.building_wobble, 0.0, 2.0, 1.0);
         self.cfg.shake = fix(k.shake, 0.0, 1.5, 0.0);
         self.custom = std::array::from_fn(|i| {
             let hex = k.alcove_colors.get(i)?;
@@ -962,6 +964,7 @@ impl Conductor {
             self.section,
             self.build,
             self.reactive,
+            [self.cfg.land_waves, self.cfg.building_wobble],
         );
         self.compose(land)
     }

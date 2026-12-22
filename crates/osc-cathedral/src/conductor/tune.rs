@@ -94,6 +94,8 @@ pub const WHOLE_AT_FIRST_S: f64 = 45.0;
 // ------------------------------------------------------------------ reactive environments (land.rs)
 /// Time the land's show takes to come or go when toggled. s.
 pub const LAND_TOGGLE_S: f32 = 1.5;
+/// How fast the land follows its sliders. Seconds.
+pub const LAND_SHARE_TAU_S: f32 = 0.15;
 /// Bars a land shape lasts, in busy and in calm music.
 pub const LAND_BARS: (u32, u32) = (8, 16);
 /// Cross-fade to the next shape, beats: on a phrase, on a drop, and to hurry a running one out of the way.

@@ -166,7 +166,7 @@ fn course(i: u32, ago: f32) -> vec3<f32> {
     var p = CHURCH + dir * x + side * off + vec3<f32>(0.0, high, 0.0) + own + weave;
     if react() > 0.0 {
         // Over the peaks, wing by wing.
-        p.y += react() * (55.0 * F.land2.x + 30.0 * band(h.y));
+        p.y += react() * hill_share() * (55.0 * F.land2.x + 30.0 * band(h.y));
     }
     return p;
 }

@@ -77,3 +77,8 @@ The user: the skies "look like a skybox image being stretched". They were: the p
 - `islets`: up to 70 rocks that ride in the shapes; each vertex marches the cloud between it and the eye, so they sink into it.
 - Clouds lie behind all land and church (they are composed with the sky): none pass in front of a mountain.
 - Cost on the software renderer at 960x400: `air` about 30 ms, `scene` +9 to +14 %. Not measured on a real GPU.
+
+### The user's sliders
+`cathedral.land_waves` and `cathedral.building_wobble` (0..2, 1 = as designed; Cathedral tab, under REACTIVE WORLDS). They reach the
+shaders as `LandShow::waves` / `wobble` (`F.land3`, `hill_share()` / `wobble()`), eased in `land.rs`. The first scales the hills and
+what has to stay clear of them (koi, ships, orbs), the second the Undercity's houses, towns, rocks and struts. Clouds keep their size.

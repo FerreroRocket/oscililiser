@@ -3,7 +3,8 @@
 //! `church_preview <out dir> <scenario>[,<scenario>...] [--size 640x360] [--quality low|medium|high]
 //!  [--look new|classic] [--cam x,y,z] [--yaw deg] [--pitch deg] [--fov deg] [--time s] [--world name] [--reveal 0..1] [--repeat n]
 //!  [--slow 1] [--bones 0..1] [--land shape --height h --travel s --hue turns
-//!  --shock radius --amount 0..1 --bands gain --next shape --mix 0..1] [--sink 0..1]`
+//!  --shock radius --amount 0..1 --bands gain --next shape --mix 0..1] [--sink 0..1]
+//!  [--waves 0..2] [--wobble 0..2]`
 
 use osc_cathedral::Model;
 use osc_cathedral::model::{Module, Piece, Seg, Vertex, material};
@@ -119,6 +120,9 @@ fn main() {
         }
         // The meadow over the church's floor.
         s.floor.sink = num("--sink").unwrap_or(s.floor.sink);
+        // The user's sliders.
+        s.land.waves = num("--waves").unwrap_or(s.land.waves);
+        s.land.wobble = num("--wobble").unwrap_or(s.land.wobble);
         s.land.amount = num("--amount").unwrap_or(s.land.amount);
         for i in 0..num("--repeat").map_or(1, |n| n as usize) {
             // Repeats show the steady cost (shadow maps are kept).
@@ -237,6 +241,8 @@ fn land(shape: &str, height: f32, travel: f32, hue: f32) -> LandShow {
         hue,
     };
     LandShow {
+        waves: 1.0,
+        wobble: 1.0,
         amount: 1.0,
         a,
         b: a,

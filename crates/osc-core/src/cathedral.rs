@@ -364,6 +364,10 @@ pub struct LandShow {
     pub mix: f32,
     /// How high the shapes stand. 0..1.5.
     pub height: f32,
+    /// The user's own share of the hills' and waves' height. 1 = as designed, 0..2.
+    pub waves: f32,
+    /// The user's own share of how far the city's buildings move. 1 = as designed, 0..2.
+    pub wobble: f32,
     /// Phase of what moves. Seconds, continuous, faster with the energy (wraps only while off).
     pub travel: f32,
     /// Turns of the colour cycle. Continuous (wraps at 64).

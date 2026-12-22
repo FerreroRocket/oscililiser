@@ -187,3 +187,39 @@ fn survives_nonsense_and_seeks() {
         check_ranges(&s.land);
     }
 }
+
+#[test]
+fn the_sliders_glide_and_touch_nothing_else() {
+    let song = song(174.0, &ARRANGEMENT);
+    let voices = VoiceFrame::default();
+    let mut k = config();
+    k.cathedral.reactive_world = true;
+    let (mut plain, mut moved) = (Conductor::new(&k), Conductor::new(&k));
+    let mut last = (1.0, 1.0);
+    for i in 1..1200u32 {
+        let t = f64::from(i) / 60.0;
+        if i == 600 {
+            k.cathedral.land_waves = 2.0;
+            k.cathedral.building_wobble = 0.0;
+            moved.set_config(&k);
+        }
+        let hop = ((t / HOP) as usize - 1).min(song.states.len() - 1);
+        let input = Input {
+            time: t,
+            dt: 1.0 / 60.0,
+            state: &song.states[hop],
+            events: &[],
+            voices: &voices,
+            eye: [0.0, 1.7, -8.0],
+        };
+        let a = plain.update(&input);
+        let mut b = moved.update(&input);
+        let now = (b.land.waves, b.land.wobble);
+        assert!((now.0 - last.0).abs() < 0.2 && (now.1 - last.1).abs() < 0.2);
+        last = now;
+        assert_eq!((a.land.waves, a.land.wobble), (1.0, 1.0));
+        (b.land.waves, b.land.wobble) = (a.land.waves, a.land.wobble);
+        assert_eq!(a, b, "at {t}");
+    }
+    assert_eq!(last, (2.0, 0.0));
+}
