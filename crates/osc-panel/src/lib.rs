@@ -7,8 +7,9 @@
 //! - friendly "feel" sliders mapped onto advanced keys ([`model::Feel`])
 //! - start / stop / restart the visualiser
 //!
-//! **Show tab** (Phase 14E): the light show's style (Stage / Hybrid / Scope / Classic), rig layout with a
-//! top-down schematic, look sliders (movement, energy, fog, edge-mode intensity) and stage quality ([`show`]).
+//! **Show tab** (Phase 14E): the light show's style (Stage / Hybrid / Scope / Classic /
+//! Oscilliscape), rig layout with a top-down schematic, look sliders (movement, energy, fog, edge-mode
+//! intensity; `[show.scape]` for Oscilliscape) and stage quality ([`show`]).
 //!
 //! **Colours tab** (Phase 13): custom colour presets: per-element colours, an oscilloscope gradient,
 //! colour cycling and sound-colour rules ([`presets`] holds the logic, [`colours`] the UI).

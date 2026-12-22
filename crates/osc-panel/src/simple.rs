@@ -217,19 +217,31 @@ fn display(panel: &mut Panel, ui: &mut Ui) {
     // Phase 14E: the light-show style, one click away (the Show tab has the rest).
     ui.add_space(2.0);
     let style = panel.settings.str_at(crate::show::STYLE);
+    // A drop-down: five radios don't fit on one line.
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
         crt_label(ui, "> SHOW ", GREEN)
             .on_hover_text("show.style: how the light show is drawn\n(the Show tab has the rest: where the lights go, look, quality)");
-        for c in crate::show::STYLES {
-            ui.add_space(6.0);
-            if crt_radio(ui, style == c.value, c.label)
-                .on_hover_text(format!("show.style = \"{}\"\n{}", c.value, c.blurb))
-                .clicked()
-                && style != c.value
-            {
-                crate::show::choose(panel, crate::show::STYLE, c.value);
-            }
+        let shown = crate::show::STYLES
+            .iter()
+            .find(|c| c.value == style)
+            .map_or(style.as_str(), |c| c.label);
+        let mut pick = None;
+        egui::ComboBox::from_id_salt(crate::show::STYLE)
+            .selected_text(shown)
+            .width(170.0)
+            .show_ui(ui, |ui| {
+                for c in crate::show::STYLES {
+                    if ui
+                        .selectable_label(c.value == style, c.label)
+                        .on_hover_text(format!("show.style = \"{}\"\n{}", c.value, c.blurb))
+                        .clicked()
+                    {
+                        pick = Some(c.value);
+                    }
+                }
+            });
+        if let Some(v) = pick.filter(|v| *v != style) {
+            crate::show::choose(panel, crate::show::STYLE, v);
         }
     });
     if mode == "edge" {

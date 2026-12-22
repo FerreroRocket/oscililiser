@@ -26,6 +26,8 @@ fn panel() -> Panel {
 }
 
 const TALL: [u32; 2] = [900, 800];
+/// The window's minimum size.
+const MIN: [u32; 2] = [820, 600];
 
 fn save(path: &Path, rgba: &[u8]) {
     save_sized(path, rgba, SIZE);
@@ -179,6 +181,26 @@ fn show(off: &mut Offscreen, out: &Path, t: Option<f64>) {
     save(
         &out.join("panel_show_scope.png"),
         &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+
+    let mut p = panel();
+    p.tab = Tab::Show;
+    p.apply("show.style", Value::String("oscilliscape".into()))
+        .unwrap();
+    save(
+        &out.join("panel_show_oscilliscape.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+    save_sized(
+        &out.join("panel_show_oscilliscape_min.png"),
+        &off.render(&mut p, MIN, 3, vec![], t),
+        MIN,
+    );
+    p.tab = Tab::Simple;
+    save_sized(
+        &out.join("panel_show_oscilliscape_simple_min.png"),
+        &off.render(&mut p, MIN, 3, vec![], t),
+        MIN,
     );
 
     let mut p = panel();
