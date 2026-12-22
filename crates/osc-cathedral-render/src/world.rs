@@ -147,12 +147,14 @@ const ITEMS: &[Item] = &{
             Solid,
         ),
         item(3, "land", Free(72 * 144 * 6), [1; 3], AURORA, true, Solid),
-        // 288 pieces of the portal, 44 bridges, then towers of 26 boxes.
+        // 13 struts and 13 floating rocks: 30 rings of 14 sides.
+        item(4, "bones", Free(30 * 14 * 6), [26; 3], CITY, true, Solid),
+        // 170 pieces of the portal, then towns of 96 boxes (50, 85 or 130 of them: the shader knows too).
         item(
             4,
             "city",
             Free(36),
-            [332 + 26 * 110, 332 + 26 * 190, 332 + 26 * 280],
+            [170 + 96 * 50, 170 + 96 * 85, 170 + 96 * 130],
             CITY,
             true,
             Solid,
@@ -188,16 +190,28 @@ const ITEMS: &[Item] = &{
         item(2, "petals", Free(6), [400, 800, 1200], KOI, true, Glow),
         item(3, "fireflies", Free(6), [250, 450, 700], AURORA, true, Glow),
         item(4, "portal", Free(6), [1; 3], CITY, true, Glow),
+        item(4, "cables", Free(12 * 6), [70, 120, 180], CITY, true, Glow),
+        // One glow per town, then puffs of smoke.
         item(
             4,
-            "lamps",
+            "smoke",
             Free(6),
-            [12_000, 24_000, 40_000],
+            [50 + 63, 85 + 108, 130 + 171],
             CITY,
             true,
             Glow,
         ),
-        item(4, "traffic", Free(6), [1000, 1800, 2600], CITY, true, Glow),
+        // 2400 stars outside, then lamps.
+        item(
+            4,
+            "lamps",
+            Free(6),
+            [9_000, 16_000, 26_000],
+            CITY,
+            true,
+            Glow,
+        ),
+        item(4, "traffic", Free(6), [300, 500, 700], CITY, true, Glow),
         item(
             5,
             "trails",
