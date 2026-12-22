@@ -951,14 +951,14 @@ impl Conductor {
             1.0 - self.looks.weights[0],
         );
         let tint = mix(tint, warm, 0.45 * open);
-        let level = self.blend([1.0, 0.4, 0.3, 0.45, 0.2]) * (1.0 - open) + 0.85 * open;
+        let level = self.blend([1.45, 0.55, 0.45, 0.55, 0.3]) * (1.0 - open) + 0.85 * open;
         let level = level * (1.0 + 0.12 * kick * pulse) * (1.0 - 0.55 * hush);
         let keys = self.keys.state(t, tint, level, build);
 
         // ------------------------------------------------------------ alcoves
         let (drop, quiet) = (self.drop_w, self.quiet);
         // In a drop the alcoves play hard whatever the look.
-        let gain = self.blend([0.25, 1.15, 0.45, 0.45, 0.55]).max(0.8 * drop) * pulse;
+        let gain = self.blend([0.35, 1.4, 0.55, 0.55, 0.65]).max(0.8 * drop) * pulse;
         let rainbow = self.looks.rainbow();
         let slow = (t % 1000.0) as f32;
         let mut alcoves = [AlcoveLight::default(); NUM_ALCOVES];
@@ -975,8 +975,8 @@ impl Conductor {
             }
             // Slow waves from the west door to the altar.
             let swell = wave(slow * 0.09 - a.along * 0.9);
-            let majesty = 0.12 + 0.45 * swell * swell + 0.12 * self.ear.bass;
-            let rest = self.blend([majesty, 0.03, 0.04, 0.07, 0.04]);
+            let majesty = 0.3 + 0.55 * swell * swell + 0.2 * self.ear.bass;
+            let rest = self.blend([majesty, 0.08, 0.08, 0.12, 0.08]);
             // Quiet music never leaves the alcoves black.
             let rest = rest.max(0.6 * majesty * quiet);
             let rest = rest + 0.12 * build * wave(slow * 2.0 - a.along);
@@ -994,7 +994,7 @@ impl Conductor {
         let pulses = self.veins.state(t, !self.strobes_on(), pulse);
 
         // ------------------------------------------------------------ air
-        let ambient_level = self.blend([0.026, 0.006, 0.006, 0.01, 0.006]) * loud + 0.016 * hush;
+        let ambient_level = self.blend([0.075, 0.016, 0.014, 0.022, 0.014]) * loud + 0.016 * hush;
         let ambient = scale(mix(colors[2], white, 0.25), ambient_level * (1.0 + open));
         let windows = self.blend([0.75, 0.22, 0.18, 0.4, 0.3]) * loud
             + hush * (0.35 + 0.15 * breath)
