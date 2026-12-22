@@ -17,7 +17,7 @@ pub enum Ease {
 }
 
 impl Ease {
-    fn at(self, x: f32) -> f32 {
+    pub fn at(self, x: f32) -> f32 {
         match self {
             Ease::Smooth => x * x * (3.0 - 2.0 * x),
             Ease::Out => 1.0 - (1.0 - x) * (1.0 - x) * (1.0 - x),

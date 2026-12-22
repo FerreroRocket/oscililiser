@@ -37,7 +37,7 @@ const KEYS: &str = "\
   WASD / arrows walk · Space jump (up) · Ctrl or C down (flying) · Shift run
   V walk / fly · T tour on / off · 1-6 hold a world (again: let go)
   B building whole / broken / auto · N neon skeleton on / off / auto · L strobe on / off
-  F11 or F fullscreen · G look new / classic · F1 control panel · [ ] sync delay (sync-out) · I debug line · H this help
+  F11 or F fullscreen · G look new / classic · R reactive worlds on / off · F1 control panel · [ ] sync delay (sync-out) · I debug line · H this help
   F3 or P frames per second on / off";
 
 /// Longest time step the walker takes (after a stall it must not jump through a wall).
@@ -62,6 +62,8 @@ enum Command {
     Strobe,
     /// The new look or the classic one.
     Look,
+    /// Reactive environments on / off.
+    Reactive,
     /// Sync-out delay, ms.
     Delay(f64),
 }
@@ -161,6 +163,7 @@ fn command(code: Option<KeyCode>, logical: &Key) -> Option<Command> {
             "n" => Some(Command::Skeleton),
             "l" => Some(Command::Strobe),
             "g" => Some(Command::Look),
+            "r" => Some(Command::Reactive),
             "[" => Some(Command::Delay(-10.0)),
             "]" => Some(Command::Delay(10.0)),
             _ => None,
@@ -418,6 +421,8 @@ struct App {
     fps: Fps,
     /// The look asked for: the settings', until `G` changes it for this session.
     style: CathedralLook,
+    /// Reactive environments: the settings', until `R` changes it for this session.
+    reactive: bool,
     /// The last frame couldn't be drawn: don't spin.
     stalled: bool,
     error: Option<anyhow::Error>,
@@ -564,6 +569,14 @@ impl App {
                 self.conductor.set_look(self.style);
                 outln!("look: {}", look_name(self.style).to_lowercase());
             }
+            Command::Reactive => {
+                self.reactive = !self.reactive;
+                self.conductor.set_reactive(self.reactive);
+                outln!(
+                    "reactive worlds {}",
+                    if self.reactive { "ON" } else { "off" }
+                );
+            }
             Command::Delay(ms) => match &self.feed.sync {
                 Some(ctl) => ctl.nudge(ms),
                 None => outln!("[ / ] change the audio delay in sync-out mode only"),
@@ -618,6 +631,11 @@ impl App {
         }
         // `G` holds for the session whatever else is saved.
         self.conductor.set_look(self.style);
+        // So does `R`.
+        if r.has("cathedral.reactive_world") {
+            self.reactive = r.config.cathedral.reactive_world;
+        }
+        self.conductor.set_reactive(self.reactive);
         r.print();
         self.config = r.config;
     }
@@ -1006,6 +1024,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
         tour: Tour::new(Instant::now()),
         fps: Fps::default(),
         style: config.cathedral.look,
+        reactive: config.cathedral.reactive_world,
         stalled: false,
         error: None,
         stop,
@@ -1069,6 +1088,11 @@ mod tests {
         assert_eq!(command(Some(KeyCode::KeyI), &ch("i")), Some(Command::Debug));
         assert_eq!(command(Some(KeyCode::KeyP), &ch("p")), Some(Command::Fps));
         assert_eq!(command(Some(KeyCode::KeyG), &ch("g")), Some(Command::Look));
+        assert_eq!(
+            command(Some(KeyCode::KeyR), &ch("R")),
+            Some(Command::Reactive)
+        );
+        assert!(KEYS.contains("R reactive worlds"));
         let f3 = Key::Named(NamedKey::F3);
         assert_eq!(command(Some(KeyCode::F3), &f3), Some(Command::Fps));
         // AZERTY's digit row types punctuation.

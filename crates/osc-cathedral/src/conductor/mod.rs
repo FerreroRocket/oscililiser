@@ -6,6 +6,7 @@
 //! - `veins`: pulses in the stone.
 //! - `breakup`: the building coming apart and returning.
 //! - `ground`: the floor sinking into the meadow, turning neon and dancing.
+//! - `land`: reactive environments, the landscape's own show.
 //! - `tune`: every tunable number.
 
 mod anim;
@@ -15,6 +16,7 @@ mod drift;
 mod ear;
 mod ground;
 mod lamps;
+mod land;
 mod looks;
 mod theme;
 mod tune;
@@ -29,6 +31,7 @@ use ear::Ear;
 use ground::{Above, Ground};
 pub use lamps::CALM;
 use lamps::{Keys, Organ, Stroke};
+use land::Land;
 use looks::{Look, Looks, Outside, calm};
 use osc_core::cathedral::{
     AlcoveLight, CathedralCamera, CathedralState, LandShow, NUM_ALCOVES, Rgb, World, Zone,
@@ -121,6 +124,7 @@ pub struct Conductor {
     ground: Ground,
     /// Reactive environments are on.
     reactive: bool,
+    land: Land,
     /// Neon over the standing stone.
     overlay: Tween,
     /// The gentle openings of music that doesn't drop.
@@ -179,6 +183,7 @@ impl Conductor {
             skeleton: Tween::at(0.0),
             ground: Ground::default(),
             reactive: false,
+            land: Land::default(),
             overlay: Tween::at(0.0),
             drift: Drift::default(),
             drift_neon: false,
@@ -781,6 +786,7 @@ impl Conductor {
             self.looks.rebase(then, now);
             self.skeleton.rebase(then, now);
             self.ground.rebase(then, now);
+            self.land.rebase(then, now);
             self.overlay.rebase(then, now);
             self.organ.clear();
             self.veins.clear();
@@ -950,7 +956,14 @@ impl Conductor {
         }
         self.update_overlay(look, want > 0.0);
 
-        self.compose()
+        let land = self.land.update(
+            &self.ear,
+            input.state,
+            self.section,
+            self.build,
+            self.reactive,
+        );
+        self.compose(land)
     }
 
     /// The standing church as neon: every stone's lines lit, before a dissolve into the bare skeleton,
@@ -972,7 +985,7 @@ impl Conductor {
         }
     }
 
-    fn compose(&mut self) -> CathedralState {
+    fn compose(&mut self, land: LandShow) -> CathedralState {
         let (t, dt) = (self.ear.t, self.ear.dt);
         let colors = self.looks.colors(t);
         let skeleton = self.skeleton.value(t).clamp(0.0, 1.0);
@@ -1133,7 +1146,7 @@ impl Conductor {
             broken,
             floor: self.ground.state(&self.ear),
             world: self.outside.state(kick, snare),
-            land: LandShow::default(),
+            land,
             haze: haze.clamp(0.0, 1.0),
             exposure: self.state.exposure,
             strobe,

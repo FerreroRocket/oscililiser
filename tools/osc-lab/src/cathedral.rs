@@ -115,6 +115,9 @@ pub struct CathedralArgs {
     /// Hold the neon skeleton on.
     #[arg(long)]
     skeleton: bool,
+    /// Turn reactive environments on (`cathedral.reactive_world`).
+    #[arg(long)]
+    reactive: bool,
     /// Also write the show's state, one row per output frame.
     #[arg(long)]
     state_csv: Option<PathBuf>,
@@ -280,7 +283,8 @@ fn fixed(
 
 const CSV_HEADER: &str = "t,section,bpm,strobe,exposure,skeleton,lines,windows,veins,haze,skin,\
 world,next,mix,reveal,level,out,fall,float,gather,crack,alcoves,pulses,x,y,z,yaw,pitch,\
-bones,sink,neon,dance,overlay";
+bones,sink,neon,dance,overlay,\
+land_amount,land_a,land_b,land_mix,land_height,land_travel,land_hue,land_glow,land_bass,land_shocks";
 
 fn csv_row(t: f64, s: &CathedralState, m: &MusicState) -> String {
     let z = &s.broken.zones;
@@ -288,10 +292,16 @@ fn csv_row(t: f64, s: &CathedralState, m: &MusicState) -> String {
     let alcoves = s.alcoves.iter().map(|a| a.level).sum::<f32>() / s.alcoves.len() as f32;
     let pulses = s.pulses.iter().filter(|p| p.level > 0.0).count();
     let c = &s.camera;
+    let l = &s.land;
+    let shocks = l.shocks.iter().filter(|s| s.level > 0.0).count();
+    let land = format!(
+        "{:.3},{:?},{:?},{:.3},{:.3},{:.2},{:.3},{:.3},{:.3},{shocks}",
+        l.amount, l.a, l.b, l.mix, l.height, l.travel, l.hue, l.glow, l.bands[0],
+    );
     format!(
         "{t:.3},{},{:.1},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:?},{:?},{:?},{:.3},{:.3},{:.3},\
          {:.3},{:.3},{:.3},{:.3},{:.3},{alcoves:.3},{pulses},{:.2},{:.2},{:.2},{:.3},{:.3},\
-         {:.3},{:.3},{:.3},{:.3},{:.3}",
+         {:.3},{:.3},{:.3},{:.3},{:.3},{land}",
         m.section.name(),
         m.tempo_bpm,
         s.strobe,
@@ -336,6 +346,7 @@ pub fn run(args: CathedralArgs, mut config: Config) -> Result<()> {
     if let Some(l) = args.look {
         config.cathedral.look = l;
     }
+    config.cathedral.reactive_world |= args.reactive;
     if !(args.fps >= 1.0 && args.width > 0 && args.height > 0) {
         bail!("--width, --height and --fps must be positive");
     }

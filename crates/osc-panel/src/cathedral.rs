@@ -17,6 +17,8 @@ use toml::Value;
 pub const COLORS: &str = "cathedral.alcove_colors";
 /// Settings key of the worlds.
 pub const WORLDS: &str = "cathedral.worlds";
+/// Settings key of the reactive environments.
+pub const REACTIVE: &str = "cathedral.reactive_world";
 
 /// Text size of the compact rows.
 const SZ: f32 = 17.0;
@@ -280,7 +282,7 @@ pub fn ui(panel: &mut Panel, ui: &mut Ui) {
     let right_w = (body.width() * 0.39).max(300.0).floor();
     let left = Rect::from_min_max(body.min, pos2(body.right() - right_w - gap, body.bottom()));
     let right = Rect::from_min_max(pos2(left.right() + gap, body.top()), body.max);
-    let worlds_h = 96.0;
+    let worlds_h = 116.0;
 
     let mut a = column(ui, left.with_max_y(left.bottom() - worlds_h));
     group_box(
@@ -724,6 +726,16 @@ fn worlds(panel: &mut Panel, ui: &mut Ui) {
             }
         });
     }
+    let mut on = panel.settings.bool_at(REACTIVE);
+    if crt_check(ui, &mut on, "REACTIVE WORLDS")
+        .on_hover_text(format!(
+            "The landscape outside changes shape and colour and dances with the music.\n{REACTIVE}"
+        ))
+        .changed()
+    {
+        let r = panel.apply(REACTIVE, Value::Boolean(on));
+        err(panel, r);
+    }
 }
 
 /// How a slider shows its value.
@@ -979,6 +991,8 @@ mod tests {
         .unwrap();
         assert_eq!(base.cathedral.worlds.len(), WORLD_CHOICES.len());
         assert!(p.settings.setting(COLORS).is_some());
+        q.apply(REACTIVE, Value::Boolean(true)).unwrap();
+        assert!(q.settings.bool_at(REACTIVE));
     }
 
     #[test]

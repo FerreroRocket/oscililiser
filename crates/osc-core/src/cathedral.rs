@@ -364,7 +364,7 @@ pub struct LandShow {
     pub mix: f32,
     /// How high the shapes stand. 0..1.5.
     pub height: f32,
-    /// Phase of what moves. Seconds, continuous, faster with the energy (wraps at 4096, unseen).
+    /// Phase of what moves. Seconds, continuous, faster with the energy (wraps only while off).
     pub travel: f32,
     /// Turns of the colour cycle. Continuous (wraps at 64).
     pub hue: f32,

@@ -90,3 +90,51 @@ pub const DRIFT_FALL_BARS: u32 = 4;
 
 /// After the start or a `Resume` only a real drop may open the church. s.
 pub const WHOLE_AT_FIRST_S: f64 = 45.0;
+
+// ------------------------------------------------------------------ reactive environments (land.rs)
+/// Time the land's show takes to come or go when toggled. s.
+pub const LAND_TOGGLE_S: f32 = 1.5;
+/// Bars a land shape lasts, in busy and in calm music.
+pub const LAND_BARS: (u32, u32) = (8, 16);
+/// Cross-fade to the next shape, beats: on a phrase, on a drop, and to hurry a running one out of the way.
+pub const LAND_FADE_BEATS: (f64, f64, f64) = (2.0 * BAR, 1.0, 1.0);
+/// The land answers a drop this many beats after the church.
+pub const LAND_DROP_LAG_BEATS: f64 = 2.0;
+/// Extra height slammed on by a drop, and the time it takes to die away. s.
+pub const LAND_SLAM: f32 = 0.45;
+/// See [`LAND_SLAM`].
+pub const LAND_SLAM_TAU_S: f32 = 6.0;
+/// Share the height breathes with each kick, and with each beat of loud music without one.
+pub const LAND_KICK: f32 = 0.22;
+/// See [`LAND_KICK`].
+pub const LAND_BEAT: f32 = 0.08;
+/// Kick breathing: attack (s) and decay (beats).
+pub const LAND_KICK_ATTACK_S: f32 = 0.05;
+/// See [`LAND_KICK_ATTACK_S`].
+pub const LAND_KICK_TAU_BEATS: f32 = 0.35;
+/// Smoothing of the height, and of the bands up and down. s.
+pub const LAND_HEIGHT_TAU_S: f32 = 0.3;
+/// See [`LAND_HEIGHT_TAU_S`].
+pub const LAND_BAND_TAU_S: (f32, f32) = (0.03, 0.35);
+/// Bars the colour cycle takes for one turn at a middling energy.
+pub const LAND_HUE_BARS: f64 = 32.0;
+/// Turns the colour is nudged on by a new shape, and how fast. s.
+pub const LAND_HUE_NUDGE: f32 = 0.09;
+/// See [`LAND_HUE_NUDGE`].
+pub const LAND_HUE_NUDGE_TAU_S: f32 = 0.8;
+/// Shocks start at this radius and have faded out at the second. m.
+pub const LAND_SHOCK_FROM_M: f32 = 25.0;
+/// See [`LAND_SHOCK_FROM_M`].
+pub const LAND_SHOCK_END_M: f32 = 680.0;
+/// Slowest and fastest shock. m/s.
+pub const LAND_SHOCK_MPS: (f32, f32) = (90.0, 160.0);
+/// Half width of a shock at its start and end. m.
+pub const LAND_SHOCK_WIDTH_M: (f32, f32) = (6.0, 18.0);
+/// Time a shock takes to light up. s.
+pub const LAND_SHOCK_ATTACK_S: f32 = 0.08;
+/// Kicks at least this strong send a shock, at most every so many beats.
+pub const LAND_SHOCK_KICK: (f32, f64) = (0.6, 2.0);
+/// Downbeats send one from this energy.
+pub const LAND_SHOCK_ENERGY: f32 = 0.45;
+/// A busy slot is only taken over once its shock is this faint.
+pub const LAND_SHOCK_FAINT: f32 = 0.05;

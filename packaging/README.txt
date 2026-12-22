@@ -7,6 +7,7 @@ THE CATHEDRAL: a church you can walk around in, that plays the music. Open the
 panel's Cathedral tab and press ENTER THE CATHEDRAL (it stops the visualiser).
 Click to look with the mouse, Esc to release it (again to quit), WASD to walk,
 F3 (or P) shows the frame rate, G switches between the new and classic look,
+R turns reactive worlds on and off (the landscape outside dances with the music),
 H prints all the keys. Alcove lamp colours are set on the same tab.
 
 Settings are saved to %APPDATA%\oscililiser\settings.toml (only what you change).
