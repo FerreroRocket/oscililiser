@@ -2424,7 +2424,7 @@ dependencies = [
 
 [[package]]
 name = "osc-analysis"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "criterion",
  "osc-core",
@@ -2434,7 +2434,7 @@ dependencies = [
 
 [[package]]
 name = "osc-app"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2464,14 +2464,14 @@ dependencies = [
 
 [[package]]
 name = "osc-audio"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rtrb",
 ]
 
 [[package]]
 name = "osc-cathedral"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bytemuck",
  "osc-core",
@@ -2481,7 +2481,7 @@ dependencies = [
 
 [[package]]
 name = "osc-cathedral-render"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bytemuck",
  "osc-cathedral",
@@ -2493,7 +2493,7 @@ dependencies = [
 
 [[package]]
 name = "osc-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "toml",
@@ -2501,7 +2501,7 @@ dependencies = [
 
 [[package]]
 name = "osc-director"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "osc-core",
  "osc-scape",
@@ -2511,7 +2511,7 @@ dependencies = [
 
 [[package]]
 name = "osc-lab"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2533,7 +2533,7 @@ dependencies = [
 
 [[package]]
 name = "osc-panel"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -2552,7 +2552,7 @@ dependencies = [
 
 [[package]]
 name = "osc-render"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bytemuck",
  "osc-core",
@@ -2566,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "osc-scape"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "osc-core",
  "toml",
@@ -2574,7 +2574,7 @@ dependencies = [
 
 [[package]]
 name = "osc-settings"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "osc-core",
  "toml",
@@ -2582,7 +2582,7 @@ dependencies = [
 
 [[package]]
 name = "osc-show"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "osc-core",
  "toml",

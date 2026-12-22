@@ -1,3 +1,14 @@
+## New in 0.5.0: the Cathedral
+A second app in the same program: a giant Gothic church you walk around in, which plays the music. Start it from the panel's **Cathedral** tab (it and the visualiser take turns).
+- **A light show in stone:** every alcove has its own lamp in any colour, light runs through the veins of the stone, and quiet parts are lit by moonlight through the stained glass.
+- **It breaks apart with the music:** panels crumble away and leave the stone skeleton, whole buildings burst on drops and come back together, and neon can run over every edge.
+- **Six worlds outside:** night sky, nebula, koi, aurora over a meadow, the Undercity (a smugglers' town inside a giant skull) and an armada.
+- **A living floor** that sinks into the meadow, turns to neon or dances.
+- **Walk, fly or leave it alone:** WASD and the mouse, `V` to fly; after a while the camera tours by itself. `H` prints all the keys.
+- **F11** for full screen at your monitor's own resolution, **F3** for the frame rate.
+- If it runs slowly, lower Quality on the Cathedral tab.
+- The flash safety limits are unchanged, and cover the Cathedral too.
+
 ## New in 0.4.0: better drops, busier blinders, and Oscilliscape
 - **Drops in loud, busy tracks:** drops that come after the low end cuts out are now caught, even when the rest of the mix never gets quieter. On our eight test tracks, 17 of 22 marked drops are found (before: 5), with 5 false ones (before: 9). Some are still missed, and none are reported in a song's first 20 bars.
 - **Blinders play along:** quick runs from lamp to lamp on fast hits, patterns on the kick and snare, and every lamp together on drops. They rest in calm music. Too busy? Raise `show.desk.blinder_rest_bars` in the Advanced tab.

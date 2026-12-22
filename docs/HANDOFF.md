@@ -1,20 +1,20 @@
 # Handoff: read this first
 
-Updated 2026-12-22: v0.4.0 is released (Phase 15); Phase 16 (the Cathedral) is on its branch.
+Updated 2026-12-22: v0.5.0 is released with Phase 16 (the Cathedral), from its branch.
 
 ## Where things stand
-- **Latest release:** v0.4.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.4.0
+- **Latest release:** v0.5.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.5.0
   - It has a portable zip and an Inno Setup installer, built from the `release` branch.
-  - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets), v0.3.0 (light show), v0.3.1 (more lights).
+  - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets), v0.3.0 (light show), v0.3.1 (more lights), v0.4.0 (Oscilliscape).
 - **Phase 15** (drops, blinders, Oscilliscape) went up as one PR from `phase-15-oscilliscape` to `main`. Check it is merged, then start new work from `main`:
   one branch and one PR (base `main`) per phase.
 - **Phase 16** (the Cathedral: a walk-in church that plays the music, `osc-app --cathedral` or the panel's Cathedral tab) is on
-  `claude/dazzling-mayer-8ji8k0`, without a PR or a release so far. The user tried a first build and liked it; their six wishes are in
-  ("After the user's first try" in PHASE16.md). They install from a zip sent in chat, not from a release. It targets their
-  RTX 4060 Ti; see "Not checked yet" and "Known weak spots" in `docs/history/PHASE16.md` first.
+  `claude/dazzling-mayer-8ji8k0`: released as v0.5.0, not merged to `main`, no PR. The user tried a first build and liked it; their six wishes are in
+  ("After the user's first try" in PHASE16.md). It runs at 140-180 fps at 3440x1440 on their PC. They find the
+  graphics dated ("2010") and want better light, textures and overall quality at a similar cost, with a way back to this look; see "Not checked yet" and "Known weak spots" in `docs/history/PHASE16.md` first.
 - **Licence:** GPL-3.0 (the user's choice). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
-- **Version:** root `Cargo.toml` is at 0.4.0. Bump it for the next release.
+- **Version:** root `Cargo.toml` is at 0.5.0. Bump it for the next release.
 
 ## What the app does now (brief)
 Live WASAPI loopback goes to analysis: tempo/beat PLL, sections, drops, onsets, sweeps, motifs and impacts. The Director turns
