@@ -167,6 +167,16 @@ const ITEMS: &[Item] = &{
             Solid,
         ),
         item(3, "land", Free(72 * 144 * 6), [1; 3], AURORA, true, Solid),
+        // The same in finer wedges, while the land moves.
+        reactive(item(
+            3,
+            "land_live",
+            Wedge,
+            [20, 26, 32],
+            AURORA,
+            true,
+            Solid,
+        )),
         // 13 struts, 13 floating rocks and 8 ribs round the church: 30 rings of 14 sides.
         item(4, "bones", Free(30 * 14 * 6), [34; 3], CITY, true, Solid),
         // 170 pieces of the portal, then towns of 96 boxes (82, 117 or 162 of them: the shader knows too).
@@ -1004,7 +1014,7 @@ mod tests {
         let layout = FrameLayout::new(&device);
         let mut world = World::new(&device, &queue, &layout, &[1]);
         let gpu = (device, queue);
-        for kind in [Kind::Night, Kind::Nebula, Kind::Koi, Kind::Armada] {
+        for kind in Kind::ALL {
             let mut s = CathedralState::default();
             let w = &mut s.world;
             (w.kind, w.next, w.level, w.reveal) = (kind, kind, 1.0, 1.0);

@@ -3,7 +3,7 @@
 //! `church_preview <out dir> <scenario>[,<scenario>...] [--size 640x360] [--quality low|medium|high]
 //!  [--look new|classic] [--cam x,y,z] [--yaw deg] [--pitch deg] [--fov deg] [--time s] [--world name] [--reveal 0..1] [--repeat n]
 //!  [--slow 1] [--bones 0..1] [--land shape --height h --travel s --hue turns
-//!  --shock radius --amount 0..1]`
+//!  --shock radius --amount 0..1 --bands gain --next shape --mix 0..1] [--sink 0..1]`
 
 use osc_cathedral::Model;
 use osc_cathedral::model::{Module, Piece, Seg, Vertex, material};
@@ -108,6 +108,17 @@ fn main() {
                 hue: 0.2,
             };
         }
+        if let Some(k) = num("--bands") {
+            // The music louder or softer: every band times this.
+            s.land.bands = s.land.bands.map(|b| (b * k).min(1.0));
+        }
+        if let Some(n) = flag("--next") {
+            // On its way to another shape.
+            s.land.b = land(&n, 1.0, 0.0, 0.0).a;
+            s.land.mix = num("--mix").unwrap_or(0.5);
+        }
+        // The meadow over the church's floor.
+        s.floor.sink = num("--sink").unwrap_or(s.floor.sink);
         s.land.amount = num("--amount").unwrap_or(s.land.amount);
         for i in 0..num("--repeat").map_or(1, |n| n as usize) {
             // Repeats show the steady cost (shadow maps are kept).

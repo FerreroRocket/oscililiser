@@ -35,6 +35,68 @@ fn rose() -> vec3<f32> {
 fn sunlight() -> vec3<f32> {
     return vec3<f32>(1.0, 0.74, 0.62);
 }
+// The land's colour cycle in strong colours only: theme main, accent and deep run into each other as `x` (turns)
+// and the land's hue go round.
+fn vivid(x: f32) -> vec3<f32> {
+    let t = fract(x + F.land2.z) * 3.0;
+    let i = u32(t);
+    let deep = F.colors[2].rgb / max(max(F.colors[2].r, max(F.colors[2].g, F.colors[2].b)), 1e-3);
+    var c = array<vec3<f32>, 4>(F.colors[0].rgb, F.colors[1].rgb, deep, F.colors[0].rgb);
+    // Halfway between two colours they would be grey: keep them pure.
+    let m = mix(c[i], c[i + 1u], smoothstep(0.15, 0.85, fract(t)));
+    let top = max(m.r, max(m.g, m.b));
+    let o = m - 0.75 * min(m.r, min(m.g, m.b));
+    return o * top / max(max(o.r, max(o.g, o.b)), 1e-3);
+}
+// The air's colours with the show's in them: `k` 0 = none .. 1 = nothing else, at about the same brightness.
+fn turned_air(c: vec3<f32>, x: f32, k: f32) -> vec3<f32> {
+    if react() <= 0.0 { return c; }
+    let y = vec3<f32>(0.30, 0.50, 0.20);
+    let t = vivid(x);
+    return mix(shifted(c, one_way(0.10)), t * dot(c, y) / max(dot(t, y), 0.25), k * react());
+}
+// An angle that turns at about `rate` radians per second of the land's travel, without a jump when that wraps
+// (at 4096).
+fn way(rate: f32) -> f32 {
+    return TAU * fract(F.land2.y * round(rate * 651.9) / 4096.0);
+}
+// The land's shape as light on the walls of the skull, 0..1, looking along `rd`: bars, walls, rings or arms,
+// soft enough to be thrown there from far off.
+fn thrown(kind: f32, rd: vec3<f32>) -> f32 {
+    let r = (1.0 - rd.y) * 2.6;
+    let p = rd.xz / max(length(rd.xz), 1e-3) * r;
+    let th = atan2(rd.x, -rd.z + 1e-5);
+    let note = band(abs(th) / PI);
+    if kind == SWELL {
+        return sq(unit(sin(p.y * 2.3 + 0.9 * sin(p.x * 0.8 + way(0.35)) - way(0.7)))) * (0.35 + 0.65 * note);
+    }
+    if kind == PEAKS {
+        let bar = smoothstep(-0.35, 0.25, cos(th * 18.0));
+        let top = -0.25 + 1.15 * note;
+        return bar * smoothstep(top + 0.05, top - 0.12, rd.y) * (0.35 + 0.65 * smoothstep(top - 0.7, top, rd.y));
+    }
+    if kind == CANYON {
+        let d = abs(p.x) - 1.35 - 0.25 * sin(p.y * 1.3 + way(1.1));
+        return exp(-sq(d / 0.40)) * (0.45 + 0.55 * band(unit(sin(p.y * 1.1 + way(0.9)))));
+    }
+    if kind == RINGS_ {
+        return pow(unit(sin(r * 4.6 - way(1.2))), 2.5) * (0.30 + 0.70 * band(r / 4.0));
+    }
+    if kind == VORTEX {
+        return pow(unit(sin(3.0 * th - 5.0 * log(r + 0.3) + way(0.8))), 2.0) * (0.35 + 0.65 * band(r / 4.0)) * smoothstep(0.1, 0.7, r);
+    }
+    return 0.30 * note;
+}
+fn thrown_light(rd: vec3<f32>) -> f32 {
+    var g = 0.0;
+    if F.land.z < 1.0 { g += (1.0 - F.land.z) * thrown(F.land.x, rd); }
+    if F.land.z > 0.0 { g += F.land.z * thrown(F.land.y, rd); }
+    return g;
+}
+// Shocks run through the skull as spheres: (height, light, hue offset) at p.
+fn shock_at(p: vec3<f32>) -> vec3<f32> {
+    return shocks(CHURCH.xz + vec2<f32>(distance(p, CHURCH), 0.0));
+}
 fn gate_color(i: u32) -> vec3<f32> {
     switch i {
         case 0u: { return mix(violet(), rose(), 0.35); }
@@ -98,6 +160,12 @@ fn relief(q: vec3<f32>) -> f32 {
     let x = fract(turn) - 0.5;
     let k = 0.25 + 0.75 * hash11(id + 13.0 * step(id, -1.0) + 3.0);
     h += 0.095 * k * smoothstep(0.26 * k + 0.08, 0.02, abs(x)) * smoothstep(0.97, 0.80, q.y) * smoothstep(-0.80, -0.55, q.z);
+    if react() > 0.0 {
+        // The bone breathes: slow swells wind round it, each bearing with its own band.
+        let at = atan2(q.x, -q.z);
+        let roll = sin(3.0 * at + 5.0 * q.y - way(0.45)) + 0.6 * sin(7.0 * q.y - way(0.70) + 2.0 * sin(at));
+        h += react() * F.land2.x * 0.022 * roll * (0.4 + 0.9 * band(abs(at) / PI));
+    }
     return clamp(h, -0.08, 0.20);
 }
 fn wall(q: vec3<f32>) -> vec3<f32> {
@@ -143,7 +211,7 @@ fn fog(rd: vec3<f32>) -> vec3<f32> {
         c += gate_color(i) * (0.060 * exp(-a * 14.0) + 0.024 * exp(-a * 3.0));
     }
     c += amber() * 0.095 * smoothstep(0.22, -0.55, rd.y);
-    return c;
+    return turned_air(c, 0.60 + 0.18 * rd.y, 0.60) * (1.0 - 0.40 * react());
 }
 // Old bone: ochre to grey, stained, with hairline cracks. `a`, `b`: coarse and fine noise there.
 fn bone_color(a: vec4<f32>, b: vec4<f32>) -> vec3<f32> {
@@ -194,9 +262,14 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
     let p = ro + rd * t;
     let w = hole_noise(q);
     let h = hole(q, w);
-    let haze = fog(rd);
+    var haze = fog(rd);
     var c = vec3<f32>(0.0);
     var open = 0.0;
+    var shape = 0.0;
+    if react() > 0.0 {
+        shape = thrown_light(rd) * react();
+        haze *= 1.0 + 0.9 * (shape - 0.35 * react());
+    }
     // Surface: the great swells first, then two sizes of roughness.
     let tu = normalize(cross(q, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(q.y) > 0.8)));
     let tv = cross(q, tu);
@@ -225,6 +298,17 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
     lit += amber() * 0.05 * min(pit, 1.0) * smoothstep(0.50, 0.60, a.b);
     // The lip of a hole catches the light.
     lit *= (1.0 + 1.6 * edge_lip) * (1.0 - 0.45 * smoothstep(0.05, 0.10, h) * smoothstep(0.20, 0.12, h));
+    if react() > 0.0 {
+        // Light in the bone: seams and fibres glow by band, and flare up where a shock passes.
+        let sh = shock_at(p);
+        let b8 = band(abs(atan2(q.x, -q.z)) / PI);
+        let vein = smoothstep(0.050, 0.010, abs(b.r - 0.5)) * smoothstep(0.40, 0.62, a.g) + 1.2 * smoothstep(0.030, 0.006, seam);
+        let flow = 0.35 + 0.65 * sq(unit(sin(9.0 * q.y - way(1.1) + 6.0 * a.r)));
+        lit = turned_air(lit, 0.2, 0.25) * (1.0 - 0.30 * react());
+        // The land's shape, thrown over the walls.
+        lit += (bone * 2.6 + 0.02) * vivid(0.10 + 0.30 * rd.y + 0.28 * shape) * shape * (0.35 + 0.65 * F.land2.w) * 2.2;
+        lit += vivid(0.30 * q.y + 0.35 * a.b + sh.z) * react() * (vein * flow * (0.15 + b8) * F.land2.w * 1.1 + sh.y * (0.30 + 0.9 * vein));
+    }
     if h < 0.05 {
         // The hole narrows outwards through thick bone.
         let far = shell(o, d, s + 0.12);
@@ -237,20 +321,32 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
         side *= mix(rose(), vec3<f32>(0.75, 0.8, 1.0), 0.6) * (1.2 + 5.0 * max(b.b - 0.45, 0.0));
         open = inner * sky;
         if open > 0.0 {
-            c = nebula(rd);
+            c = turned_air(nebula(rd), 0.45, 0.60) * (1.0 + 0.9 * shape + 0.8 * react() * shock_at(p).y);
         }
         lit = mix(lit, side, inner);
     }
     // Air between here and there, thicker in banks.
-    let bank = n3(vec3<f32>(rd.x, rd.y * 1.5 - ph * 0.0016, rd.z) * 0.55 + ph * 0.0010);
+    // (the banks billow round the land's shape)
+    let bank = n3(vec3<f32>(rd.x, rd.y * 1.5 - ph * 0.0016, rd.z) * (0.55 + 0.035 * shape) + ph * 0.0010);
     let k = thickness(t, p.y) * clamp(0.42 + 0.55 * bank.r, 0.0, 1.0);
     lit = mix(lit, haze * (0.70 + 0.5 * bank.g), clamp(k, 0.0, 1.0));
     c = mix(lit, mix(c, haze * 1.6, 0.18), open);
     // Shafts: from the star through the crown, and out of the eyes.
-    for (var i = 0u; i < 3u; i++) {
-        let g = array<u32, 3>(3u, 0u, 1u)[i];
+    // The reactive land opens the other holes too; then all of them swing, each by its own band.
+    for (var i = 0u; i < select(3u, 6u, react() > 0.0); i++) {
+        let g = array<u32, 6>(3u, 0u, 1u, 2u, 4u, 5u)[i];
         let mouth = GATES[g].xyz;
-        let along = select(vec3<f32>(0.2203, 0.4205, -0.8801), SUN, i == 0u);
+        var along = select(vec3<f32>(0.2203, 0.4205, -0.8801), SUN, i == 0u);
+        var gain = 1.0;
+        var tone = vec3<f32>(0.0);
+        if react() > 0.0 {
+            let a = f32(i) * 2.1;
+            let note = band(f32(i) / 5.0);
+            if i >= 3u { along = normalize(mouth - CHURCH + vec3<f32>(0.0, 60.0, 0.0)); }
+            along = normalize(along + react() * 0.30 * vec3<f32>(sin(way(0.45) + a), 0.6 * sin(way(0.33) + a * 1.7), cos(way(0.39) + a)));
+            gain = mix(select(1.0, 0.0, i >= 3u), (0.25 + 1.5 * note) * (0.4 + 0.6 * F.land2.w) * select(1.0, 0.6, i == 0u), react());
+            tone = vivid(0.17 * f32(i) + 0.1);
+        }
         let wide = select(105.0, 120.0, i == 0u);
         let x = cross(rd, along);
         let sine = max(length(x), 0.05);
@@ -262,14 +358,16 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
         let streak = n3(vec3<f32>(off / wide * 0.42 + 0.31 * f32(i), 0.37 + ph * 0.0012, f32(i) * 0.3)).r;
         let there_ = smoothstep(0.0, 120.0, at) * smoothstep(0.0, 160.0, t - at + 120.0) * smoothstep(-90.0, 40.0, down) * exp(-max(down, 0.0) / 620.0);
         let glow = exp(-sq(off / wide)) * min(0.45 / sine, 1.5) * smoothstep(0.40, 0.64, streak) * there_;
-        c += select(gate_color(g) * 0.42, sunlight() * 1.1, i == 0u) * glow * (0.55 + 0.9 * bank.g);
+        c += mix(select(gate_color(g) * 0.42, sunlight() * 1.1, i == 0u), tone * 0.62, react()) * gain * glow * (0.55 + 0.9 * bank.g);
     }
     // Smog over whatever lies at the bottom, lit from inside.
     let deep = smoothstep(-0.12, -0.65, rd.y);
     c = mix(c, haze * (0.7 + 0.8 * bank.g) + amber() * 0.10 * smoothstep(0.5, 0.75, bank.g) * (0.8 + 0.4 * F.world2.w), deep * 0.75);
     // The near mist lies over all that, thinner overhead.
     let veil = mist(190.0, F.eye.xyz + rd * 120.0) * (0.62 - 0.22 * rd.y);
-    c = mix(c, mist_color(rd), clamp(veil, 0.0, 0.8));
+    c = mix(c, mist_color(rd), clamp(veil * (1.0 - 0.45 * shape), 0.0, 0.8));
+    // Deeper shades, for the lights to stand out against.
+    c *= 1.0 - 0.45 * react();
     return sky_out(CITY, c, 0.0);
 }
 
@@ -280,13 +378,14 @@ fn mist_color(rd: vec3<f32>) -> vec3<f32> {
     var c = mix(vec3<f32>(0.060, 0.074, 0.080), mix(teal(), vec3<f32>(0.60, 0.80, 0.85), 0.45) * 0.26, 0.25 + 0.45 * up + 0.30 * ahead * ahead);
     c = mix(c, violet() * 0.20 + rose() * 0.05, 0.30 * smoothstep(-0.3, 0.9, rd.x));
     c *= 1.35;
-    return c + amber() * 0.07 * smoothstep(0.15, -0.35, rd.y);
+    // In another colour than the lights, and darker while the towns shine themselves: they need the contrast.
+    return turned_air(c + amber() * 0.07 * smoothstep(0.15, -0.35, rd.y), 0.42 + 0.26 * up + 0.12 * rd.x, 0.78) * (1.0 - 0.72 * react());
 }
 fn mist(l: f32, p: vec3<f32>) -> f32 {
     let ph = phase();
     let bank = n3(p / vec3<f32>(170.0, 95.0, 170.0) + vec3<f32>(ph * 0.006, -ph * 0.002, ph * 0.004)).r;
     let dense = (0.10 + 2.5 * smoothstep(0.38, 0.66, bank)) * (0.75 + 0.8 * smoothstep(40.0, -40.0, p.y));
-    return 0.88 * (1.0 - exp(-pow(max(l - 20.0, 0.0) / 140.0, 1.25) * dense));
+    return 0.88 * (1.0 - 0.38 * react()) * (1.0 - exp(-pow(max(l - 20.0, 0.0) / 140.0, 1.25) * dense));
 }
 // Light that has crossed the air from p. `c` already carries the world's level.
 fn into_fog(c: vec3<f32>, p: vec3<f32>, px: vec2<f32>) -> vec3<f32> {
@@ -347,6 +446,10 @@ fn rock_at(j: u32) -> vec4<f32> {
         p.x = select(-1.0, 1.0, p.x > 0.0) * (125.0 + 60.0 * g.y);
     }
     p.y += 5.0 * sin(phase() * 0.10 + f32(j) * 2.1);
+    if react() > 0.0 {
+        // Floating rocks ride their band, and are tossed up by the shocks.
+        p.y += react() * F.land2.x * (22.0 * (band(hash11(f32(j) + 9.0)) - 0.4) + 9.0 * shock_at(p).x);
+    }
     return vec4<f32>(p, 14.0 + 20.0 * g.z * g.z);
 }
 // Eight ribs that close round the church like a hand: four a side, meeting high above the roof.
@@ -362,7 +465,16 @@ fn near_rib(k: u32, s: f32) -> Rib {
     let knuckle = 1.0 + 0.22 * exp(-sq((fract(s * 5.0 + h.y) - 0.5) * 7.0));
     return Rib(p, mix(9.5, 3.6, s) * knuckle * smoothstep(1.0, 0.93, s), normalize(mix(m - a, b - m, s)));
 }
+// The bones swell in slow rings that climb them, and lift a little with their own note.
 fn rib(j: u32, s: f32) -> Rib {
+    var o = rib_at_rest(j, s);
+    if react() > 0.0 {
+        let note = band(hash11(f32(j) * 1.7 + 2.0));
+        o.r *= 1.0 + react() * F.land2.x * (0.10 + 0.30 * note) * sin(s * 17.0 - way(1.1) + f32(j)) * smoothstep(1.0, 0.8, s);
+    }
+    return o;
+}
+fn rib_at_rest(j: u32, s: f32) -> Rib {
     if j >= STRUTS + ROCKS {
         return near_rib(j - STRUTS - ROCKS, s);
     }
@@ -448,6 +560,13 @@ fn fs_bones(v: BoneV) -> @location(0) vec4<f32> {
     let to = normalize(v.p - F.eye.xyz);
     let rim = falloff(abs(dot(n, to)), 3.0);
     c = c * light_at(v.p, n) * 1.15 + fog(to) * rim * 0.8;
+    if react() > 0.0 {
+        let sh = shock_at(v.p);
+        let pulse = sq(unit(sin(along * 0.055 - way(1.6))));
+        let crack = smoothstep(0.045, 0.010, abs(b.r - 0.5));
+        c = turned_air(c, 0.2, 0.25);
+        c += vivid(along * 0.0035 + sh.z) * react() * (crack * (0.10 + 0.9 * pulse) * F.land2.w * 0.9 + sh.y * (0.22 + 0.9 * crack) + rim * pulse * F.land2.w * 0.30);
+    }
     return vec4<f32>(mix(sky_at(v.pos.xy).rgb, into_fog(c * F.world.w, v.p, v.pos.xy), smoothstep(0.0, 0.05, deep)), cover);
 }
 
@@ -461,6 +580,7 @@ struct Box {
     kind: f32, // see below
     id: f32,
     lamp: vec4<f32>, // the town's own light: xyz, reach
+    slide: f32,      // m by which its middle has moved back from where it is at rest, along z
 }
 const SHACK: f32 = 0.0;
 const DECK: f32 = 1.0;
@@ -519,6 +639,49 @@ struct Plot {
     front: f32,   // m from the back plane to the face
     house: f32,
     top: f32,     // its highest storey
+    rest: f32,    // `front` when nothing moves
+    lift: f32,    // m it stands above its place
+    wide: f32,    // stretch along the wall
+}
+// How a house moves with the land, in one shape: out of the wall (m), up (m), leaning over the street (m), and
+// along the wall (in half lengths of it). `a` = where along the wall (-1 = the altar's end), `al` = the same for the
+// whole house, `l` = storey, `id` = which house.
+fn step_of(kind: f32, a: f32, al: f32, l: f32, id: f32) -> vec4<f32> {
+    let note = band(al * 0.5 + 0.5);
+    let own = band(fract(id * 0.381966));
+    if kind == SWELL {
+        // A long wave rolls down the street and through the roofs.
+        return vec4<f32>(11.0 * sin(a * 6.0 - way(0.9)), 14.0 * sin(al * 5.0 - way(0.7) + 1.2), 0.0, 0.0);
+    }
+    if kind == PEAKS {
+        // Towers as an equaliser, low notes at the altar, high ones at the door: each stands out into the
+        // street as far up as its note reaches, and grows with it.
+        let bar = note * (0.55 + 0.45 * fract(id * 0.618034));
+        return vec4<f32>(21.0 * smoothstep(2.5, -2.5, l - 27.0 * bar) - 7.0, 34.0 * bar - 9.0, 0.0, 0.0);
+    }
+    if kind == CANYON {
+        // The walls close over the street; ledges rush past.
+        let k = clamp(l / 26.0, 0.0, 1.0);
+        return vec4<f32>(10.0 * sin(a * 9.0 + way(1.3) + 0.25 * l), 3.0 * own, 26.0 * k * sqrt(k), 0.0);
+    }
+    if kind == RINGS_ {
+        // Bands of storeys step out and in, each in turn.
+        let g = floor(l / 3.0);
+        let up = unit(sin(way(1.6) - g * 1.05));
+        return vec4<f32>(24.0 * up * up - 8.0 + 5.0 * band(g / 8.0), 0.0, 0.0, 0.0);
+    }
+    if kind == VORTEX {
+        // The town winds round the church: a screw of bays climbs it, and the storeys slide against each other.
+        let arm = unit(sin(a * 5.0 + l * 0.32 - way(1.3)));
+        return vec4<f32>(25.0 * arm * arm - 8.0, 2.0 * own, 0.0, 0.17 * sin(l * 0.17 - way(0.45)));
+    }
+    return vec4<f32>(3.0 * own - 1.0, 2.5 * note, 0.0, 0.0);
+}
+fn steps(a: f32, al: f32, l: f32, id: f32) -> vec4<f32> {
+    var o = vec4<f32>(0.0);
+    if F.land.z < 1.0 { o += (1.0 - F.land.z) * step_of(F.land.x, a, al, l, id); }
+    if F.land.z > 0.0 { o += F.land.z * step_of(F.land.y, a, al, l, id); }
+    return o * react() * min(F.land2.x, 1.3);
 }
 fn plot(left: bool, c: f32, l: f32) -> Plot {
     let w = select(1.0, -1.0, left);
@@ -540,6 +703,23 @@ fn plot(left: bool, c: f32, l: f32) -> Plot {
     let d = normalize(vec2<f32>(-w * select(96.0, 184.0, a > 0.0) * a3, 88.0));
     o.side = vec3<f32>(d.x, 0.0, d.y);
     o.out = vec3<f32>(-w * d.y, 0.0, w * d.x);
+    o.wide = 1.0;
+    var move_ = vec4<f32>(0.0);
+    if react() > 0.0 {
+        move_ = steps(a, ((n - 3.5) / 0.36 + 0.5) / 16.0 - 1.0, l, o.house);
+        // The two walls slide opposite ways: round the church. Their ends stay.
+        let slide = w * move_.w;
+        o.wide = 1.0 + 0.1 * abs(slide) + max(-2.0 * a * slide, 0.0);
+        let e = a + slide * (1.0 - a * a);
+        let e3 = e * e * e;
+        let far = 76.0 - select(24.0, 46.0, e > 0.0) * e3 * e - lean;
+        // They lean over, but never close over the middle of the street.
+        o.p = vec3<f32>(w * (far - min(move_.z, max(far - 36.0, 0.0))), y, -36.0 + e * 88.0);
+        let t = normalize(vec2<f32>(-w * select(96.0, 184.0, e > 0.0) * e3, 88.0));
+        o.side = vec3<f32>(t.x, 0.0, t.y);
+        o.out = vec3<f32>(-w * t.y, 0.0, w * t.x);
+        o.lift = max(move_.y, -14.0);
+    }
     // Every few storeys the house steps back; here and there one juts out.
     let k = floor((l + 3.0 * h.z) / (2.0 + 3.0 * g.x));
     let j = seed3(u32(o.house) * 32u + u32(k), 670u);
@@ -549,6 +729,17 @@ fn plot(left: bool, c: f32, l: f32) -> Plot {
     o.front += 2.6 * step(0.72, bay) - 2.4 * step(bay, 0.22) + 1.3 * (hash21(vec2<f32>(c + 7.0, l + 40.0 * w)) - 0.5);
     // Now and then a whole tower stands out into the street.
     o.front = clamp(o.front + 10.0 * step(0.76, h.y), 1.5, 31.0);
+    o.rest = o.front;
+    if react() > 0.0 {
+        // It never comes nearer than 9 m to the church, nor steps into the eye's way.
+        o.p.y += o.lift;
+        let e = F.eye.xyz - o.p;
+        let aside = max(max(abs(dot(e, o.side)), abs(e.y)) - 9.0, 0.0);
+        let clear_ = max(dot(e, o.out) - 9.0 + 1.6 * aside, o.rest);
+        let room = max(min(min(from_church(o.p.xz) - 9.0, abs(o.p.x) - 20.0), clear_), 1.5);
+        let hit = 7.0 * shock_at(o.p).x * react() * F.land2.x;
+        o.front = mix(o.front, clamp(o.front + move_.x + hit, 1.5, room), react());
+    }
     return o;
 }
 // A room, and what hangs on the walls. `i` = which of the 24 blocks of 4 x 8 plots and 9 storeys.
@@ -578,12 +769,14 @@ fn street_box(i: u32, k: u32, j: u32) -> Box {
         }
         // All the way to the back plane: nothing floats. The lowest reach into the dark.
         let deep = 0.5 * (q.front + 3.0);
-        let down = select(0.0, 14.0, l == 0.0);
+        // A house that rises stays rooted.
+        let down = select(0.0, 14.0 + 0.5 * max(q.lift, 0.0), l == 0.0);
         b.kind = HOUSE;
         b.x = q.side;
         b.y = y;
         b.z = q.out;
-        b.half = vec3<f32>(3.05, 0.5 * STOREY + 0.05 + down, deep);
+        b.half = vec3<f32>(3.05 * q.wide, 0.5 * STOREY + 0.05 + down, deep);
+        b.slide = 0.5 * (q.rest - q.front);
         b.p = q.p + q.out * (deep - 3.0) - y * down;
         return b;
     }
@@ -683,7 +876,12 @@ fn hang_radius(i: u32, l: f32) -> f32 {
     let h = seed3(i, 690u);
     let k = clamp(l / 13.0, 0.0, 1.0);
     let step_ = hash21(vec2<f32>(floor(l / (1.6 + 1.4 * h.x)), f32(i)));
-    return (9.0 + 5.0 * h.y) * (1.0 - pow(k, 1.5)) * (0.72 + 0.50 * step_) + 0.9;
+    var swell = 1.0;
+    if react() > 0.0 {
+        // Its storeys breathe out in turn.
+        swell += react() * min(F.land2.x, 1.3) * (0.45 * band(fract(floor(l / 2.0) * 0.381966)) - 0.15 + 0.22 * sin(l * 0.9 - way(1.6)));
+    }
+    return (9.0 + 5.0 * h.y) * (1.0 - pow(k, 1.5)) * (0.72 + 0.50 * step_) * swell + 0.9;
 }
 fn hang_box(t: Town, i: u32, k: u32, j: u32) -> Box {
     var b: Box;
@@ -889,11 +1087,22 @@ fn stack_of(t: Town, i: u32, c: u32) -> Stack {
     o.turn = (g.y - 0.5) * 1.5;
     o.levels = floor(1.6 + 3.9 * g.z * (1.15 - 0.6 * r) + 0.9 * (1.0 - r));
     o.step_y = o.h * 1.9;
+    var out = 0.0;
+    if react() > 0.0 {
+        // Stacks grow and shrink like bars, and pump out of the wall.
+        let own = f32(i * STACKS + c);
+        let far = t.p - CHURCH;
+        let m = steps(atan2(far.x, -far.z) / PI, abs(atan2(far.x, -far.z)) * 2.0 / PI - 1.0, 12.0 + far.y / 12.0, own);
+        let grow = clamp(1.0 + 0.030 * m.y + react() * F.land2.x * 0.7 * (band(hash11(own * 0.77)) - 0.35), 0.6, 2.4);
+        o.h *= grow;
+        o.step_y *= grow;
+        out = max(0.7 * m.x + 0.4 * m.z, -1.0) + 6.0 * shock_at(t.p).x * react();
+    }
     if t.hangs > 0.5 || t.tall == 0.0 {
         o.at = vec3<f32>(d.x * t.wide * 0.75, (g.x - 0.5) * 5.0, d.y * t.wide * 0.75);
         o.step_y *= select(1.0, -1.0, t.hangs > 0.5);
     } else {
-        o.at = vec3<f32>(d.x * t.wide, d.y * t.tall, o.w * (0.45 + 0.5 * g.y) + 9.0 * h.y * h.y);
+        o.at = vec3<f32>(d.x * t.wide, d.y * t.tall, o.w * (0.45 + 0.5 * g.y) + 9.0 * h.y * h.y + out);
     }
     return o;
 }
@@ -1074,6 +1283,79 @@ struct CityV {
     @location(2) n: vec3<f32>,
     @location(3) @interpolate(flat) info: vec4<f32>, // kind, id, face half size
     @location(4) @interpolate(flat) lamp: vec4<f32>,
+    @location(5) @interpolate(flat) live: vec4<f32>, // the reactive land's light in it; how far its pattern slid (m)
+    @location(7) @interpolate(flat) wash: f32,
+    @location(6) @interpolate(flat) play: vec4<f32>, // Tune: level, way, at, shock
+}
+// How a house plays the music in its windows.
+struct Tune {
+    color: vec3<f32>,
+    level: f32, // of its own note or voice, 0..1
+    way_: f32,  // METER, CHECK, CLIMB or VOICE
+    at: f32,    // how high up the meter this box is, 0..1
+    shock: f32, // light of a shock passing through
+    wash: f32,  // light of the box as a whole
+}
+const METER: f32 = 0.0;
+const CHECK: f32 = 1.0;
+const CLIMB: f32 = 2.0;
+const VOICE: f32 = 3.0;
+fn tune(b: Box) -> Tune {
+    var o: Tune;
+    let q = b.p - CHURCH;
+    let sh = shock_at(b.p);
+    let near = length(q.xz) < 135.0;
+    // Which house: of the street, of a hanging tower, or a few boxes of a town on the bone.
+    let own = select(floor(b.id / 13.0) + 300.0, floor(b.id / 256.0), near);
+    let h = hash11(own * 0.61 + 0.3);
+    var note = band(fract(own * 0.381966));
+    o.at = hash11(b.id * 0.917);
+    if near && own < 89.0 {
+        // Its note as the land's shapes use it: low at the altar's end of the street, high at the door's.
+        let along = ((own - select(0.0, 40.0, own >= 39.5) - 3.5) / 0.36 + 0.5) / 32.0;
+        note = pow(band(along) * (0.55 + 0.45 * fract(own * 0.618034)) + 1e-4, 0.75);
+        o.at = (b.p.y + 42.0) / 127.0;
+    }
+    o.level = note;
+    o.way_ = select(select(select(VOICE, CLIMB, h < 0.84), CHECK, h < 0.68), METER, h < 0.46);
+    if o.way_ == VOICE {
+        let v = F.voices[u32(fract(own * 0.7549) * 6.999)];
+        o.level = clamp(0.85 * v.x * clamp(v.z, 0.0, 1.0), 0.0, 1.0);
+    }
+    // Neighbours differ: some keep their warm lamps, the rest take the cycle's colours.
+    let warm = mix(amber(), vec3<f32>(1.0, 0.55, 0.20), 0.5);
+    let x = 0.42 * hash11(own * 1.37 + 5.0) + 0.22 * clamp(o.at, 0.0, 1.0);
+    o.color = mix(vivid(x + sh.z), warm, 0.90 * step(0.83, hash11(own * 2.11 + 1.0))) * react();
+    o.shock = clamp(sh.y, 0.0, 1.0);
+    // What steps out of the wall lights up as well.
+    let head = o.level * 1.05 - o.at;
+    let lit = select(o.level, smoothstep(-0.05, 0.05, head), o.way_ == METER);
+    o.wash = (0.45 * lit + 0.55 * smoothstep(2.0, 16.0, -2.0 * b.slide)) * F.land2.w + 0.7 * sq(o.shock);
+    return o;
+}
+// Is a window lit? 0..1, soft. `r` = its own hash, `cell` = its place on the wall, `up` = how high up the meter.
+fn playing(live: vec4<f32>, r: f32, cell: vec2<f32>, up: f32, blur: f32) -> f32 {
+    let level = live.x;
+    // Two sways a bar: always soft, and as many go out as come on.
+    let sway = TAU * 2.0 * F.clock.y;
+    var on = 0.0;
+    if live.y == METER {
+        let head = level * 1.05 - up + 0.07 * (r - 0.5);
+        on = smoothstep(-0.035, 0.035, head) * (0.45 + 0.75 * exp(-9.0 * max(head, 0.0)));
+    } else {
+        // More of them the louder it is.
+        let some = smoothstep(r - 0.18, r + 0.12, 1.25 * level - 0.10);
+        if live.y == CHECK {
+            let odd = 2.0 * fract(0.5 * (cell.x + cell.y)) - 0.5;
+            on = some * (0.5 + 1.0 * odd * (1.0 - blur) * cos(sway));
+        } else if live.y == CLIMB {
+            on = some * (0.20 + 0.80 * sq(unit(sin(up * 42.0 - sway))));
+        } else {
+            on = some * 0.9;
+        }
+    }
+    let swept = smoothstep(0.55 * r, 0.55 * r + 0.35, live.w);
+    return max(on * (0.35 + 0.65 * F.land2.w), swept * 1.15);
 }
 @vertex
 fn vs_city(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CityV {
@@ -1118,11 +1400,20 @@ fn vs_city(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Ci
     o.n = n;
     o.info = vec4<f32>(b.kind, b.id + f32(face) * 0.37 * select(1.0, 0.0, b.kind == TANK), size);
     o.lamp = b.lamp;
+    if react() > 0.0 {
+        let t = tune(b);
+        o.live = vec4<f32>(t.color, select(0.0, b.slide, face / 2u == 1u));
+        o.play = vec4<f32>(t.level, t.way_, t.at, t.shock);
+        o.wash = t.wash;
+    }
     o.pos = clip(p);
     return o;
 }
 // Colours of tubes and signs.
 fn neon(h: f32) -> vec3<f32> {
+    return shifted(neon_at_rest(h), one_way(0.12));
+}
+fn neon_at_rest(h: f32) -> vec3<f32> {
     if h < 0.34 {
         return amber();
     }
@@ -1160,7 +1451,9 @@ fn fs_city(v: CityV) -> @location(0) vec4<f32> {
     var paint = mix(vec3<f32>(0.115, 0.085, 0.062), vec3<f32>(0.085, 0.088, 0.092), step(0.42, h));
     paint = mix(paint, vec3<f32>(0.055, 0.115, 0.120), step(0.74, h));
     paint = mix(paint, vec3<f32>(0.190, 0.120, 0.045), step(0.90, h));
-    let sheet = floor(v.uv / vec2<f32>(2.3 + 2.0 * h2, 3.1));
+    var uv = v.uv;
+    if react() > 0.0 { uv.x += v.live.w; } // the pattern stays where it is as the house steps out
+    let sheet = floor(uv / vec2<f32>(2.3 + 2.0 * h2, 3.1));
     paint *= 0.70 + 0.6 * mix(0.5, hash21(sheet + id), 1.0 - smoothstep(0.6, 2.4, px));
     paint = mix(paint, vec3<f32>(0.120, 0.050, 0.022), smoothstep(0.46, 0.66, stain.r));
     paint *= 1.0 - 0.5 * smoothstep(0.55, 0.80, stain.a);
@@ -1218,13 +1511,17 @@ fn fs_city(v: CityV) -> @location(0) vec4<f32> {
     let edge = min(v.info.z - abs(v.uv.x), v.info.w - abs(v.uv.y));
     c *= 0.55 + 0.45 * smoothstep(0.0, 0.8 + px, edge);
     let upright = abs(n.y) < 0.6;
+    if react() > 0.0 {
+        // The music's light washes over the walls.
+        c = turned_air(c, 0.2, 0.22) + (paint * 1.3 + 0.006) * v.live.rgb * v.wash;
+    }
     let chase = exp(-5.0 * fract(length(v.p.xz) / 170.0 + v.p.y / 240.0 - beat + h2 * 0.25)) * (0.35 + bass);
     if kind == SHACK || (kind == TANK && upright) {
         // Windows: no two rooms alike, many dark.
         let lived = select(smoothstep(0.36, 0.52, h2), 0.70 * step(0.30, hash11(id * 1.9)) * smoothstep(0.15, 0.75, hash11(own * 7.7 + floor((v.p.y + 60.0) / 14.0))), house) * (0.25 + 0.60 * hash11(id * 2.3 + 1.0)) * select(1.0, 0.40, kind == TANK || !upright);
         let cell_size = select(vec2<f32>(2.0 + 4.6 * h * h, 1.7 + 2.6 * hash11(id + 0.5)), vec2<f32>(0.75 + 1.1 * h, 1.15 + 1.2 * h2), house);
-        let lift = hash11(floor(v.uv.x / cell_size.x) + id) * 1.3;
-        let w = (v.uv + vec2<f32>(h2 * 7.0, lift)) / cell_size;
+        let lift = hash11(floor(uv.x / cell_size.x) + id) * 1.3;
+        let w = (uv + vec2<f32>(h2 * 7.0, lift)) / cell_size;
         let cell = floor(w);
         let r = hash33(vec3<f32>(cell, id));
         let r2 = hash21(cell * 1.7 + id * 0.3);
@@ -1239,7 +1536,29 @@ fn fs_city(v: CityV) -> @location(0) vec4<f32> {
         let shimmer = 0.80 + 0.20 * sin(ph * (0.4 + r2 * 2.0) + r2 * 90.0);
         // Now and then a bad tube. Slowly: it may hang close by.
         let bad = select(1.0, 0.35 + 0.65 * step(0.35, hash11(floor(ph * 1.7) * 0.17 + r2 * 31.0)), r2 > 0.965);
-        c += hue * lit * shimmer * bad * (0.75 + 1.7 * chase) * (0.45 + 1.1 * r.y);
+        let own_light = hue * lit * shimmer * bad * (0.75 + 1.7 * chase) * (0.45 + 1.1 * r.y);
+        if react() <= 0.0 || !upright {
+            c += own_light;
+        } else {
+            // The windows play the music (see tune()); a few keep their own light. Too far to tell them apart they
+            // melt into an even glow, storey by storey.
+            let blur = smoothstep(0.30, 0.80, px / cell_size.x);
+            let mid = (cell.y + 0.5) * cell_size.y - lift;
+            let up = v.play.z + mix(mid, v.uv.y, blur) / 127.0 * select(0.0, 1.0, house);
+            let on = playing(v.play, mix(r2, 0.5, blur), cell, up, blur);
+            // More of the wall is glass than anyone lives behind.
+            let glass = step(0.16, fract(r.z * 7.13)) * smoothstep(0.0, 0.5, edge);
+            let full_ = mix(pane.x * pane.y * glass, select(0.25, 0.17, house), blur);
+            let tone = mix(v.live.rgb, hue * react(), 0.22 * r.x);
+            c += own_light * (1.0 - 0.55 * react() * max(on, 0.35));
+            c += tone * full_ * on * (0.75 + 0.8 * r.y) * 2.3;
+            // It spills on the wall round them.
+            let off = max(f, vec2<f32>(0.0));
+            c += (paint * 5.0 + 0.015) * tone * on * glass * exp(-7.0 * (off.x + off.y)) * (1.0 - blur) * 0.55;
+            // A tube of light under every storey.
+            let tube = line_px(v.uv.y + v.info.w - 0.30, 0.055, px) * select(0.35, 1.0, house) * step(0.55, fract(own * 0.618));
+            c += v.live.rgb * v.wash * tube * 1.5;
+        }
     }
     if kind == DECK || (kind == SHACK && hash11(id * 0.731) > 0.86) {
         // Strings of lamps and tubes along edges.
@@ -1385,6 +1704,9 @@ fn vs_smoke(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> S
     var p = t.p + t.out * 10.0 * t.size;
     var r = 46.0 * t.size;
     var c = vec4<f32>(mix(amber(), neon(h.x), 0.25) * (0.060 + 0.025 * F.world2.w), 0.0);
+    if react() > 0.0 {
+        c = vec4<f32>(turned_air(c.rgb, h.x * 0.6, 0.6) * (1.0 + react() * 1.6 * (F.land2.w * band(h.y) + shock_at(p).y)), 0.0);
+    }
     if puff {
         let one = seed3(ti, 830u);
         let age = fract(f32((i - towns) % 9u) / 9.0 + phase() * 0.020 * (0.7 + 0.6 * one.x));
@@ -1448,9 +1770,18 @@ fn fs_portal(v: DiscV) -> @location(0) vec4<f32> {
     var c = teal() * (0.16 + 0.55 * mist + 0.25 * ripple) + vec3<f32>(0.75, 0.95, 0.90) * (0.45 * exp(-r * r * 3.0) + 0.30 * mist * mist);
     c += amber() * 0.22 * smoothstep(0.55, 1.0, r) * f.b;
     c *= 0.85 + 0.15 * F.world3.y;
+    var ring = teal();
+    if react() > 0.0 {
+        // Its colours go round, bands draw rings in it, and shocks brighten its rim.
+        ring = turned_air(ring, 0.1, 0.85);
+        c = turned_air(c, 0.1 + 0.30 * r, 0.80);
+        let e = 0.5 - 0.5 * cos(TAU * (r * 5.0) - way(2.2));
+        c += vivid(0.35 + 0.45 * r) * pow(e, 3.0) * band(r) * F.land2.w * react() * 0.9;
+        c += ring * react() * shock_at(PORTAL).y * 0.8;
+    }
     let k = shown(CITY) * smoothstep(0.0, 0.8, F.world2.x);
     let cover = inside * 0.92 * smoothstep(0.0, 0.8, F.world2.x) * share(CITY);
-    return vec4<f32>((c * inside * 0.60 + teal() * halo) * k, cover);
+    return vec4<f32>((c * inside * 0.60 + ring * halo) * k, cover);
 }
 
 // --- tiny lights: stars outside, lamps on the stacks, welders ---
@@ -1509,7 +1840,11 @@ fn vs_lamps(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> D
     let chase = exp(-5.0 * fract(length(p.xz) / 170.0 + p.y / 240.0 - F.clock.x)) * (0.4 + F.world2.w);
     let tw = 0.8 + 0.2 * sin(ph * (0.6 + 2.0 * h.z) + g.x * 50.0);
     let hue = hash11(f32(ti) * 3.7 + floor(h.y * 6.0));
-    let c = select(mix(amber(), vec3<f32>(1.0, 0.80, 0.52), h.x), neon(hue), hue > 0.60);
+    var c = select(mix(amber(), vec3<f32>(1.0, 0.80, 0.52), h.x), neon(hue), hue > 0.60);
+    if react() > 0.0 {
+        let sh = shock_at(p);
+        c = turned_air(c, hue * 0.5, 0.5) + vivid(hue * 0.5 + sh.z) * react() * (F.land2.w * band(h.y) + 2.0 * sh.y);
+    }
     return DotV(e.pos, e.q.xy, c * fade * tw * (0.7 + 2.2 * chase) * max(e.gain, 0.28) * 2.0 * on);
 }
 @fragment
@@ -1540,7 +1875,7 @@ fn vs_rays(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Ra
     let off = length(cross(F.eye.xyz - foot, dir));
     let clear_ = smoothstep(wide * 0.6, wide * 2.6, off);
     let slow = 0.75 + 0.25 * sin(ph * 0.09 + g.x * TAU);
-    let c = mix(mix(teal(), vec3<f32>(0.75, 0.95, 1.0), 0.55), sunlight(), step(0.66, g.y));
+    let c = turned_air(mix(mix(teal(), vec3<f32>(0.75, 0.95, 1.0), 0.55), sunlight(), step(0.66, g.y)), 0.50 + 0.30 * g.x, 0.70) * (1.0 - 0.45 * react());
     let p = select(a, foot, corner(v).x > 0.0);
     return RayV(b.pos, b.q, p, vec4<f32>(c * (0.20 + 0.26 * h.z) * slow * clear_ * (0.85 + 0.35 * F.world2.w) * solid(CITY) * F.world.w, g.x));
 }
