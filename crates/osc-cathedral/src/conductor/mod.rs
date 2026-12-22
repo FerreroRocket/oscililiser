@@ -366,6 +366,10 @@ impl Conductor {
         self.organ.kick(s);
         self.kick_pulse(at, strength);
         self.breakup.kick(at, strength, period);
+        if !calm(&self.ear) {
+            self.breakup
+                .flare(at, strength, period, self.cfg.destruction);
+        }
         let heavy = self.section == Section::Drop && strength > 0.75;
         if heavy {
             self.hits.shake.hit(at, 0.45 * strength, 0.012, 0.16);
@@ -403,7 +407,7 @@ impl Conductor {
         let share = self.cfg.skeleton;
         self.score = Some(Drop {
             bar: self.section_bar,
-            amount: (strength * self.cfg.destruction).min(1.0),
+            amount: self.cfg.destruction.min(1.0),
             tron: share >= 0.8 || hash(self.drops, 61) < share,
         });
     }
@@ -502,12 +506,12 @@ impl Conductor {
         self.looks.choose_theme(&self.ear, &self.cfg, bar_s);
         self.keys.cut(at, KEY_CUT_S);
         self.key_bar = self.bar;
-        let amount = strength * self.cfg.destruction;
+        let amount = self.cfg.destruction.min(1.0);
         let free = self.controls.whole != Some(true);
         if amount > 0.0 && free && self.breakup.since_burst(at) > REBURST_GAP_S {
             let neon = self.cfg.skeleton;
             self.breakup
-                .burst(at, &self.ear, eye, amount.min(1.0), neon, self.bar);
+                .burst(at, &self.ear, eye, amount, neon, self.bar);
         }
         self.flash(at, FLASH_DROP);
         self.impact(at, 1.0);
@@ -951,7 +955,7 @@ impl Conductor {
             1.0 - self.looks.weights[0],
         );
         let tint = mix(tint, warm, 0.45 * open);
-        let level = self.blend([1.45, 0.55, 0.45, 0.55, 0.3]) * (1.0 - open) + 0.85 * open;
+        let level = self.blend([1.3, 0.55, 0.45, 0.55, 0.3]) * (1.0 - open) + 0.85 * open;
         let level = level * (1.0 + 0.12 * kick * pulse) * (1.0 - 0.55 * hush);
         let keys = self.keys.state(t, tint, level, build);
 
@@ -975,13 +979,16 @@ impl Conductor {
             }
             // Slow waves from the west door to the altar.
             let swell = wave(slow * 0.09 - a.along * 0.9);
-            let majesty = 0.3 + 0.55 * swell * swell + 0.2 * self.ear.bass;
+            let majesty = 0.45 + 0.6 * swell * swell + 0.2 * self.ear.bass;
             let rest = self.blend([majesty, 0.08, 0.08, 0.12, 0.08]);
             // Quiet music never leaves the alcoves black.
             let rest = rest.max(0.6 * majesty * quiet);
             let rest = rest + 0.12 * build * wave(slow * 2.0 - a.along);
             let rest = rest * loud + hush * (0.06 + 0.16 * swell);
-            let level = rest + self.organ.hit_level(i, t) * gain;
+            // Every lamp thumps with the kick; the pattern plays on top.
+            let size = if self.strobes_on() { 0.45 } else { 0.25 };
+            let thump = size * kick * pulse * (1.0 - quiet) * loud;
+            let level = rest + thump + self.organ.hit_level(i, t) * gain;
             *out = AlcoveLight {
                 color: self.tints[i],
                 level: (level * (1.0 - 0.85 * self.dark)).clamp(0.0, 1.5),
@@ -990,22 +997,24 @@ impl Conductor {
 
         // ------------------------------------------------------------ veins
         let glow = self.blend([0.12, 0.08, 0.3, 0.1, 0.15]) * (0.35 + 0.9 * self.ear.bass) * pulse;
-        let veins = (glow * loud + hush * (0.05 + 0.05 * breath)) * (1.0 - 0.8 * self.dark);
+        let beat = 1.0 + 1.2 * kick * pulse * (1.0 - self.quiet);
+        let veins = (glow.max(0.3 * drop * pulse) * beat * loud + hush * (0.05 + 0.05 * breath))
+            * (1.0 - 0.8 * self.dark);
         let pulses = self.veins.state(t, !self.strobes_on(), pulse);
 
         // ------------------------------------------------------------ air
-        let ambient_level = self.blend([0.075, 0.016, 0.014, 0.022, 0.014]) * loud + 0.016 * hush;
+        let ambient_level = self.blend([0.16, 0.035, 0.03, 0.045, 0.03]) * loud + 0.016 * hush;
         let ambient = scale(mix(colors[2], white, 0.25), ambient_level * (1.0 + open));
         let windows = self.blend([0.75, 0.22, 0.18, 0.4, 0.3]) * loud
             + hush * (0.35 + 0.15 * breath)
             + 0.22 * snare * pulse;
-        let haze = self.blend([0.5, 0.35, 0.25, 0.3, 0.55]) + 0.12 * open;
+        let haze = self.blend([0.38, 0.35, 0.25, 0.3, 0.55]) + 0.12 * open;
 
         // ------------------------------------------------------------ lines
         let hit = self.hits.lines.value(t);
         let mut lines = skeleton * (0.6 + 0.6 * hit * pulse);
         lines += build * (0.12 + 0.3 * wave((self.ear.beat_pos * 2.0 % 64.0) as f32));
-        lines += 0.15 * open * hit;
+        lines += (0.15 * open + 0.3 * (1.0 - self.quiet)) * hit * pulse;
         let lines = (lines * (1.0 - 0.7 * self.dark)).clamp(0.0, 1.5);
 
         let exposure = self.cfg.brightness

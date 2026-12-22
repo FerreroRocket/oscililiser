@@ -20,10 +20,12 @@ pub const NEON: u32 = 3;
 // Zone order: nave vault, walls L R, aisles L R, piers, crossing, apse, altar, west, floor, furniture.
 type Amounts = [f32; NUM_ZONES];
 const EXPLODE_OUT: Amounts = [
-    0.9, 0.85, 0.85, 0.75, 0.75, 0.3, 0.7, 0.55, 0.12, 0.8, 0.08, 0.9,
+    0.95, 0.95, 0.95, 0.9, 0.9, 0.3, 0.85, 0.7, 0.12, 0.9, 0.08, 0.95,
 ];
 const EXPLODE_FLOAT: Amounts = [0.4, 0.5, 0.5, 0.5, 0.5, 0.35, 0.5, 0.4, 0.2, 0.4, 0.3, 0.6];
-const WALLS_OUT: Amounts = [0.55, 0.4, 0.4, 0.4, 0.4, 0.0, 0.2, 0.2, 0.0, 0.4, 0.0, 0.2];
+const WALLS_OUT: Amounts = [
+    0.9, 0.85, 0.85, 0.82, 0.82, 0.0, 0.5, 0.4, 0.0, 0.85, 0.0, 0.5,
+];
 const WALLS_FALLS: Amounts = [
     0.0, 0.8, 0.8, 0.9, 0.9, 0.0, 0.25, 0.35, 0.0, 0.85, 0.0, 0.4,
 ];
@@ -38,7 +40,7 @@ const GENTLE_FLOAT: Amounts = [
     0.5, 0.3, 0.3, 0.2, 0.2, 0.08, 0.35, 0.25, 0.08, 0.25, 0.0, 0.6,
 ];
 const VAULT_OUT: Amounts = [
-    0.9, 0.75, 0.75, 0.65, 0.65, 0.15, 0.6, 0.5, 0.1, 0.65, 0.05, 0.7,
+    0.95, 0.9, 0.9, 0.85, 0.85, 0.15, 0.8, 0.65, 0.1, 0.85, 0.05, 0.85,
 ];
 /// Beats after the burst at which each zone goes, when the vault goes first.
 const VAULT_DELAY: Amounts = [
@@ -84,6 +86,8 @@ pub struct Breakup {
     turn: f32,
     drift: f32,
     jolt: Env,
+    /// Cracks flashing open on hits.
+    flare: Env,
     build_float: f32,
     crack: f32,
     pub bursts: u32,
@@ -109,6 +113,7 @@ impl Default for Breakup {
             turn: 0.0,
             drift: 0.0,
             jolt: Env::default(),
+            flare: Env::default(),
             build_float: 0.0,
             crack: 0.0,
             bursts: 0,
@@ -202,6 +207,12 @@ impl Breakup {
         let x = finite(eye[0], 0.0).clamp(-TRANSEPT_END, TRANSEPT_END) * 0.3;
         let z = (finite(eye[2], -10.0) - 16.0).clamp(APSE_Z, -14.0);
         self.epicentre = [x, 6.0, z];
+    }
+
+    /// Hits make the joints flash open: `scale` is `destruction`.
+    pub fn flare(&mut self, at: f64, strength: f32, period: f32, scale: f32) {
+        let s = 0.6 * strength * scale.clamp(0.0, 1.0);
+        self.flare.hit(at, s, 0.012, 0.5 * period);
     }
 
     /// The neon-skeleton burst is showing.
@@ -438,13 +449,12 @@ impl Breakup {
         ];
         self.formation = SHAPES[(r * 97.0) as usize % 4];
         let dur = ear.beats_s(4.0);
-        let a = self.amount.clamp(0.0, 1.0);
         for (i, z) in self.zones.iter_mut().enumerate() {
             let stays = [Zone::Floor, Zone::Piers, Zone::Altar].contains(&Zone::ALL[i]);
             if !stays {
                 z[OUT].go(z[OUT].to * 0.3, ear.t, dur, Ease::Smooth);
                 z[FALL].go(0.0, ear.t, dur, Ease::Smooth);
-                z[GATHER].go(a, ear.t, dur, Ease::Smooth);
+                z[GATHER].go(1.0, ear.t, dur, Ease::Smooth);
             }
         }
     }
@@ -466,6 +476,7 @@ impl Breakup {
             z.iter_mut().for_each(|tw| tw.rebase(then, now));
         }
         self.jolt = Env::default();
+        self.flare = Env::default();
         self.burst_at = f64::NEG_INFINITY;
         self.shock_from = f64::NEG_INFINITY;
         if self.is_open() {
@@ -522,7 +533,7 @@ impl Breakup {
         let tau = if float < self.build_float { 0.08 } else { 0.6 };
         approach(&mut self.build_float, float, tau, ear.dt);
         let crack = match self.phase {
-            Phase::Open => 0.35,
+            Phase::Open => 0.08,
             _ => 0.9 * building,
         };
         approach(&mut self.crack, crack * s, 0.4, ear.dt);
@@ -560,7 +571,7 @@ impl Breakup {
             shock,
             drift: self.drift,
             jolt: self.jolt.value(t).clamp(0.0, 1.0),
-            crack: self.crack.clamp(0.0, 1.0),
+            crack: (self.crack + self.flare.value(t)).clamp(0.0, 1.0),
             formation: self.formation,
             turn: self.turn,
         }
