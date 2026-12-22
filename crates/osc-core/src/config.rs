@@ -1372,6 +1372,39 @@ pub struct ShowConfig {
     pub desk: DeskConfig,
     /// Phase 14E: each built-in palette's show colours (`[show.colors.<palette>]`).
     pub colors: ShowPalettes,
+    /// Phase 15: the Oscilliscape style (`[show.scape]`).
+    pub scape: ScapeConfig,
+}
+
+/// `[show.scape]`: Phase 15, the Oscilliscape style. All 0..1.5 with 1 = default, unless noted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScapeConfig {
+    /// Overall brightness.
+    pub brightness: f32,
+    /// Orb size.
+    pub orb_size: f32,
+    /// How much the orbs travel and dance.
+    pub motion: f32,
+    /// Lightning between orbs on harsh and heavy moments (0 = none).
+    pub lightning: f32,
+    /// Soft links, motes and floating on gentle moments (0 = none).
+    pub softness: f32,
+    /// The phosphor ground the orbs float over (0 = none).
+    pub landscape: f32,
+}
+
+impl Default for ScapeConfig {
+    fn default() -> Self {
+        ScapeConfig {
+            brightness: 1.0,
+            orb_size: 1.0,
+            motion: 1.0,
+            lightning: 1.0,
+            softness: 1.0,
+            landscape: 1.0,
+        }
+    }
 }
 
 /// Phase 14E: the light show's colours for one built-in palette: per fixture group, 1–4 saturated colours
@@ -1673,6 +1706,7 @@ impl Default for ShowConfig {
             edge_intensity: 0.45,
             desk: DeskConfig::default(),
             colors: ShowPalettes::default(),
+            scape: ScapeConfig::default(),
         }
     }
 }
@@ -1990,6 +2024,18 @@ impl Config {
         ] {
             if !(lo..=hi).contains(&x) {
                 errs.push(format!("show.{name} must be in {lo}..={hi}"));
+            }
+        }
+        for (name, x) in [
+            ("brightness", sh.scape.brightness),
+            ("orb_size", sh.scape.orb_size),
+            ("motion", sh.scape.motion),
+            ("lightning", sh.scape.lightning),
+            ("softness", sh.scape.softness),
+            ("landscape", sh.scape.landscape),
+        ] {
+            if !(0.0..=1.5).contains(&x) {
+                errs.push(format!("show.scape.{name} must be in 0..=1.5"));
             }
         }
         for (slot, r) in [

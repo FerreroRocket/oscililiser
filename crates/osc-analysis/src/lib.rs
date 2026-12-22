@@ -26,6 +26,7 @@ mod ring;
 mod shape;
 mod spectrum;
 mod sweep;
+mod voices;
 
 pub use envelope::EnvelopeFollower;
 pub use shape::ShapeLog;
@@ -104,6 +105,8 @@ pub struct Analyzer {
     motif: motif::MotifTracker,
     sweep: sweep::SweepTracker,
     shape: shape::ShapeTracker,
+    /// Phase 15: voices for the Oscilliscape (off unless enabled).
+    voices: voices::Voices,
     /// Scratch for this hop's PatternHit/Motif events (appended after the structural ones).
     phase8_events: Vec<Event>,
     /// Envelopes for jitter, flow, harshness, repetition, novelty, tension.
@@ -259,6 +262,7 @@ impl Analyzer {
                 spectrum.power.len(),
             ),
             phase8_events: Vec::with_capacity(32),
+            voices: voices::Voices::new(sample_rate),
             spectrum,
             pitch,
             pitch_every: a.bass_fft_every.max(1),
@@ -306,6 +310,16 @@ impl Analyzer {
         &self.waveform
     }
 
+    /// Phase 15: split the music into voices from now on (costs CPU; only the Oscilliscape needs it).
+    pub fn set_voices_enabled(&mut self, on: bool) {
+        self.voices.set_enabled(on);
+    }
+
+    /// Phase 15: the latest voices (all zero, `valid = false`, unless enabled).
+    pub fn voices(&self) -> &osc_core::VoiceFrame {
+        self.voices.frame()
+    }
+
     /// Raw front-end features of the latest hop.
     pub fn raw(&self) -> &RawFeatures {
         &self.raw
@@ -339,6 +353,7 @@ impl Analyzer {
             self.loudness.push(l, r);
             if self.pending.len() == 2 * self.hop {
                 self.run_hop();
+                self.voices.update(&self.pending, &self.state);
                 self.pending.clear();
             }
         }

@@ -1,0 +1,14 @@
+54.117451	54.117451	drop
+55.936024	55.936024	blinders
+56.936024	56.936024	blinders
+59.456807	59.456807	flash all blinders
+61.269357	61.269357	blinders
+62.269357	62.269357	blinders
+65.144357	65.144357	quick succession individual blinder flash with beat
+75.665140	75.665140	drop (then bassy beat where blinders should be used)
+97.352691	97.352691	small drop (all blinders?)
+135.061024	135.061024	quick succession indivisual blinders on beats
+140.394357	140.394357	drop
+143.186024	143.186024	blinders (for this bassy beat)
+157.686024	157.686024	quick drum beat (indicidual blinder flashes again)
+162.102691	162.102691	drop (then bassy beat where the blinders should be used)

@@ -52,6 +52,9 @@ pub enum ShowStyle {
     Scope,
     /// The pre-Phase-14 spawned effects (no rig).
     Classic,
+    /// Phase 15: Oscilliscape, a landscape of XY-scope orbs, one per part of the music (no rig, no scope
+    /// trace). See [`crate::scape`].
+    Oscilliscape,
 }
 
 /// What kind of stage fixture.

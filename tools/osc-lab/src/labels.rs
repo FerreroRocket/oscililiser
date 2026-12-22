@@ -216,6 +216,7 @@ pub fn to_annotation(labels: &[Label], meta: &Meta<'_>) -> Annotation {
                 end_s: s.end_s,
             })
             .collect(),
+        blinders: Vec::new(),
         sections: out,
         truth: None,
     }

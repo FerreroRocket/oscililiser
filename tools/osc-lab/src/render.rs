@@ -94,7 +94,11 @@ fn parse_enum<T: serde::de::DeserializeOwned>(
 }
 
 fn parse_style(s: &str) -> Result<osc_core::rig::ShowStyle, String> {
-    parse_enum(s, "style", "stage | hybrid | scope | classic")
+    parse_enum(
+        s,
+        "style",
+        "stage | hybrid | scope | classic | oscilliscape",
+    )
 }
 
 fn parse_layout(s: &str) -> Result<osc_core::config::RigLayout, String> {
@@ -179,6 +183,9 @@ impl Driver {
             events.extend(crate::scripted::structural_events(sc, self.prev_t, t));
         }
         self.prev_t = t;
+        if let Source::Wav { analyzer, .. } = source {
+            self.director.set_voices(analyzer.voices());
+        }
         (self.director.direct(&state, &events, t, dt), wave)
     }
 }
@@ -383,6 +390,9 @@ pub fn render(args: RenderArgs, mut config: Config) -> Result<()> {
     }
     if let Some(q) = args.quality {
         config.show.quality = q;
+    }
+    if let Source::Wav { analyzer, .. } = &mut source {
+        analyzer.set_voices_enabled(config.show.style == osc_core::rig::ShowStyle::Oscilliscape);
     }
     let mut director = Director::new(&config);
     // The rig is laid out for the output's shape; edge mode tones the show down (show.edge_intensity).

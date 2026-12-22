@@ -96,6 +96,7 @@ impl FakePlayer {
             0.5
         };
         SceneParams {
+            scape: Default::default(),
             time: state.time,
             dt,
             master: 1.0,

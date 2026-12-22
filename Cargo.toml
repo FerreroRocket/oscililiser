@@ -7,6 +7,7 @@ members = [
     "crates/osc-director",
     "crates/osc-render",
     "crates/osc-show",
+    "crates/osc-scape",
     "crates/osc-settings",
     "crates/osc-panel",
     "crates/osc-app",
@@ -32,6 +33,7 @@ osc-analysis = { path = "crates/osc-analysis" }
 osc-director = { path = "crates/osc-director" }
 osc-render = { path = "crates/osc-render" }
 osc-show = { path = "crates/osc-show" }
+osc-scape = { path = "crates/osc-scape" }
 
 # audio
 cpal = "0.18.2"

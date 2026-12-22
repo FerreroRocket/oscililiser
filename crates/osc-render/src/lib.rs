@@ -17,6 +17,7 @@ pub mod elements;
 pub mod gpu;
 pub mod offscreen;
 pub mod player;
+pub mod scape;
 pub mod shaders;
 pub mod stage;
 pub mod trace;

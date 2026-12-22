@@ -23,7 +23,9 @@ pub mod config;
 pub mod event;
 pub mod music;
 pub mod rig;
+pub mod scape;
 pub mod scene;
+pub mod voice;
 pub mod waveform;
 
 pub use color::{Color, ColorConfig, ColorPreset, ElementSlot};
@@ -31,7 +33,9 @@ pub use config::Config;
 pub use event::{Contour, Event, EventKind};
 pub use music::{Band, Envelope, MusicState, NUM_BANDS, OnsetStrengths, Section};
 pub use rig::{RigState, ShowStyle};
+pub use scape::ScapeState;
 pub use scene::{Palette, PaletteColors, SceneColors, SceneParams};
+pub use voice::{NUM_VOICES, VOICE_WAVE_LEN, Voice, VoiceFrame, VoiceKind};
 pub use waveform::{WAVEFORM_LEN, Waveform};
 
 /// Crate version, so binaries can report which contract they were built against.

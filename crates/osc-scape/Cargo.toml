@@ -1,0 +1,17 @@
+[package]
+name = "osc-scape"
+description = "PURE: the Oscilliscape. VoiceFrame + MusicState + events -> ScapeState (XY-scope orbs, links, landscape)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+osc-core = { path = "../osc-core" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+toml.workspace = true

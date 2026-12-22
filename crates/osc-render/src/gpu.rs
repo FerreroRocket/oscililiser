@@ -685,6 +685,16 @@ impl Renderer {
             view.height,
             &mut self.segments,
         );
+        // Phase 15: the Oscilliscape.
+        if scene.scape.active {
+            crate::scape::build(
+                &scene.scape,
+                scene.beam.k,
+                view.width,
+                view.height,
+                &mut self.segments,
+            );
+        }
         if self.segments.len() > self.segment_capacity {
             self.segment_capacity = self.segments.len().next_power_of_two();
             self.segment_buf = segment_buffer(device, self.segment_capacity);
