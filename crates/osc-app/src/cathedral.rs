@@ -13,6 +13,7 @@ use crate::{Args, Feed, Snapshot, host, low_latency_present, reload, start_audio
 use anyhow::{Context, Result};
 use osc_cathedral::{Conductor, Controls, Input, Model, WalkInput, WalkMode, Walker};
 use osc_cathedral_render::CathedralRenderer;
+use osc_cathedral_render::text::Text;
 use osc_core::cathedral::{CathedralState, World};
 use osc_core::config::{PresentPreference, ShowQuality};
 use osc_core::{Config, MusicState};
@@ -36,7 +37,8 @@ const KEYS: &str = "\
   WASD / arrows walk · Space jump (up) · Ctrl or C down (flying) · Shift run
   V walk / fly · T tour on / off · 1-6 hold a world (again: let go)
   B building whole / broken / auto · N neon skeleton on / off / auto · L strobe on / off
-  F11 or F fullscreen · F1 control panel · [ ] sync delay (sync-out) · I debug line · H this help";
+  F11 or F fullscreen · F1 control panel · [ ] sync delay (sync-out) · I debug line · H this help
+  F3 or P frames per second on / off";
 
 /// Longest time step the walker takes (after a stall it must not jump through a wall).
 const MAX_DT: f32 = 0.1;
@@ -51,6 +53,7 @@ enum Command {
     Panel,
     Help,
     Debug,
+    Fps,
     Tour,
     Fly,
     World(usize),
@@ -144,10 +147,12 @@ fn command(code: Option<KeyCode>, logical: &Key) -> Option<Command> {
         Key::Named(NamedKey::Escape) => Some(Command::Escape),
         Key::Named(NamedKey::F11) => Some(Command::Fullscreen),
         Key::Named(NamedKey::F1) => Some(Command::Panel),
+        Key::Named(NamedKey::F3) => Some(Command::Fps),
         Key::Character(s) => match s.to_ascii_lowercase().as_str() {
             "f" => Some(Command::Fullscreen),
             "h" => Some(Command::Help),
             "i" => Some(Command::Debug),
+            "p" => Some(Command::Fps),
             "t" => Some(Command::Tour),
             "v" => Some(Command::Fly),
             "b" => Some(Command::Whole),
@@ -209,6 +214,42 @@ fn hold(c: &mut Controls, cmd: Command) -> Option<String> {
             ))
         }
         _ => None,
+    }
+}
+
+/// The frame-rate display (`F3`).
+#[derive(Default)]
+struct Fps {
+    shown: bool,
+    /// Since the last reading: seconds, frames, longest frame.
+    sum: f32,
+    frames: u32,
+    worst: f32,
+    text: String,
+}
+
+impl Fps {
+    /// How often the numbers change, seconds.
+    const EVERY: f32 = 0.5;
+
+    /// A frame took `seconds`; `size` is what it was rendered at, `output` what it is shown at.
+    fn frame(&mut self, seconds: f32, size: [u32; 2], output: [u32; 2], quality: &str) {
+        self.sum += seconds;
+        self.frames += 1;
+        self.worst = self.worst.max(seconds);
+        if self.sum < Self::EVERY {
+            return;
+        }
+        let mean = self.sum / self.frames as f32;
+        let [w, h] = size;
+        self.text = format!(
+            "{:.0} FPS\n{:.1} MS / WORST {:.1}\n{:.0}% {w}X{h} {quality}",
+            1.0 / mean,
+            mean * 1000.0,
+            self.worst * 1000.0,
+            100.0 * w as f32 / output[0].max(1) as f32,
+        );
+        (self.sum, self.frames, self.worst) = (0.0, 0, 0.0);
     }
 }
 
@@ -286,6 +327,7 @@ struct Gpu {
     /// The most frames per second the loop can show (display or pace), 0 = unknown.
     cap_fps: f32,
     last_draw: Instant,
+    text: Text,
     /// `None` until the church is built.
     scene: Option<(Model, CathedralRenderer)>,
 }
@@ -347,6 +389,7 @@ struct App {
     look: [f32; 2],
     captured: bool,
     tour: Tour,
+    fps: Fps,
     /// The last frame couldn't be drawn: don't spin.
     stalled: bool,
     error: Option<anyhow::Error>,
@@ -404,7 +447,9 @@ impl App {
         );
         let cap_fps = cap_fps(pace, refresh_hz);
         surface.configure(&device, &config);
+        let text = Text::new(&device, config.format);
         Ok(Gpu {
+            text,
             window,
             surface,
             device,
@@ -470,6 +515,7 @@ impl App {
             }
             Command::Help => outln!("\n{KEYS}\n"),
             Command::Debug => self.debug_line(),
+            Command::Fps => self.fps.shown = !self.fps.shown,
             Command::Tour => {
                 let m = self.tour.toggle(self.walker.mode(), now);
                 self.walker.set_mode(m);
@@ -635,6 +681,14 @@ impl App {
                     &state,
                     &snap.voices,
                 );
+                let output = [gpu.config.width, gpu.config.height];
+                let quality = format!("{:?}", self.config.cathedral.quality);
+                self.fps
+                    .frame(frame_s, renderer.internal(), output, &quality);
+                if self.fps.shown {
+                    gpu.text
+                        .draw(&gpu.queue, &mut encoder, &view, output, &self.fps.text);
+                }
             }
             None => {
                 // Loading: black.
@@ -902,6 +956,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
         look: [0.0; 2],
         captured: false,
         tour: Tour::new(Instant::now()),
+        fps: Fps::default(),
         stalled: false,
         error: None,
         stop,
@@ -963,6 +1018,9 @@ mod tests {
     fn commands() {
         assert_eq!(command(Some(KeyCode::KeyT), &ch("T")), Some(Command::Tour));
         assert_eq!(command(Some(KeyCode::KeyI), &ch("i")), Some(Command::Debug));
+        assert_eq!(command(Some(KeyCode::KeyP), &ch("p")), Some(Command::Fps));
+        let f3 = Key::Named(NamedKey::F3);
+        assert_eq!(command(Some(KeyCode::F3), &f3), Some(Command::Fps));
         // AZERTY's digit row types punctuation.
         assert_eq!(
             command(Some(KeyCode::Digit1), &ch("&")),
@@ -985,6 +1043,18 @@ mod tests {
             Some(Command::Escape)
         );
         assert_eq!(command(Some(KeyCode::KeyQ), &ch("q")), None);
+    }
+
+    #[test]
+    fn frame_rate_reading() {
+        let mut f = Fps::default();
+        for i in 0..100 {
+            let s = if i == 50 { 0.02 } else { 0.01 };
+            f.frame(s, [1440, 810], [1920, 1080], "High");
+        }
+        assert!(f.text.starts_with("9"), "{}", f.text);
+        assert!(f.text.ends_with("75% 1440X810 High"), "{}", f.text);
+        assert!(!f.shown);
     }
 
     #[test]

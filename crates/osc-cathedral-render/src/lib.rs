@@ -19,6 +19,7 @@ mod pipes;
 mod post;
 pub mod quality;
 pub mod scene;
+pub mod text;
 mod timer;
 pub mod world;
 
@@ -197,7 +198,8 @@ impl CathedralRenderer {
             .map_or_else(Vec::new, |t| t.read(device, queue))
     }
 
-    fn internal(&self) -> [u32; 2] {
+    /// Size of the picture before it is scaled to the output.
+    pub fn internal(&self) -> [u32; 2] {
         let k = self.governor.scale();
         self.output
             .map(|v| ((v as f32 * k).round() as u32).clamp(1, v.max(1)))

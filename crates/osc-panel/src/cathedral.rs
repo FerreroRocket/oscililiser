@@ -389,7 +389,7 @@ fn keys(ui: &mut Ui, rect: Rect) {
 
 pub const KEY_HELP: [&str; 2] = [
     "CLICK look · ESC release/quit · WASD walk · SPACE up · CTRL/C down · SHIFT run · V fly",
-    "T tour · 1-6 world · B break · N skeleton · L strobe · F11 full screen · F1 panel · H help",
+    "T tour · 1-6 world · B break · N skeleton · L strobe · F11 full screen · F1 panel · F3 fps · H help",
 ];
 
 // ------------------------------------------------------------------------------------- lamps
