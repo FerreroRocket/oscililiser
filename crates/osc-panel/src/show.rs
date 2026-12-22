@@ -65,6 +65,11 @@ pub const STYLES: [Choice; 5] = [
     },
 ];
 
+/// Styles still being worked on: the panel marks them EXPERIMENTAL.
+pub fn experimental(style: &str) -> bool {
+    style == "oscilliscape"
+}
+
 /// `show.layout`.
 pub const LAYOUTS: [Choice; 3] = [
     Choice {
@@ -387,6 +392,17 @@ fn style_cards(panel: &mut Panel, ui: &mut Ui, current: &str) {
                 Stroke::new(1.0, if sel { DIM } else { FAINT }),
                 egui::StrokeKind::Outside,
             );
+            if experimental(c.value) {
+                let g = p.layout_no_wrap(
+                    "EXPERIMENTAL".into(),
+                    fit_font(p, "EXPERIMENTAL", 16.0, thumb.width() - 8.0),
+                    AMBER,
+                );
+                let r = Rect::from_min_size(thumb.min, g.size() + vec2(8.0, 2.0));
+                p.rect_filled(r, 0.0, CRT_BG);
+                p.rect_stroke(r, 0.0, Stroke::new(1.0, AMBER), egui::StrokeKind::Inside);
+                p.galley(r.min + vec2(4.0, 1.0), g, AMBER);
+            }
             // (•) LABEL
             let ry = thumb.bottom() + 17.0;
             let rc = pos2(rect.left() + 15.0, ry);
@@ -470,7 +486,8 @@ fn style_tooltip(v: &str) -> &'static str {
         "hybrid" => "Stage haze and light spill, with the lasers drawn as sharp phosphor vectors.",
         "scope" => "The whole rig drawn as phosphor vectors on the scope. No haze.",
         "oscilliscape" => {
-            "A landscape of XY-scope orbs, one for each part of the music (bass, drums, vocals, lead, \
+            "EXPERIMENTAL: still being worked on, so its look and settings may change.\n\
+             A landscape of XY-scope orbs, one for each part of the music (bass, drums, vocals, lead, \
              pads), linked by lightning on harsh parts and soft ribbons on gentle ones."
         }
         _ => "The pre-v0.3 spawned effects (spotlights, flares, sweeps). No rig.",

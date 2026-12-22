@@ -463,7 +463,7 @@ preset = ""                    # active custom preset name; "" = the built-in di
 
 # ----------------------------------------------------------------------------------------- show
 [show]                         # Phase 14: the light show (a persistent rig run by a lighting desk)
-style = "stage"                # stage (lights through fog, default) | hybrid | scope (phosphor vectors) | classic (pre-14) | oscilliscape (orbs, one per part of the music)
+style = "stage"                # stage (lights through fog, default) | hybrid | scope (phosphor vectors) | classic (pre-14) | oscilliscape (experimental: orbs, one per part of the music)
 layout = "club"                # the preset last applied to the rig below (minimal | club | arena)
 quality = "auto"               # auto | low | medium | high (stage rendering; medium targets an MX450 at 1080p60)
 movement = 1.0                 # how much the lights move, 0..1.5
@@ -581,7 +581,7 @@ heads = [[1.0, 1.0, 1.0], [0.7, 0.82, 1.0]]
 washes = [[0.15, 0.3, 1.0], [0.55, 0.65, 1.0]]
 
 # --------------------------------------------------------------------------------------- render
-[show.scape]                   # Phase 15: the Oscilliscape style (XY-scope orbs, one per part of the music)
+[show.scape]                   # Phase 15: the Oscilliscape style, experimental (XY-scope orbs, one per part of the music)
 brightness = 1.0               # overall brightness, 0..1.5
 orb_size = 1.0                 # orb size, 0..1.5
 motion = 1.0                   # how much the orbs travel and dance, 0..1.5

@@ -221,18 +221,25 @@ fn display(panel: &mut Panel, ui: &mut Ui) {
     ui.horizontal(|ui| {
         crt_label(ui, "> SHOW ", GREEN)
             .on_hover_text("show.style: how the light show is drawn\n(the Show tab has the rest: where the lights go, look, quality)");
+        let name = |c: &crate::show::Choice| {
+            if crate::show::experimental(c.value) {
+                format!("{} (experimental)", c.label)
+            } else {
+                c.label.to_owned()
+            }
+        };
         let shown = crate::show::STYLES
             .iter()
             .find(|c| c.value == style)
-            .map_or(style.as_str(), |c| c.label);
+            .map_or(style.clone(), name);
         let mut pick = None;
         egui::ComboBox::from_id_salt(crate::show::STYLE)
             .selected_text(shown)
-            .width(170.0)
+            .width(210.0)
             .show_ui(ui, |ui| {
                 for c in crate::show::STYLES {
                     if ui
-                        .selectable_label(c.value == style, c.label)
+                        .selectable_label(c.value == style, name(&c))
                         .on_hover_text(format!("show.style = \"{}\"\n{}", c.value, c.blurb))
                         .clicked()
                     {

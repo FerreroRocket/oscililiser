@@ -1,3 +1,12 @@
+## New in 0.4.0: better drops, busier blinders, and Oscilliscape
+- **Drops in loud, busy tracks:** drops that come after the low end cuts out are now caught, even when the rest of the mix never gets quieter. On our eight test tracks, 17 of 22 marked drops are found (before: 5), with 5 false ones (before: 9). Some are still missed, and none are reported in a song's first 20 bars.
+- **Blinders play along:** quick runs from lamp to lamp on fast hits, patterns on the kick and snare, and every lamp together on drops. They rest in calm music. Too busy? Raise `show.desk.blinder_rest_bars` in the Advanced tab.
+- **Cleaner blinders:** a smooth glow with a clear lamp and crisp star points, instead of a dotted haze.
+- **Blinder colour:** Blinders have their own swatch in the Colours tab. Until you set it, they keep following the Spotlights colour.
+- **Oscilliscape (experimental):** a new style with a tangled XY-scope orb for each part of the music: bass, kick, snare, hats, vocal, lead and pads. They change shape and size with the beat, and link up with lightning on harsh parts and soft ribbons on gentle ones. Pick it in the Simple or Show tab. It's still being worked on: its look and settings may change, and vocals and lead aren't always told apart.
+- **Twinkly tree** (off by default): `[tree]` in the settings streams the light show to Twinkly lights on your network. Tested against a simulated device only.
+- The flash safety limits are unchanged, and cover the blinder runs, the lightning and the orbs' beat flashes.
+
 ## New in 0.3.1: more lights
 - **Add more than 24 lights:** the Show tab no longer stops you at 24. The total still reads "N / 24", because 24 is the recommended maximum; above it the number turns amber and big rigs may run slower. If it stutters, use Low quality.
 - Each position still takes at most 12 of a kind.
