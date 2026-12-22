@@ -338,7 +338,8 @@ impl Scene {
                 {
                     continue;
                 }
-                if pick == Pick::Casters || dot(v, v).sqrt() - r > lod_dist {
+                if pick == Pick::Casters || dot(v, v).sqrt() - r > lod_dist * (r * 0.5).clamp(0.35, 1.0)
+                {
                     far.push(i);
                 } else {
                     self.list.push(i);

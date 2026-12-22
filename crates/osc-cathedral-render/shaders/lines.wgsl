@@ -65,7 +65,7 @@ fn vs_line(@builtin(vertex_index) vi: u32, @location(5) piece: u32) -> LineOut {
     // Steady colour drifts from the main to the accent colour up the building.
     let hue = 0.5 + 0.5 * sin(rest.z * 0.09 + flow * 0.11 - F.stone.w * 0.25);
     let tint = mix(F.colors[0].rgb, F.colors[1].rgb, hue);
-    let depth = 1.0 / (1.0 + c.w * 0.012);
+    let depth = 1.0 / (1.0 + c.w * 0.03);
     o.color = tint * thin * depth;
     // Loose stones flicker like bad tubes.
     let loose = poses[piece].pos.w;
@@ -96,6 +96,6 @@ fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
     let core = 1.0 - smoothstep(i.half - 0.5, i.half + 0.7, x);
     let hot = exp(-x * x / (i.half * i.half * 0.22 + 0.05));
     let strength = max(glow.r, max(glow.g, glow.b));
-    let white = F.colors[3].rgb * strength * hot * 0.45;
-    return vec4<f32>(min((glow * core + white * core) * 1.3, vec3<f32>(24.0)), 0.0);
+    let white = F.colors[3].rgb * min(strength, 2.0) * hot * hot * 0.22;
+    return vec4<f32>(min((glow * core + white * core) * 1.1, vec3<f32>(24.0)), 0.0);
 }

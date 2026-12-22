@@ -59,10 +59,10 @@ fn fs_up(i: Uv) -> @location(0) vec4<f32> {
 fn tone(c: vec3<f32>) -> vec3<f32> {
     let m = max(c.r, max(c.g, c.b));
     if m < 1e-5 { return vec3<f32>(0.0); }
-    let x = m * 1.12;
+    let x = pow(m * 1.35, 1.16);
     // Filmic: a little toe for deep blacks, long shoulder.
     let y = clamp((x * (x + 0.035)) / (x * (x + 0.62) + 0.085), 0.0, 1.0);
-    let burn = smoothstep(2.5, 22.0, m) * 0.85;
+    let burn = smoothstep(4.0, 26.0, m) * 0.8;
     return mix(c / m * y, vec3<f32>(y), burn);
 }
 
@@ -95,6 +95,8 @@ fn fs_tone(i: Uv) -> @location(0) vec4<f32> {
 
     let q = (i.uv - 0.5) * vec2<f32>(1.0, 0.85);
     c *= 1.0 - 0.55 * dot(q, q);
+    // A little extra saturation: this is a light show.
+    c = max(mix(vec3<f32>(luminance(c)), c, 1.2), vec3<f32>(0.0));
     c = tone(min(c, vec3<f32>(1000.0)) * F.clock.z);
     // Film grain, strongest in the mid tones.
     let g = hash31(vec3<f32>(i.clip.xy, P.out.w % 64.0 * 7.0)) - 0.5;

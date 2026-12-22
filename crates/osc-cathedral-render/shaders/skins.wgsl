@@ -54,9 +54,9 @@ fn skin_caustics(s: Spot, t: f32, hit: f32) -> vec3<f32> {
     let big = min(caustic_net(q * vec2<f32>(0.75, 0.55), t * 0.5), 2.5);
     let small = min(caustic_net(rot2(0.6) * q * 1.9 + 3.0, t * 0.7 + 9.0), 2.0);
     let streak = textureSampleLevel(grain_tex, repeat_samp, vec3<f32>(s.uv.x * 0.35, s.uv.y * 0.02 + t * 0.02, 0.3), 0.0).a;
-    let deep = F.colors[2].rgb * 0.5 + F.colors[0].rgb * 0.16;
+    let deep = F.colors[2].rgb * 0.75 + F.colors[0].rgb * 0.08;
     let patch_ = smoothstep(0.25, 0.8, textureSampleLevel(cells_tex, repeat_samp, s.rest * 0.035 + t * 0.004, 0.0).a);
-    var c = deep * (0.08 + 0.6 * streak * streak + 0.3 * patch_);
+    var c = deep * 1.6 * (0.08 + 0.6 * streak * streak + 0.3 * patch_);
     c += F.colors[0].rgb * big * (0.42 + hit * 0.8) * (0.1 + patch_);
     c += mix(F.colors[1].rgb, F.colors[3].rgb, 0.4) * small * big * (0.22 + 0.5 * hit);
     c += F.colors[3].rgb * s.edge * (0.5 + 0.9 * streak);
@@ -71,7 +71,7 @@ fn jewel(h: f32) -> vec3<f32> {
     if k < 1.0 { return F.colors[0].rgb; }
     if k < 2.0 { return F.colors[1].rgb; }
     if k < 3.0 { return mix(F.colors[2].rgb, F.colors[0].rgb, 0.35) * 1.4; }
-    if k < 3.7 { return F.colors[3].rgb * 0.8; }
+    if k < 3.4 { return F.colors[3].rgb; }
     let a = fract(h * 23.7) * TAU;
     return pow(vec3<f32>(0.55) + 0.45 * cos(vec3<f32>(a, a - 2.09, a + 2.09)), vec3<f32>(2.2));
 }
@@ -109,22 +109,25 @@ fn skin_glass(s: Spot, t: f32, hit: f32) -> vec3<f32> {
     let aa = s.px * 1.2;
     let lead = smoothstep(0.055 - aa, 0.075 + aa, border);
     let sheen = 0.65 + 0.5 * smoothstep(0.0, 0.5, border);
-    var c = jewel(h) * (0.55 + 0.9 * beat + 1.6 * punch) * sheen;
+    let cloud = textureSampleLevel(grain_tex, repeat_samp, vec3<f32>(s.uv * 0.23, h), 0.0).a;
+    var c = jewel(h) * (0.18 + 1.3 * beat * beat + 1.8 * punch) * sheen * (0.45 + 1.1 * cloud);
     // The shafts carry paler light, like sunlight through the glass.
-    c = mix(c, mix(c, F.colors[3].rgb, 0.45) * 1.1, fine);
-    return c * lead * 1.5;
+    c = mix(c, mix(c, F.colors[3].rgb * (0.4 + beat), 0.5) * 1.2, fine);
+    return c * lead * 2.3 + F.colors[3].rgb * s.edge * 0.35;
 }
 
 // 3. Molten gold in the carving, deep red between.
 fn skin_gold(s: Spot, t: f32, hit: f32) -> vec3<f32> {
     let n = textureSampleLevel(grain_tex, repeat_samp, vec3<f32>(s.uv * 0.045, t * 0.02), 0.0).a;
     let flow = 0.5 + 0.5 * sin(s.flow * 0.8 - t * 1.6 + n * 9.0);
-    let gold = mix(vec3<f32>(1.0, 0.52, 0.10), F.colors[1].rgb, 0.3);
-    let blood = mix(vec3<f32>(0.75, 0.07, 0.015), F.colors[0].rgb, 0.4);
+    let gold = mix(vec3<f32>(1.0, 0.42, 0.045), F.colors[1].rgb, 0.2);
+    let blood = mix(vec3<f32>(0.75, 0.05, 0.008), F.colors[0].rgb, 0.4);
     let line = max(s.edge, s.vein * 0.9);
-    var c = blood * (0.10 + 0.5 * n * n) * (0.5 + 0.5 * s.ao);
-    c += blood * s.vein * 0.7;
-    c += gold * line * (0.55 + 1.5 * flow * flow + 1.6 * hit);
+    // Hot from below, as if a furnace burned under the floor.
+    let heat = 0.55 + 0.75 * exp(-max(s.rest.y, 0.0) * 0.09);
+    var c = blood * (0.22 + 1.1 * n * n) * heat;
+    c += blood * s.vein * 0.9;
+    c += gold * line * (0.6 + 2.2 * flow * flow + 2.0 * hit);
     // Filigree on plain walls: fine veins of gold that come and go.
     let r = textureSampleLevel(cells_tex, repeat_samp, vec3<f32>(s.uv * 0.12, 0.37), 0.0).b;
     let w = smoothstep(0.90 - s.px, 0.99, r) * smoothstep(0.35, 0.7, n);

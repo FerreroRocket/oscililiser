@@ -140,10 +140,10 @@ fn lamp_light(piece: u32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, gloss: f32, 
         let l = to / max(d, 0.05);
         // Lamps shine out of their alcove; what is behind them only gets the bounce.
         let front = smoothstep(-0.75, 0.25, dot(-l, F.alcove_facing[i].xyz)) * 0.8 + 0.2;
-        let fall = win * win / (0.10 + d2 * 0.085) * front;
+        let fall = win * win / (0.16 + d2 * 0.075) * front;
         let nl = dot(n, l);
         let wrap = max((nl + 0.18) / 1.18, 0.0);
-        o.diffuse += lamp.rgb * fall * (wrap * wrap * 1.5 + 0.11 * ao);
+        o.diffuse += lamp.rgb * fall * (wrap * wrap * 1.7 + 0.16 * ao);
         if nl > 0.0 { o.spec += lamp.rgb * fall * nl * glint(n, l, v, gloss); }
     }
     return o;
@@ -179,12 +179,13 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     let rest = i.rest.xyz;
     let ao_raw = i.now.w;
     let flow = i.rest.w;
-    let vein = i.local.w;
-    let edge = i.normal.w;
     let to_eye = F.eye.xyz - p;
     let dist = length(to_eye);
     let v = to_eye / max(dist, 1e-3);
     let px = dist * F.cam_up.w * 2.0 * F.size.w; // a pixel, m
+    // Lines finer than a pixel fade instead of shimmering.
+    let vein = i.local.w * clamp(0.035 / px, 0.30, 1.0);
+    let edge = i.normal.w * clamp(0.014 / px, 0.12, 1.0);
     var nl = normalize(i.normal.xyz);
     if !front { nl = -nl; }
     let flat_n = quat_rotate(q, nl);
@@ -290,9 +291,15 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     // ---- projections
     if F.skin.w > 0.001 && mat_id != 1u {
         let s = Spot(rest, unroll(rest, rest_n), rest_n, flow, vein, edge, ao_raw, px);
-        let facing = 0.35 + 0.65 * max(dot(n, normalize(vec3<f32>(-p.x, 7.0 - p.y, 0.0) + vec3<f32>(0.0, 0.001, 0.0))), 0.0);
+        // The projectors stand along the nave's axis: they rake the walls, and hardly reach the aisles, so
+        // that the alcoves keep their own light.
+        let to_axis = vec3<f32>(-rest.x, 6.0 - rest.y, (F.eye.z - rest.z) * 0.25);
+        let facing = max(dot(normalize(rest_n + quat_rotate(pieces[piece].quat, bump)), normalize(to_axis)), 0.0);
+        let transept = smoothstep(-43.0, -45.0, rest.z) * smoothstep(-54.0, -52.0, rest.z);
+        let ax = abs(rest.x);
+        let reach = 1.0 - 0.80 * mix(smoothstep(7.4, 9.5, ax), smoothstep(12.0, 20.0, ax) * 0.6, transept);
         let sticks = mix(albedo, vec3<f32>(luminance(albedo)), 0.7) * 1.35 + f0 * 0.25;
-        color += skin_light(s) * sticks * (0.3 + 0.7 * ao) * mix(facing, 1.0, 0.45) * (1.0 - 0.5 * joint);
+        color += skin_light(s) * sticks * (0.12 + 0.88 * ao) * (0.14 + 0.86 * facing) * reach * (1.0 - 0.5 * joint);
     }
 
     // ---- light inside the stone
