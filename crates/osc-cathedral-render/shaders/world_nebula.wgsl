@@ -2,7 +2,7 @@
 
 const CLUSTER: vec3<f32> = vec3<f32>(-0.0530, 0.4695, -0.8813); // the young stars that light the gas
 
-fn galaxy(rd: vec3<f32>, dir: vec3<f32>, size: f32, tilt: vec3<f32>, spin: f32, warm: vec3<f32>, cool: vec3<f32>) -> vec3<f32> {
+fn galaxy(rd: vec3<f32>, dir: vec3<f32>, size: f32, tilt: vec3<f32>, spin: f32, warm: vec3<f32>, cool: vec3<f32>, whirl: f32) -> vec3<f32> {
     let along = dot(rd, dir);
     if along < 1.0 - size * size * 2.2 {
         return vec3<f32>(0.0);
@@ -20,7 +20,7 @@ fn galaxy(rd: vec3<f32>, dir: vec3<f32>, size: f32, tilt: vec3<f32>, spin: f32, 
     let r = length(p);
     let fade = smoothstep(1.35, 0.25, r) * smoothstep(1.0 - size * size * 2.2, 1.0 - size * size * 1.2, along);
     let a = atan2(p.y, p.x);
-    let wind = a * 2.0 + 5.2 * log(r + 0.06) - spin;
+    let wind = a * 2.0 + 5.2 * log(r + 0.06) - spin - whirl;
     let s = n3(vec3<f32>(p * 0.9, spin * 0.01));
     let f = n3(vec3<f32>(p * 2.6, 0.4));
     let arms = pow(0.5001 + 0.5 * cos(wind + (s.r - 0.5) * 3.0), 2.2);
@@ -75,7 +75,9 @@ fn towers(rd: vec3<f32>, bend: vec3<f32>, far: bool) -> f32 {
 // Everything out here is so far off that the walk does not move it: it is painted by direction, in layers.
 @fragment
 fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
-    let rd = sky_ray(v);
+    // All of it moves with the land.
+    let own = sky_ray(v);
+    let rd = sky_warp(own, 0.0);
     let ph = phase();
     let bass = F.world2.w;
     // Ionised gas in the show's colours; the edges of the dust burn hotter.
@@ -102,9 +104,10 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
     var clear = 1.0;
 
     // Galaxies, far behind.
-    var g = galaxy(rd, vec3<f32>(0.8290, 0.3420, -0.4430), 0.24, vec3<f32>(0.75, 0.80, -0.35), ph * 0.02, vec3<f32>(1.0, 0.78, 0.52), vec3<f32>(0.38, 0.58, 1.0));
-    g += galaxy(rd, vec3<f32>(-0.6963, 0.2984, 0.6528), 0.26, vec3<f32>(-0.8, 0.45, 0.25), ph * 0.03, vec3<f32>(1.0, 0.85, 0.65), vec3<f32>(0.65, 0.45, 1.0));
-    g += galaxy(rd, vec3<f32>(0.30, -0.70, 0.648), 0.30, vec3<f32>(0.1, -0.9, 0.5), ph * 0.025, vec3<f32>(1.0, 0.72, 0.62), vec3<f32>(0.30, 0.85, 0.95));
+    let whirl = react() * TAU * fract(F.land2.y * 0.03);
+    var g = galaxy(rd, vec3<f32>(0.8290, 0.3420, -0.4430), 0.24, vec3<f32>(0.75, 0.80, -0.35), ph * 0.02, vec3<f32>(1.0, 0.78, 0.52), vec3<f32>(0.38, 0.58, 1.0), whirl);
+    g += galaxy(rd, vec3<f32>(-0.6963, 0.2984, 0.6528), 0.26, vec3<f32>(-0.8, 0.45, 0.25), ph * 0.03, vec3<f32>(1.0, 0.85, 0.65), vec3<f32>(0.65, 0.45, 1.0), whirl);
+    g += galaxy(rd, vec3<f32>(0.30, -0.70, 0.648), 0.30, vec3<f32>(0.1, -0.9, 0.5), ph * 0.025, vec3<f32>(1.0, 0.72, 0.62), vec3<f32>(0.30, 0.85, 0.95), whirl);
     c += g * 0.42;
 
     // An old star's shell, over the shoulder.
@@ -205,7 +208,7 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
             clear *= 1.0 - a;
         }
     }
-    return sky_out(NEBULA, c, clear);
+    return sky_out(NEBULA, sky_answer(c, own, rd, 0.18, 1.6), clear);
 }
 
 // --- orbs ---
@@ -253,6 +256,10 @@ fn orb(i: u32) -> Orb {
         o.p = CHURCH + vec3<f32>(sin(a) * d * 0.85, (k.z - 0.36) * d * 1.1, cos(a) * d * 1.05);
         o.p += normalize(o.p - CHURCH) * kick * o.r * 0.30;
         o.p.y += sin(ph * 0.2 + h.z * 9.0) * 5.0;
+        if react() > 0.0 {
+            // They ride on the land's height and jump with its shocks.
+            o.p.y += react() * (20.0 * F.land2.x + 24.0 * shocks(o.p.xz).x);
+        }
     } else {
         o.tier = 2u;
         let a = ahead(k.x) + ph * 0.0015;

@@ -2,12 +2,14 @@
 
 @fragment
 fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
-    let rd = sky_ray(v);
+    // What drifts moves with the land; air, moon and horizon stay.
+    let own = sky_ray(v);
+    let rd = sky_warp(own, 1.0);
     let moon = vec3<f32>(0.4153, 0.4742, -0.7763);
     let band = vec3<f32>(0.6810, 0.5676, 0.4627);
     let t = phase();
     // Air.
-    let y = rd.y;
+    let y = own.y;
     var c = mix(vec3<f32>(0.0035, 0.0065, 0.018), vec3<f32>(0.018, 0.040, 0.085), exp(-max(y, 0.0) * 4.5));
     // Milky Way: a bright core towards the altar, clumps, and dust along the middle.
     let b = dot(rd, band);
@@ -26,7 +28,7 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
     c += tint(hue, F.colors[0].rgb, 0.18) * glow * smoothstep(-0.01, 0.14, y) * (0.045 + 0.20 * core) * exp(-1.9 * dust);
     c += vec3<f32>(0.75, 0.16, 0.34) * sq(smoothstep(0.58, 0.80, f.g * 0.5 + s.r * 0.6)) * exp(-sq(b / 0.10)) * 0.08;
     // Moon glow.
-    let m = clamp(dot(rd, moon), -1.0, 1.0);
+    let m = clamp(dot(own, moon), -1.0, 1.0);
     let a = acos(m);
     c += vec3<f32>(0.55, 0.68, 0.95) * (0.10 * exp(-max(a - 0.135, 0.0) * 9.0) + 0.030 * exp(-a * 2.2));
     var clear = exp(-1.2 * dust * 0.7) * smoothstep(0.0, 0.12, y);
@@ -41,5 +43,5 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
         c = vec3<f32>(0.003, 0.006, 0.018) * (1.0 - sea.z) + cloud;
         c = mix(air, c, haze);
     }
-    return sky_out(NIGHT, c, clear);
+    return sky_out(NIGHT, sky_answer(c, own, rd, 0.16, 0.45 * smoothstep(0.0, 0.2, y)), clear);
 }

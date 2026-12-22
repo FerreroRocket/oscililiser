@@ -18,11 +18,13 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
     c += red * (0.20 * exp(-edge * 9.0) + 0.022 * exp(-edge * 1.9));
     var clear = 1.0;
     // Heavy clouds in two decks overhead, rimmed by the moon.
+    // The clouds move with the land; moon and horizon stay.
+    let own = sky_warp(rd, 1.0);
     if y > -0.02 {
         for (var k = 1; k >= 0; k--) {
             let h = 900.0 + 900.0 * f32(k);
-            let t = h / (y + 0.10);
-            let p = vec3<f32>(rd.x * t + ph * (14.0 - 5.0 * f32(k)), h * 1.7, rd.z * t) / 5200.0;
+            let t = h / (own.y + 0.10);
+            let p = vec3<f32>(own.x * t + ph * (14.0 - 5.0 * f32(k)), h * 1.7, own.z * t) / 5200.0;
             let w = n3(p * 0.6 + 0.3).rgb - 0.5;
             let q = p * vec3<f32>(1.0, 1.0, 1.35) + w * 0.13;
             let s = n3(q);
@@ -61,7 +63,7 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
         c = mix(air, below, select(0.0, exp(-sea.w / 5200.0), sea.w < 9e5));
         clear = 0.0;
     }
-    return sky_out(KOI, c, clear);
+    return sky_out(KOI, sky_answer(c, rd, own, one_way(0.08), 0.75 * smoothstep(0.0, 0.2, y)), clear);
 }
 
 // --- the swim ---
@@ -144,6 +146,10 @@ struct Rest {
     @location(1) n: vec4<f32>,
     @location(2) d: vec4<f32>,
 }
+// With reactive environments: higher waves, higher flight.
+fn lift() -> f32 {
+    return react() * 16.0 * F.land2.x;
+}
 fn swim(v: Rest, id: u32) -> Skin {
     let s = swimmer(id);
     var p = v.p.xyz;
@@ -170,7 +176,8 @@ fn swim(v: Rest, id: u32) -> Skin {
     }
     // Pointed to where the body has bent to: far-out fins follow the spine where they are.
     let b = bones(s, p.z);
-    let w = b.p + (b.x * p.x + b.y * p.y) * s.scale;
+    var w = b.p + (b.x * p.x + b.y * p.y) * s.scale;
+    if react() > 0.0 { w.y += lift(); }
     var o: Skin;
     o.p = w;
     o.n = b.x * n.x + b.y * n.y + b.z * n.z;
@@ -518,8 +525,12 @@ fn ribbon(s: Swimmer, i: u32, k: f32) -> vec3<f32> {
 fn vs_ribbons(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> RayV {
     let s = swimmer(0u);
     let k = f32(v / 6u) / f32(RIB);
-    let a = ribbon(s, i, k);
-    let b = ribbon(s, i, k + 1.0 / f32(RIB));
+    var a = ribbon(s, i, k);
+    var b = ribbon(s, i, k + 1.0 / f32(RIB));
+    if react() > 0.0 {
+        a.y += lift();
+        b.y += lift();
+    }
     let main_strand = i % 6u == 2u;
     let bm = beam(a, b, select(0.07, 0.26, main_strand), 0.55, v);
     let ends = smoothstep(0.0, 0.25, k) * smoothstep(1.0, 0.55, k);
@@ -595,8 +606,12 @@ fn vs_bolts(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> R
         gain = 2.2;
         c = mix(neon_a(), vec3<f32>(1.0), 0.35);
     }
-    let p0 = mix(from_p, b, k0) + jag(js, k0, rough);
-    let p1 = mix(from_p, b, k1) + jag(js, k1, rough);
+    var p0 = mix(from_p, b, k0) + jag(js, k0, rough);
+    var p1 = mix(from_p, b, k1) + jag(js, k1, rough);
+    if react() > 0.0 {
+        p0.y += lift();
+        p1.y += lift();
+    }
     let bm = beam(p0, p1, width * (1.0 - 0.6 * k0), 0.6, v);
     let taper = 1.0 - sq(k0) * select(0.85, 1.0, arm > 1u);
     return RayV(bm.pos, bm.q, c * bm.gain * gain * power * taper * solid(KOI) * F.world.w, p0);

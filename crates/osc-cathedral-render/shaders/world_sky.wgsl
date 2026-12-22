@@ -54,6 +54,7 @@ fn fs_moon(v: MoonV) -> @location(0) vec4<f32> {
         col = mix(vec3<f32>(0.80, 0.006, 0.030), vec3<f32>(1.0, 0.050, 0.085), clamp(face, 0.0, 1.0)) * (0.25 + 0.85 * face);
         col += vec3<f32>(1.0, 0.10, 0.16) * rim * 0.7;
         col *= 0.95 * (0.85 + 0.15 * F.world2.w) * shown(KOI);
+        col = shifted(col, one_way(0.08));
         clear /= max(share(KOI), 1e-3);
     } else {
         let base = mix(vec3<f32>(1.0, 0.97, 0.90), vec3<f32>(0.42, 0.45, 0.52), sea * 0.85);
@@ -77,6 +78,10 @@ fn vs_stars(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> S
     let in_band = seed(i, 2u) < 0.55;
     if in_band {
         d = normalize(d - BAND * dot(d, BAND) * (1.0 - 0.22 * seed(i, 3u)));
+    }
+    if react() > 0.0 {
+        // The stars go with their sky, half as far: all the way they would bunch up along its folds.
+        d = normalize(1.5 * d - 0.5 * sky_warp(d, 1.0 - share(NEBULA)));
     }
     let clip_d = F.view_proj * vec4<f32>(d, 0.0);
     if clip_d.w < 0.05 {

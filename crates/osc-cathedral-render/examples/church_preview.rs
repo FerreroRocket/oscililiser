@@ -2,7 +2,8 @@
 //!
 //! `church_preview <out dir> <scenario>[,<scenario>...] [--size 640x360] [--quality low|medium|high]
 //!  [--look new|classic] [--cam x,y,z] [--yaw deg] [--pitch deg] [--fov deg] [--time s] [--world name] [--reveal 0..1] [--repeat n]
-//!  [--slow 1]`
+//!  [--slow 1] [--bones 0..1] [--land shape --height h --travel s --hue turns
+//!  --shock radius --amount 0..1]`
 
 use osc_cathedral::Model;
 use osc_cathedral::model::{Module, Piece, Seg, Vertex, material};
@@ -76,6 +77,10 @@ fn main() {
         s.camera.fov_deg = num("--fov").unwrap_or(s.camera.fov_deg);
         s.time = num("--time").unwrap_or(s.time);
         s.world.reveal = num("--reveal").unwrap_or(s.world.reveal);
+        if let Some(b) = num("--bones") {
+            // How much of the stone skeleton has gone too.
+            s.broken.zones.iter_mut().for_each(|z| z.bones = b);
+        }
         if let Some(w) = flag("--world") {
             s.world.kind = World::ALL
                 .into_iter()
@@ -93,6 +98,17 @@ fn main() {
                 num("--hue").unwrap_or(0.0),
             );
         }
+        if let Some(r) = num("--shock") {
+            // One shock at this radius (0 = none).
+            s.land.shocks = Default::default();
+            s.land.shocks[0] = LandShock {
+                radius: r,
+                level: f32::from(u8::from(r > 0.0)),
+                width: 8.0 + 0.08 * r,
+                hue: 0.2,
+            };
+        }
+        s.land.amount = num("--amount").unwrap_or(s.land.amount);
         for i in 0..num("--repeat").map_or(1, |n| n as usize) {
             // Repeats show the steady cost (shadow maps are kept).
             let start = std::time::Instant::now();

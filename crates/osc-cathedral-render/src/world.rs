@@ -36,7 +36,7 @@ const COMMON: &str = include_str!("../shaders/world_common.wgsl");
 const REACT: &str = include_str!("../shaders/world_react.wgsl");
 const NOISE: &str = include_str!("../shaders/world_noise.wgsl");
 const ARGS: &str = include_str!("../shaders/world_args.wgsl");
-const SOURCES: [(&str, &str); 7] = [
+const SOURCES: [(&str, &str); 8] = [
     ("world night", include_str!("../shaders/world_night.wgsl")),
     ("world nebula", include_str!("../shaders/world_nebula.wgsl")),
     ("world koi", include_str!("../shaders/world_koi.wgsl")),
@@ -47,6 +47,7 @@ const SOURCES: [(&str, &str); 7] = [
     ),
     ("world armada", include_str!("../shaders/world_armada.wgsl")),
     ("world sky", include_str!("../shaders/world_sky.wgsl")),
+    ("world land", include_str!("../shaders/world_land.wgsl")),
 ];
 
 const NIGHT: u32 = 1;
@@ -55,6 +56,10 @@ const KOI: u32 = 4;
 const AURORA: u32 = 8;
 const CITY: u32 = 16;
 const ARMADA: u32 = 32;
+/// The worlds that share the reactive land (they have no ground of their own).
+const LAND: u32 = NIGHT | NEBULA | KOI | ARMADA;
+/// Cells of one wedge of the land: across, outwards (`SPOKES` and `RINGS` in world_land.wgsl).
+const WEDGE: [u32; 2] = [12, 240];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Blend {
@@ -71,6 +76,8 @@ enum Blend {
 enum Shape {
     /// No buffers: the shader makes `n` vertices.
     Free(u32),
+    /// A wedge of the land: only indices, so that neighbours share vertices.
+    Wedge,
     Koi,
     KoiFar,
     KoiFins,
@@ -96,7 +103,6 @@ struct Item {
 }
 
 /// The same item, only for reactive environments.
-#[allow(dead_code)]
 const fn reactive(it: Item) -> Item {
     Item {
         reactive: true,
@@ -183,6 +189,18 @@ const ITEMS: &[Item] = &{
             true,
             Solid,
         ),
+        // Wedges of the land round the church.
+        reactive(item(7, "ground", Wedge, [20, 28, 36], LAND, true, Solid)),
+        // Crystals in clusters of 7.
+        reactive(item(
+            7,
+            "shards",
+            Free(54),
+            [210, 350, 490],
+            NIGHT | NEBULA,
+            true,
+            Solid,
+        )),
         item(6, "backdrop", Free(3), [1; 3], 63, false, Sky),
         item(6, "moon", Free(6), [1; 3], NIGHT | KOI, false, Glow),
         item(
@@ -238,6 +256,16 @@ const ITEMS: &[Item] = &{
         ),
         item(5, "lances", Free(10 * 6), [4, 5, 6], ARMADA, true, Glow),
         item(5, "bursts", Free(6), [3; 3], ARMADA, true, Glow),
+        reactive(item(7, "columns", Free(6), [12, 18, 24], LAND, true, Glow)),
+        reactive(item(
+            7,
+            "sparks",
+            Free(6),
+            [2000, 3600, 5400],
+            LAND,
+            true,
+            Glow,
+        )),
     ]
 };
 
@@ -432,7 +460,7 @@ fn scene_pipeline(
             module,
             entry_point: Some(&format!("vs_{}", it.name)),
             compilation_options: options.clone(),
-            buffers: if matches!(it.shape, Shape::Free(_)) {
+            buffers: if matches!(it.shape, Shape::Free(_) | Shape::Wedge) {
                 &[]
             } else {
                 &vertex_layout
@@ -625,6 +653,16 @@ impl World {
             mesh.index.extend(m.index.iter().map(|i| i + base));
             ranges.push((shape, first, m.index.len() as u32));
         }
+        let first = mesh.index.len() as u32;
+        let across = WEDGE[0] + 1;
+        for ring in 0..WEDGE[1] {
+            for k in 0..WEDGE[0] {
+                let a = ring * across + k;
+                let b = a + across;
+                mesh.index.extend([a, a + 1, b, b, a + 1, b + 1]);
+            }
+        }
+        ranges.push((Shape::Wedge, first, mesh.index.len() as u32 - first));
         let vertices = buffer(
             device,
             "world vertices",
@@ -951,6 +989,52 @@ mod tests {
             assert!(px.iter().all(|v| v.is_finite()), "{kind:?}");
             let mean = px.iter().sum::<f32>() / px.len() as f32;
             assert!((0.005..0.6).contains(&mean), "{kind:?}: mean {mean}");
+            s.world.level = 0.0;
+            let px = draw(&gpu, &mut world, &s);
+            assert!(px.iter().all(|&v| v == 0.0), "{kind:?} at level 0");
+        }
+    }
+
+    #[test]
+    fn the_reactive_land_shows_and_stays_finite() {
+        use osc_core::cathedral::{LandShape, LandShock};
+        let Ok((device, queue, _)) = crate::offscreen::open() else {
+            return;
+        };
+        let layout = FrameLayout::new(&device);
+        let mut world = World::new(&device, &queue, &layout, &[1]);
+        let gpu = (device, queue);
+        for kind in [Kind::Night, Kind::Nebula, Kind::Koi, Kind::Armada] {
+            let mut s = CathedralState::default();
+            let w = &mut s.world;
+            (w.kind, w.next, w.level, w.reveal) = (kind, kind, 1.0, 1.0);
+            let bare = draw(&gpu, &mut world, &s);
+            let l = &mut s.land;
+            (l.travel, l.hue, l.bands, l.glow) = (37.0, 0.4, [1.0; 8], 1.0);
+            // Everything set, but the toggle off: nothing changes.
+            assert!(draw(&gpu, &mut world, &s) == bare, "{kind:?} off");
+            (s.land.amount, s.land.height) = (1.0, 1.5);
+            for shape in [
+                LandShape::Calm,
+                LandShape::Swell,
+                LandShape::Peaks,
+                LandShape::Canyon,
+                LandShape::Rings,
+                LandShape::Vortex,
+            ] {
+                (s.land.a, s.land.b) = (shape, shape);
+                s.land.shocks[0] = LandShock {
+                    radius: 90.0,
+                    level: 1.0,
+                    width: 15.0,
+                    hue: 0.2,
+                };
+                let px = draw(&gpu, &mut world, &s);
+                assert!(px.iter().all(|v| v.is_finite()), "{kind:?} {shape:?}");
+                let mean = px.iter().sum::<f32>() / px.len() as f32;
+                assert!((0.005..0.9).contains(&mean), "{kind:?} {shape:?}: {mean}");
+                assert!(px != bare, "{kind:?} {shape:?} shows nothing");
+            }
             s.world.level = 0.0;
             let px = draw(&gpu, &mut world, &s);
             assert!(px.iter().all(|&v| v == 0.0), "{kind:?} at level 0");
