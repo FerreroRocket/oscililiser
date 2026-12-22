@@ -20,6 +20,12 @@ pub const MOVEMENT: &str = "show.movement";
 pub const ENERGY: &str = "show.energy";
 pub const FOG: &str = "show.fog";
 pub const EDGE_INTENSITY: &str = "show.edge_intensity";
+pub const BRIGHTNESS: &str = "show.scape.brightness";
+pub const ORB_SIZE: &str = "show.scape.orb_size";
+pub const MOTION: &str = "show.scape.motion";
+pub const LIGHTNING: &str = "show.scape.lightning";
+pub const SOFTNESS: &str = "show.scape.softness";
+pub const LANDSCAPE: &str = "show.scape.landscape";
 
 /// One option of a `show.*` string key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +37,7 @@ pub struct Choice {
 }
 
 /// `show.style`, in card order (the first is the default).
-pub const STYLES: [Choice; 4] = [
+pub const STYLES: [Choice; 5] = [
     Choice {
         value: "stage",
         label: "Stage",
@@ -51,6 +57,11 @@ pub const STYLES: [Choice; 4] = [
         value: "classic",
         label: "Classic",
         blurb: "Pre-v0.3 effects",
+    },
+    Choice {
+        value: "oscilliscape",
+        label: "Oscilliscape",
+        blurb: "Orbs for each sound",
     },
 ];
 
@@ -142,6 +153,52 @@ pub const LOOKS: [Look; 4] = [
     },
 ];
 
+/// The `[show.scape]` sliders, shown instead of [`LOOKS`] with the Oscilliscape style.
+pub const SCAPE_LOOKS: [Look; 6] = [
+    Look {
+        key: BRIGHTNESS,
+        label: "BRIGHTNESS",
+        range: (0.0, 1.5),
+        step: 0.05,
+        hint: "Overall brightness of the orbs and links. 100% = as designed.",
+    },
+    Look {
+        key: ORB_SIZE,
+        label: "ORB SIZE",
+        range: (0.0, 1.5),
+        step: 0.05,
+        hint: "How big the orbs are.",
+    },
+    Look {
+        key: MOTION,
+        label: "MOVEMENT",
+        range: (0.0, 1.5),
+        step: 0.05,
+        hint: "How much the orbs travel and dance.",
+    },
+    Look {
+        key: LIGHTNING,
+        label: "LIGHTNING",
+        range: (0.0, 1.5),
+        step: 0.05,
+        hint: "Lightning between orbs on harsh and heavy moments. 0% = none.",
+    },
+    Look {
+        key: SOFTNESS,
+        label: "SOFTNESS",
+        range: (0.0, 1.5),
+        step: 0.05,
+        hint: "Soft links, motes and floating on gentle moments. 0% = none.",
+    },
+    Look {
+        key: LANDSCAPE,
+        label: "LANDSCAPE",
+        range: (0.0, 1.5),
+        step: 0.05,
+        hint: "The phosphor ground the orbs float over. 0% = none.",
+    },
+];
+
 impl Look {
     /// `v` clamped into the key's range and rounded to the slider step. Non-finite → the bottom.
     pub fn clamp(&self, v: f64) -> f64 {
@@ -186,24 +243,33 @@ pub fn set_choice(s: &mut dyn Settings, key: &str, value: &str) -> Result<(), St
     s.set(key, Value::String(value.into()))
 }
 
-/// Whether `key` changes anything with style `style` (the control is dimmed otherwise).
+/// Whether `key` changes anything with style `style` (the control is dimmed or hidden otherwise).
 /// Classic has no rig; fog and the stage quality are the volumetric pass (Stage and Hybrid only).
+/// Oscilliscape has neither: it uses only its own `show.scape.*` keys (and not `show.edge_intensity`,
+/// which only the rig reads).
 pub fn applies(style: &str, key: &str) -> bool {
+    if key.starts_with("show.scape.") {
+        return style == "oscilliscape";
+    }
     match key {
-        FOG | QUALITY => matches!(style, "stage" | "hybrid"),
         STYLE => true,
-        _ => style != "classic",
+        FOG | QUALITY => matches!(style, "stage" | "hybrid"),
+        _ => !matches!(style, "classic" | "oscilliscape"),
     }
 }
 
 /// Why a dimmed control does nothing with `style`.
 pub fn unused_note(style: &str, key: &str) -> &'static str {
-    if style == "classic" {
-        "not used by Classic (no rig)"
-    } else if !applies(style, key) {
-        "not used by Scope (no fog)"
-    } else {
+    if applies(style, key) {
         ""
+    } else if key.starts_with("show.scape.") {
+        "only used by Oscilliscape"
+    } else {
+        match style {
+            "classic" => "not used by Classic (no rig)",
+            "oscilliscape" => "not used by Oscilliscape (no rig)",
+            _ => "not used by Scope (no fog)",
+        }
     }
 }
 
@@ -293,7 +359,7 @@ pub fn ui(panel: &mut Panel, ui: &mut Ui) {
 }
 
 fn style_cards(panel: &mut Panel, ui: &mut Ui, current: &str) {
-    let gap = 10.0;
+    let gap = 8.0;
     let n = STYLES.len() as f32;
     let w = ((ui.available_width() - gap * (n - 1.0)) / n).floor();
     let h = 142.0;
@@ -308,11 +374,12 @@ fn style_cards(panel: &mut Panel, ui: &mut Ui, current: &str) {
             let thumb =
                 Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(rect.width() - 16.0, 82.0));
             let tp = p.with_clip_rect(thumb);
-            match i {
-                0 => thumb_stage(&tp, thumb),
-                1 => thumb_hybrid(&tp, thumb),
-                2 => thumb_scope(&tp, thumb),
-                _ => thumb_classic(&tp, thumb),
+            match c.value {
+                "stage" => thumb_stage(&tp, thumb),
+                "hybrid" => thumb_hybrid(&tp, thumb),
+                "scope" => thumb_scope(&tp, thumb),
+                "classic" => thumb_classic(&tp, thumb),
+                _ => thumb_oscilliscape(&tp, thumb),
             }
             p.rect_stroke(
                 thumb,
@@ -332,17 +399,13 @@ fn style_cards(panel: &mut Panel, ui: &mut Ui, current: &str) {
             if sel {
                 p.circle_filled(rc, 2.5, GREEN_HOT);
             }
-            let label = if i == 0 {
-                format!("{}  (default)", c.label.to_uppercase())
-            } else {
-                c.label.to_uppercase()
-            };
+            let label = card_label(i, c);
             glow_text(
                 p,
                 pos2(rc.x + 12.0, ry),
                 egui::Align2::LEFT_CENTER,
                 &label,
-                crt(20.0),
+                fit_font(p, &label, 20.0, rect.right() - 6.0 - (rc.x + 12.0)),
                 if sel { GREEN_HOT } else { GREEN },
             );
             glow_text(
@@ -350,7 +413,7 @@ fn style_cards(panel: &mut Panel, ui: &mut Ui, current: &str) {
                 pos2(rect.left() + 9.0, ry + 13.0),
                 egui::Align2::LEFT_TOP,
                 c.blurb,
-                crt(17.0),
+                fit_font(p, c.blurb, 17.0, rect.width() - 14.0),
                 if sel { GREEN } else { DIM },
             );
             crt_overlay(p, rect.shrink(2.0));
@@ -378,6 +441,27 @@ fn style_cards(panel: &mut Panel, ui: &mut Ui, current: &str) {
     });
 }
 
+fn card_label(i: usize, c: &Choice) -> String {
+    if i == 0 {
+        format!("{} (default)", c.label.to_uppercase())
+    } else {
+        c.label.to_uppercase()
+    }
+}
+
+/// The CRT font at `size`, or smaller if `text` would be wider than `width` (narrow windows).
+fn fit_font(p: &egui::Painter, text: &str, size: f32, width: f32) -> egui::FontId {
+    let w = p
+        .layout_no_wrap(text.to_string(), crt(size), GREEN)
+        .size()
+        .x;
+    crt(if w > width {
+        (size * width / w * 2.0).floor() / 2.0
+    } else {
+        size
+    })
+}
+
 fn style_tooltip(v: &str) -> &'static str {
     match v {
         "stage" => {
@@ -385,6 +469,10 @@ fn style_tooltip(v: &str) -> &'static str {
         }
         "hybrid" => "Stage haze and light spill, with the lasers drawn as sharp phosphor vectors.",
         "scope" => "The whole rig drawn as phosphor vectors on the scope. No haze.",
+        "oscilliscape" => {
+            "A landscape of XY-scope orbs, one for each part of the music (bass, drums, vocals, lead, \
+             pads), linked by lightning on harsh parts and soft ribbons on gentle ones."
+        }
         _ => "The pre-v0.3 spawned effects (spotlights, flares, sweeps). No rig.",
     }
 }
@@ -448,6 +536,7 @@ const MAGENTA: Color32 = Color32::from_rgb(0xff, 0x40, 0xc8);
 const CYAN: Color32 = Color32::from_rgb(0x40, 0xc8, 0xff);
 pub(crate) const WARM: Color32 = Color32::from_rgb(0xff, 0xb8, 0x50);
 const LASER: Color32 = Color32::from_rgb(0x50, 0xff, 0x70);
+const VIOLET: Color32 = Color32::from_rgb(0xa0, 0x70, 0xff);
 pub(crate) const CYAN_SOFT: Color32 = Color32::from_rgb(0x60, 0xd8, 0xff);
 
 fn truss(p: &egui::Painter, r: Rect, y: f32) {
@@ -623,6 +712,79 @@ fn thumb_classic(p: &egui::Painter, r: Rect) {
     beam(p, at(r, 0.04, 1.0), at(r, 0.68, 0.05), CYAN, 0.8);
 }
 
+fn thumb_oscilliscape(p: &egui::Painter, r: Rect) {
+    // faint horizon lines, closer together with distance, and a few rays to the vanishing point
+    for (y, k) in [(0.6, 0.25), (0.68, 0.35), (0.79, 0.45), (0.94, 0.6)] {
+        p.line_segment(
+            [at(r, 0.0, y), at(r, 1.0, y)],
+            Stroke::new(1.0, add(CYAN, k * 0.7)),
+        );
+    }
+    for x in [-0.3, 0.1, 0.5, 0.9, 1.3] {
+        p.line_segment(
+            [at(r, 0.5 + (x - 0.5) * 0.25, 0.6), at(r, x, 1.0)],
+            Stroke::new(1.0, add(CYAN, 0.14)),
+        );
+    }
+    // (x, y, radius as a fraction of the height, colour)
+    let orbs = [
+        (0.15, 0.55, 0.17, MAGENTA),
+        (0.33, 0.27, 0.12, CYAN),
+        (0.53, 0.56, 0.23, WARM),
+        (0.73, 0.26, 0.14, LASER),
+        (0.87, 0.6, 0.11, VIOLET),
+    ];
+    // a soft ribbon between two gentle orbs
+    let (a, b) = (at(r, 0.73, 0.26), at(r, 0.87, 0.6));
+    let c = at(r, 0.93, 0.3);
+    p.add(egui::epaint::QuadraticBezierShape::from_points_stroke(
+        [a, c, b],
+        false,
+        Color32::TRANSPARENT,
+        Stroke::new(3.0, add(VIOLET, 0.35)),
+    ));
+    // a jagged bolt between two orbs
+    let bolt = [
+        (0.18, 0.5),
+        (0.24, 0.53),
+        (0.27, 0.4),
+        (0.35, 0.49),
+        (0.4, 0.44),
+        (0.45, 0.57),
+        (0.5, 0.52),
+    ];
+    for s in bolt.windows(2) {
+        beam(
+            p,
+            at(r, s[0].0, s[0].1),
+            at(r, s[1].0, s[1].1),
+            Color32::from_rgb(0xd8, 0xf0, 0xff),
+            1.0,
+        );
+    }
+    for (x, y, rad, col) in orbs {
+        let o = at(r, x, y);
+        let rad = rad * r.height();
+        p.circle_filled(o, rad * 1.25, add(col, 0.08));
+        p.circle_stroke(o, rad, Stroke::new(3.5, add(col, 0.2)));
+        p.circle_stroke(o, rad, Stroke::new(1.2, col));
+        for radii in [vec2(rad, rad * 0.34), vec2(rad * 0.4, rad)] {
+            p.add(egui::Shape::ellipse_stroke(
+                o,
+                radii,
+                Stroke::new(1.0, add(col, 0.75)),
+            ));
+        }
+        p.circle_filled(o, 1.6, add(col, 0.9));
+        // its reflection on the ground
+        p.add(egui::Shape::ellipse_filled(
+            at(r, x, 0.88),
+            vec2(rad * 0.9, 2.5),
+            add(col, 0.18),
+        ));
+    }
+}
+
 // ---------------------------------------------------------------- rig
 
 fn rig(panel: &mut Panel, ui: &mut Ui, style: &str, diagram_h: f32) {
@@ -672,44 +834,64 @@ fn chars(ui: &Ui, size: f32) -> usize {
     (ui.available_width() / char_width(ui, size)).floor() as usize
 }
 
+/// A look slider's `> LABEL ... 100 %` line and meter. Dimmed when not `used`.
+fn slider(panel: &mut Panel, ui: &mut Ui, lk: Look, used: bool, tip_extra: &str) {
+    let cur = panel.settings.f64_at(lk.key);
+    let marker = if panel.settings.is_overridden(lk.key) {
+        "*"
+    } else {
+        ""
+    };
+    let line = leader_line(
+        &format!("{}{marker}", lk.label),
+        &format!("{:.0} %", cur * 100.0),
+        chars(ui, SZ),
+    );
+    let help = panel
+        .settings
+        .setting(lk.key)
+        .map(|s| s.help.clone())
+        .unwrap_or_default();
+    let tip = format!("{}\n{help}{tip_extra}", lk.key);
+    crt_label_sized(ui, &line, if used { GREEN } else { DIM }, SZ).on_hover_text(&tip);
+    let mut frac = lk.frac(panel.settings.as_ref());
+    let w = ui.available_width();
+    let changed = ui
+        .scope(|ui| {
+            if !used {
+                ui.multiply_opacity(0.45);
+            }
+            meter_slider(ui, &mut frac, w, 24, lk.steps())
+                .on_hover_text(&tip)
+                .changed()
+        })
+        .inner;
+    if changed {
+        let r = panel.apply(lk.key, lk.value_at(frac));
+        err(panel, r);
+    }
+}
+
 fn look(panel: &mut Panel, ui: &mut Ui, style: &str) {
+    if style == "oscilliscape" {
+        // Six sliders: the hints go in the tooltips so they all fit.
+        for lk in SCAPE_LOOKS {
+            slider(panel, ui, lk, true, &format!("\n{}", lk.hint));
+        }
+        ui.add_space(2.0);
+        crt_wrapped(
+            ui,
+            "Movement, energy, fog and edge intensity are not used by Oscilliscape.",
+            AMBER,
+            16.0,
+        );
+        tuning_link(panel, ui, "Scape tuning >", "show.scape");
+        return;
+    }
     let edge_mode = panel.settings.str_at("display.mode") == "edge";
     for lk in LOOKS {
         let used = applies(style, lk.key) && (lk.key != EDGE_INTENSITY || edge_mode);
-        let cur = panel.settings.f64_at(lk.key);
-        let marker = if panel.settings.is_overridden(lk.key) {
-            "*"
-        } else {
-            ""
-        };
-        let line = leader_line(
-            &format!("{}{marker}", lk.label),
-            &format!("{:.0} %", cur * 100.0),
-            chars(ui, SZ),
-        );
-        let help = panel
-            .settings
-            .setting(lk.key)
-            .map(|s| s.help.clone())
-            .unwrap_or_default();
-        let tip = format!("{}\n{help}", lk.key);
-        crt_label_sized(ui, &line, if used { GREEN } else { DIM }, SZ).on_hover_text(&tip);
-        let mut frac = lk.frac(panel.settings.as_ref());
-        let w = ui.available_width();
-        let changed = ui
-            .scope(|ui| {
-                if !used {
-                    ui.multiply_opacity(0.45);
-                }
-                meter_slider(ui, &mut frac, w, 24, lk.steps())
-                    .on_hover_text(&tip)
-                    .changed()
-            })
-            .inner;
-        if changed {
-            let r = panel.apply(lk.key, lk.value_at(frac));
-            err(panel, r);
-        }
+        slider(panel, ui, lk, used, "");
         let note = unused_note(style, lk.key);
         if lk.key == EDGE_INTENSITY {
             let txt = if edge_mode {
@@ -725,15 +907,20 @@ fn look(panel: &mut Panel, ui: &mut Ui, style: &str) {
         }
         ui.add_space(4.0);
     }
+    tuning_link(panel, ui, "Desk tuning >", "show.desk");
+}
+
+/// A button to the style's section of the Advanced tab, if there is room for it.
+fn tuning_link(panel: &mut Panel, ui: &mut Ui, label: &str, section: &str) {
     if ui.available_height() > 30.0 {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            if crt_button(ui, "Desk tuning >", GREEN)
-                .on_hover_text("Advanced tab: [show.desk] (physics, pushes, choreography)")
+            if crt_button(ui, label, GREEN)
+                .on_hover_text(format!("Advanced tab: [{section}]"))
                 .clicked()
             {
                 panel.tab = crate::app::Tab::Advanced;
-                panel.section = "show.desk".into();
+                panel.section = section.into();
                 panel.search.clear();
             }
             ui.add_space(6.0);
@@ -757,7 +944,7 @@ mod tests {
         assert_eq!(m.str_at(STYLE), STYLES[0].value);
         assert_eq!(m.str_at(LAYOUT), "club");
         assert_eq!(m.str_at(QUALITY), QUALITIES[0].value);
-        for lk in LOOKS {
+        for lk in LOOKS.into_iter().chain(SCAPE_LOOKS) {
             assert!(m.setting(lk.key).is_some(), "{}", lk.key);
             let d = m.f64_at(lk.key);
             assert!((lk.range.0..=lk.range.1).contains(&d), "{}", lk.key);
@@ -815,7 +1002,7 @@ mod tests {
     #[test]
     fn look_sliders_map_to_keys_and_clamp() {
         let mut p = panel();
-        for lk in LOOKS {
+        for lk in LOOKS.into_iter().chain(SCAPE_LOOKS) {
             p.apply(lk.key, lk.value_at(0.0)).unwrap();
             assert_eq!(p.settings().f64_at(lk.key), lk.range.0, "{}", lk.key);
             p.apply(lk.key, lk.value_at(1.0)).unwrap();
@@ -859,6 +1046,44 @@ mod tests {
         assert!(unused_note("classic", FOG).contains("Classic"));
         assert!(unused_note("scope", FOG).contains("Scope"));
         assert_eq!(unused_note("stage", FOG), "");
+        for k in [LAYOUT, MOVEMENT, ENERGY, FOG, QUALITY, EDGE_INTENSITY] {
+            assert!(!applies("oscilliscape", k), "{k}");
+            assert!(
+                unused_note("oscilliscape", k).contains("Oscilliscape"),
+                "{k}"
+            );
+        }
+        assert!(applies("oscilliscape", STYLE));
+        for lk in SCAPE_LOOKS {
+            assert!(applies("oscilliscape", lk.key), "{}", lk.key);
+            assert_eq!(unused_note("oscilliscape", lk.key), "");
+            for st in &STYLES[..4] {
+                assert!(!applies(st.value, lk.key), "{} {}", st.value, lk.key);
+            }
+        }
+    }
+
+    #[test]
+    fn style_cards_fit_the_narrowest_window() {
+        // The card width at the 820 px minimum window width, rounded down.
+        const CARD: f32 = 148.0;
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            for (i, c) in STYLES.iter().enumerate() {
+                for (text, size, width) in [
+                    (card_label(i, c), 20.0, CARD - 33.0),
+                    (c.blurb.to_string(), 17.0, CARD - 14.0),
+                ] {
+                    let font = fit_font(ui.painter(), &text, size, width);
+                    // Shrunk at most a little, so it stays readable.
+                    assert!(font.size >= size * 0.75, "{text} {}", font.size);
+                    let g = ui.painter().layout_no_wrap(text.clone(), font, GREEN);
+                    assert!(g.size().x <= width, "{text}");
+                }
+            }
+        });
+        out.textures_delta.clear();
     }
 
     #[test]
