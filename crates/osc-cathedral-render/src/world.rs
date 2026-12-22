@@ -211,6 +211,7 @@ const ITEMS: &[Item] = &{
             true,
             Glow,
         ),
+        item(4, "rays", Free(6), [20, 30, 40], CITY, true, Glow),
         item(4, "traffic", Free(6), [300, 500, 700], CITY, true, Glow),
         item(
             5,

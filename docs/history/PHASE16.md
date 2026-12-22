@@ -54,8 +54,10 @@ They liked it ("very good") and asked for these:
   top first. The shader computes the same field per pixel (`crumble_at` in `geometry.wgsl`: **keep the two alike**).
 - **Neon over the stone** (`CathedralState::overlay`): every edge a tube that lights the stone beside it, on the whole church,
   in some phrases and at the height of a build-up.
-- **Undercity:** a crooked smugglers' town inside a giant skull (its nose holds the portal), instead of a grid of towers. Eight ribs arch over
-  the church (`near_rib`) with 32 towns, gangways and cables on them, some 30 m from the walls, so that it surrounds you.
+- **Undercity:** a crooked smugglers' town inside a giant skull (its nose holds the portal), instead of a grid of towers. Two
+  continuous street walls (`plot`, `street_box`: 32 plots, 27 storeys a side) lean in over the church, tapered towers hang from
+  eight giant ribs (`hang_box`), teal mist (`mist`) sets the layers apart, and slow shafts of light (`vs_rays`) fall through.
+  The model is the user's fifth reference picture.
 - **A living floor** (`FloorShow`): over the aurora plain it sinks into the meadow and comes back (really the meadow rises over
   it, so the visitor's height never changes); elsewhere it turns to neon or its slabs dance. Slabs only ever sink, and never
   near the visitor or under a pier.
