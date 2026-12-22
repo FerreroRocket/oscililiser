@@ -99,20 +99,22 @@ pub fn broken(b: &Break) -> bool {
 /// Where stone `i` floats in the formation: (position, shrink).
 fn slot(b: &Break, seed: f32, i: u32, big: f32) -> (V3, f32) {
     let r = |c| rnd(seed, i, c);
+    // Big stones shrink more, so that the shape reads and none of them blocks the view.
+    let small = (1.5 / big.max(0.1)).clamp(0.18, 0.85);
     match b.formation {
         Formation::Rings => {
             // Five thin tilted rings, the outer ones slower.
             let k = (r(20) * 5.0).floor().min(4.0);
-            let radius = 15.0 + k * 5.5 + (r(21) - 0.5) * 2.6 + big * 0.3;
+            let radius = 14.0 + k * 6.5 + (r(21) - 0.5) * 2.4;
             let a = TAU * (r(22) + b.turn * (1.0 - k * 0.13));
-            let tilt = 0.34 + 0.05 * k;
+            let tilt = -0.42 - 0.04 * k;
             let (s, c) = a.sin_cos();
             let y = (r(23) - 0.5) * 0.9;
             let (x, z) = (radius * c, radius * s);
-            // Tilt about x (far side high), and a little about z.
+            // Tilt about x (the near side arches over your head), and a little about z.
             let (st, ct) = tilt.sin_cos();
             let p = [x, y * ct - z * st, z * ct + y * st];
-            ([p[0], p[1] + 0.22 * p[0] + 17.0, p[2] - 36.0], 0.6)
+            ([p[0], p[1] + 0.22 * p[0] + 19.0, p[2] - 36.0], small)
         }
         Formation::Helix => {
             let strand = if r(20) < 0.5 { 0.0 } else { PI };
@@ -126,30 +128,29 @@ fn slot(b: &Break, seed: f32, i: u32, big: f32) -> (V3, f32) {
                     15.5 + radius * s * 0.95,
                     6.0 - h * 92.0 + (r(23) - 0.5) * 3.0,
                 ],
-                0.55,
+                small,
             )
         }
         Formation::Tunnel => {
             // An open-bottomed tube streaming to the altar.
             let h = (r(21) + b.turn * 0.25).rem_euclid(1.0);
-            let band = (h * 26.0).floor();
-            let a = -0.35 + r(20) * (PI + 0.7) + band * 0.12 + 0.35 * (b.turn * TAU * 0.25).sin();
-            let radius = 13.5 + big * 0.5 + r(22) * 3.0;
+            let a = -0.45 + r(20) * (PI + 0.9) + 0.3 * (b.turn * TAU * 0.25).sin();
+            let radius = 13.5 + r(22) * 3.0;
             let (s, c) = a.sin_cos();
             let ends = smooth(0.0, 0.08, h) * smooth(1.0, 0.9, h);
             (
                 [radius * c, 7.0 + radius * s * 1.05, 28.0 - h * 150.0],
-                0.65 * ends,
+                small * ends,
             )
         }
         Formation::Sphere => {
             let z = r(20) * 2.0 - 1.0;
             let lat = (z * 9.0).round() / 9.0 * 0.6 + z * 0.4;
             let a = r(21) * TAU + b.turn * TAU * (1.0 - 0.4 * lat.abs());
-            let radius = 16.5 + big * 0.2;
+            let radius = 16.5;
             let rr = radius * (1.0 - lat * lat).max(0.0).sqrt();
             let (s, c) = a.sin_cos();
-            ([rr * c, 21.5 + radius * lat, -40.0 + rr * s], 0.5)
+            ([rr * c, 21.5 + radius * lat, -40.0 + rr * s], small)
         }
     }
 }
@@ -216,7 +217,7 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
         dir[1] = 0.05 + 0.3 * r(9);
     }
     let dir = unit_or(dir, axis);
-    let far = 20.0 + 40.0 * r(10) * r(10).sqrt();
+    let far = 22.0 + 46.0 * r(10);
     let eased = 1.0 - (1.0 - out).powf(2.6);
     let mut pos = add(p.pos, dir, far * eased);
 
@@ -250,7 +251,9 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
     let spin_axis = rnd_unit(p.seed, i, 25);
     let mut quat = quat_mul([spin_axis[0] * s, spin_axis[1] * s, spin_axis[2] * s, c], p.quat);
 
-    let mut shrink = smooth(1.0, 0.93, fall);
+    // At the very end of an explosion half of it is only dust, and the view is free.
+    let dust = if r(31) < 0.5 { 1.0 } else { 0.35 };
+    let mut shrink = smooth(1.0, 0.93, fall) * (1.0 - dust * smooth(0.6, 1.0, out));
     if gather > 0.0 {
         let (mut at, small) = slot(b, p.seed, i, radius);
         let centre = [0.0, 16.0, at[2]];
@@ -259,7 +262,7 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
         // A sweeping path instead of a straight line.
         let arc = (PI * g).sin() * 5.0;
         pos = std::array::from_fn(|k| lerp(pos[k], at[k], g) + arc * dir[k] * (0.5 + r(28)));
-        shrink *= lerp(1.0, small, g);
+        shrink = lerp(shrink, small, g);
         let (s, c) = ((b.drift * (0.1 + 0.2 * r(29)) + r(30) * TAU) * 0.5).sin_cos();
         let slow = quat_mul([wander[0] * s, wander[1] * s, wander[2] * s, c], p.quat);
         let d: f32 = (0..4).map(|k| slow[k] * quat[k]).sum();

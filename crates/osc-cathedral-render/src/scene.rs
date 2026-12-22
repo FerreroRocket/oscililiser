@@ -5,7 +5,8 @@ use crate::frame::View;
 use bytemuck::{Pod, Zeroable};
 use osc_cathedral::Model;
 use osc_cathedral::model::{Piece, Vertex, material};
-use osc_core::cathedral::{CathedralState, World, Zone};
+use osc_cathedral::plan;
+use osc_core::cathedral::{CathedralState, NUM_ALCOVES, World, Zone};
 use std::ops::Range;
 use wgpu::util::DeviceExt;
 
@@ -63,6 +64,8 @@ struct SceneUniform {
     counts: [u32; 4],
     /// Indices of the pulses in use.
     pulses: [[u32; 4]; 6],
+    /// By alcove: 1 = its walls still stand (its glow hangs in the air), 0 = open space.
+    niche: [[f32; 4]; NUM_ALCOVES / 4],
 }
 
 /// Buffers, poses and draw lists.
@@ -290,6 +293,11 @@ impl Scene {
             counts: [0, detail, 0, 0],
             ..Default::default()
         };
+        for (i, a) in plan::alcoves().iter().enumerate() {
+            let z = &s.broken.zones[a.zone as usize];
+            let gone = (z.out * 2.5).max(z.fall * 2.0).max(z.gather).max(s.skeleton * 0.7);
+            u.niche[i / 4][i % 4] = 1.0 - gone.clamp(0.0, 0.94);
+        }
         for (i, p) in s.pulses.iter().enumerate() {
             if p.level > 0.002 && p.head > -30.0 && p.head < 140.0 {
                 let n = u.counts[0] as usize;

@@ -39,7 +39,7 @@ fn fs_haze(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
             if win <= 0.0 { continue; }
             let h = sqrt(h2 + 0.55);
             let area = (atan((dist - b) / h) + atan(b / h)) / h;
-            sum += lamp.rgb * (win * win * max(area, 0.0) * 0.075);
+            sum += lamp.rgb * (win * win * max(area, 0.0) * 0.075 * S.niche[i / 4u][i % 4u]);
         }
         // Keys: march through the shadow maps.
         let on = F.key_color[0].w + F.key_color[1].w;

@@ -197,6 +197,13 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     let g2 = textureSample(grain_tex, repeat_samp, i.local.xyz * 0.21 + shift);
     let near = 1.0 / (1.0 + dist * 0.05);
 
+    // How far this spot is from the dissolving edge, in metres.
+    var to_rim = 1e3;
+    if F.skin2.z > 0.0 {
+        let field = dissolve_at(rest);
+        to_rim = (field - F.skin2.z) * px / max(fwidth(field), 1e-5);
+    }
+
     if mat_id == 5u {
         // Candle flames.
         let f = 0.75 + 0.35 * noise3(vec3<f32>(seed * 77.0, f32(i.ids.y % 97u), F.eye.w * 7.0));
@@ -278,6 +285,14 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     let rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
     let sky = S.world_light.rgb * (0.3 + 0.7 * max(dot(n, normalize(vec3<f32>(0.35, 0.5, -0.8))), 0.0)) * (0.4 + 0.6 * ao);
     light += sky * open * 0.9;
+    if loose > 0.0 {
+        // Flying stones are lit from within the swarm, in the theme's colours, and it beats.
+        let core = vec3<f32>(0.0, 15.0, p.z * 0.75 - 9.0) - p;
+        let cd = length(core);
+        let inner = max(dot(n, core / max(cd, 0.1)), 0.0) / (0.6 + cd * cd * 0.004);
+        let c = mix(F.colors[0].rgb, F.colors[1].rgb, 0.5 + 0.5 * sin(p.z * 0.11 + p.x * 0.07 + F.stone.w * 0.3));
+        light += c * inner * loose * (0.45 + 0.8 * F.world3.y + 0.4 * F.stone.z) * 1.5;
+    }
     var color = albedo * light;
     let shine = (keys.spec + lamps.spec);
     color += f0 * shine * (0.35 + 0.65 * ao);
@@ -339,10 +354,10 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         let halo = exp(-d * (24.0 - 10.0 * crack));
         let flick = 0.75 + 0.25 * sin(F.eye.w * 9.0 + rest.y * 3.0 + rest.z * 2.0);
         let heat = mix(F.colors[1].rgb, F.colors[0].rgb, 0.4);
-        let hot = max(line, joint * 0.12) * reach * flick * select(1.0, 0.35, mat_id == 1u);
+        let hot = max(line, joint * 0.12) * reach * flick * select(select(1.0, 0.0, mat_id == 4u), 0.35, mat_id == 1u) / (1.0 + px * 12.0);
         color *= 1.0 - 0.6 * line * reach;
-        color += (heat * 3.6 + F.colors[3].rgb * 1.2) * hot * crack;
-        color += heat * halo * reach * crack * 0.55;
+        color += (heat * 2.6 + F.colors[3].rgb * 0.8) * hot * crack;
+        color += heat * halo * reach * crack * 0.16 * step(0.001, hot + halo * f32(mat_id != 4u));
     }
     // Torn-off stones glow along their edges.
     if loose > 0.0 {
@@ -383,10 +398,12 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
 
     // ---- the burning rim of the dissolve
     if F.skin2.z > 0.0 && zone != ZONE_FLOOR {
-        let d = dissolve_at(rest) - F.skin2.z;
-        let burn = exp(-max(d, 0.0) * 42.0);
-        color += (theme * 3.2 + F.colors[3].rgb * 2.2 * burn) * burn * (0.35 + 0.65 * g2.a);
-        color += theme * edge * exp(-max(d, 0.0) * 9.0) * 0.6;
+        let d = clamp(to_rim, 0.0, 50.0);
+        let w = 0.035 + px * 1.1;
+        let burn = exp(-d * d / (w * w));
+        color *= mix(0.35, 1.0, smoothstep(0.0, 1.2, d));
+        color += (theme * 2.4 + F.colors[3].rgb * 1.2 * burn) * burn * (0.15 + 0.85 * g2.a) / (1.0 + px * 25.0);
+        color += theme * (edge * 0.5 + 0.10 * g1.a) * exp(-d * 2.2);
     }
     return vec4<f32>(clamp(color, vec3<f32>(0.0), vec3<f32>(24.0)), 1.0);
 }

@@ -23,6 +23,7 @@ struct Scene {
     world_light: vec4<f32>, // rgb, how open the building is
     counts: vec4<u32>,      // pulses in use, detail 0..2
     pulses: array<vec4<u32>, 6>,
+    niche: array<vec4<f32>, 9>, // by alcove: 1 = its walls still stand
 }
 @group(1) @binding(0) var<storage, read> pieces: array<Piece>;
 @group(1) @binding(1) var<storage, read> poses: array<Pose>;
@@ -52,7 +53,7 @@ fn dissolve_at(rest: vec3<f32>) -> f32 {
     let broad = textureSampleLevel(cells_tex, repeat_samp, rest * 0.021, 0.0).a;
     let fine = textureSampleLevel(grain_tex, repeat_samp, rest * 0.16, 0.0).a;
     let sweep = clamp((-rest.z * 0.6 + (28.0 - rest.y)) / 75.0, 0.0, 1.0);
-    return 0.03 + 0.94 * clamp(broad * 0.75 + fine * 0.22 + (sweep - 0.5) * 0.45, 0.0, 1.0);
+    return 0.03 + 0.94 * clamp(broad * 0.70 + fine * 0.10 + 0.08 + (sweep - 0.5) * 0.8, 0.0, 1.0);
 }
 
 // The travelling pulses at a spot: comets with a sharp head. `soften` widens the head (m).

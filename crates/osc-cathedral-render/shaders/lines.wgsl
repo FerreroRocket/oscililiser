@@ -85,7 +85,7 @@ fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
         let d = skeleton - dissolve_at(i.rest);
         let full = smoothstep(0.985, 1.0, skeleton);
         level += 0.95 * max(smoothstep(-0.02, 0.05, d), full);
-        level += 1.6 * exp(-abs(d) * 30.0) * (1.0 - full);
+        level += 0.8 * exp(-abs(d) * 30.0) * (1.0 - full);
     }
     // Packets of light always wander through the wires.
     let run = fract(i.flow_z.x * 0.055 - F.stone.w * 0.12 + i.flow_z.y * 0.021);

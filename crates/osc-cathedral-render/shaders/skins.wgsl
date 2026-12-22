@@ -177,14 +177,14 @@ fn traces(q: vec2<f32>, t: f32, px: f32, seed: f32) -> vec2<f32> {
     let pad = (1.0 - smoothstep(0.13, 0.13 + px, e)) * smoothstep(0.06 - px, 0.06, e);
     let speed = (0.5 + k) * select(-1.0, 1.0, k > 0.5);
     let head = fract(run_x * 0.7 - t * speed * 0.35 + k * 5.0);
-    let packet = pow(head, 14.0) * line;
+    let packet = pow(head, 26.0) * line;
     return vec2<f32>(max(line, pad), packet);
 }
 fn skin_circuit(s: Spot, t: f32, hit: f32) -> vec3<f32> {
-    let aa = clamp(s.px * 3.4, 0.01, 0.6);
+    let aa = clamp(s.px * 2.6, 0.01, 0.6);
     let area = floor(s.uv / 6.0);
     let turn = hash21(area + 0.5) > 0.5;
-    let q = select(s.uv, s.uv.yx, turn) * 2.6;
+    let q = select(s.uv, s.uv.yx, turn) * 1.9;
     let a = traces(q, t, aa, 1.0);
     let b = traces(q * 0.5 + 7.7, t * 0.7, aa * 0.5, 5.0);
     let fade = 1.0 / (1.0 + aa * 2.0);
@@ -192,7 +192,7 @@ fn skin_circuit(s: Spot, t: f32, hit: f32) -> vec3<f32> {
     var c = F.colors[2].rgb * 0.10;
     c += F.colors[0].rgb * a.x * (0.3 + 0.9 * sweep + 1.0 * hit) * fade;
     c += F.colors[1].rgb * b.x * (0.25 + 0.8 * hit) * fade;
-    c += (F.colors[3].rgb * 3.6 * a.y + F.colors[1].rgb * 4.0 * b.y) * (0.8 + hit);
+    c += (F.colors[3].rgb * 2.6 * a.y + F.colors[1].rgb * 3.4 * b.y) * (0.8 + hit) * fade * fade;
     c += F.colors[0].rgb * (s.vein * 0.35 + s.edge * 0.45);
     return c;
 }
