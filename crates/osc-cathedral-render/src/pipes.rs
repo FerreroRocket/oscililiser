@@ -85,7 +85,10 @@ const THROUGH: wgpu::BlendState = wgpu::BlendState {
     alpha: wgpu::BlendComponent::REPLACE,
 };
 
-fn hdr(blend: Option<wgpu::BlendState>, write_mask: wgpu::ColorWrites) -> Option<wgpu::ColorTargetState> {
+fn hdr(
+    blend: Option<wgpu::BlendState>,
+    write_mask: wgpu::ColorWrites,
+) -> Option<wgpu::ColorTargetState> {
     Some(wgpu::ColorTargetState {
         format: HDR,
         blend,
@@ -142,7 +145,10 @@ impl Builder {
         Builder {
             stone: shader(device, "stone", &[GEOMETRY, SKINS, STONE]),
             lines: shader(device, "lines", &[GEOMETRY, LINES]),
-            layout: layout("stone", &[Some(frame), Some(&scene.layout), Some(&material)]),
+            layout: layout(
+                "stone",
+                &[Some(frame), Some(&scene.layout), Some(&material)],
+            ),
             layout_plain: layout("church depth", &[Some(frame), Some(&scene.layout)]),
             material,
             frame: frame.clone(),
@@ -151,7 +157,11 @@ impl Builder {
     }
 
     fn make(&self, device: &wgpu::Device, s: &Spec) -> wgpu::RenderPipeline {
-        let constants: &[(&str, f64)] = if s.mirror && !s.lines { &[("MIRROR", 1.0)] } else { &[] };
+        let constants: &[(&str, f64)] = if s.mirror && !s.lines {
+            &[("MIRROR", 1.0)]
+        } else {
+            &[]
+        };
         let options = || wgpu::PipelineCompilationOptions {
             constants,
             ..Default::default()
@@ -160,7 +170,11 @@ impl Builder {
         let targets: &[_] = if s.target.is_some() { &targets } else { &[] };
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(s.label),
-            layout: Some(if s.plain { &self.layout_plain } else { &self.layout }),
+            layout: Some(if s.plain {
+                &self.layout_plain
+            } else {
+                &self.layout
+            }),
             vertex: wgpu::VertexState {
                 module: s.module,
                 entry_point: Some(s.vs),

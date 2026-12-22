@@ -17,10 +17,10 @@ struct VsIn {
 }
 struct VsOut {
     @invariant @builtin(position) clip: vec4<f32>,
-    @location(0) now: vec4<f32>,    // world, ao
-    @location(1) rest: vec4<f32>,   // world at home, flow
-    @location(2) local: vec4<f32>,  // on the stone (m), vein
-    @location(3) normal: vec4<f32>, // module space, edge
+    @location(0) @interpolate(perspective, centroid) now: vec4<f32>,    // world, ao
+    @location(1) @interpolate(perspective, centroid) rest: vec4<f32>,   // world at home, flow
+    @location(2) @interpolate(perspective, centroid) local: vec4<f32>,  // on the stone (m), vein
+    @location(3) @interpolate(perspective, centroid) normal: vec4<f32>, // module space, edge
     @location(4) @interpolate(flat) ids: vec3<u32>, // piece, cell, material
 }
 
@@ -295,7 +295,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         let cd = length(core);
         let inner = max(dot(n, core / max(cd, 0.1)), 0.0) / (0.6 + cd * cd * 0.004);
         let c = mix(F.colors[0].rgb, F.colors[1].rgb, 0.5 + 0.5 * sin(p.z * 0.11 + p.x * 0.07 + F.stone.w * 0.3));
-        light += c * inner * loose * (0.45 + 0.8 * F.world3.y + 0.4 * F.stone.z) * 1.5;
+        light += c * inner * loose * (0.45 + 0.8 * F.world3.y + 0.4 * F.stone.z);
     }
     var color = albedo * light;
     // Tiny polished pieces far away would sparkle.
@@ -366,7 +366,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     }
     // Torn-off stones glow along their edges.
     if loose > 0.0 {
-        color += theme * edge * loose * (0.45 + 0.9 * F.stone.z) * 0.9;
+        color += theme * edge * loose * (0.8 + 1.2 * F.stone.z + 0.8 * F.world3.y);
     }
 
     // ---- floor

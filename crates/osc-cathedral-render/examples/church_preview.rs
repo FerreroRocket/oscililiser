@@ -1,7 +1,8 @@
 //! Render named scenarios of the church to PNG files.
 //!
 //! `church_preview <out dir> <scenario>[,<scenario>...] [--size 640x360] [--quality low|medium|high]
-//!  [--cam x,y,z] [--yaw deg] [--pitch deg] [--fov deg] [--time s] [--world name] [--reveal 0..1] [--repeat n]`
+//!  [--cam x,y,z] [--yaw deg] [--pitch deg] [--fov deg] [--time s] [--world name] [--reveal 0..1] [--repeat n]
+//!  [--slow 1]`
 
 use osc_cathedral::Model;
 use osc_cathedral::model::{Module, Piece, Seg, Vertex, material};
@@ -50,6 +51,12 @@ fn main() {
     std::fs::create_dir_all(out).expect("output folder");
     let mut gpu = Offscreen::new(w, h, &model, quality).expect("GPU");
     println!("{}", gpu.adapter());
+    if flag("--slow").is_some() {
+        // Pretend the GPU can't keep up, to see the reduced resolution.
+        while let Some(line) = (0..50).find_map(|_| gpu.renderer().report_frame_time(0.1, 60.0)) {
+            println!("{line}");
+        }
+    }
     let voices = voices();
     let list = if names == "all" { ALL } else { names };
     for name in list.split(',') {
@@ -308,7 +315,13 @@ fn scenario(name: &str) -> CathedralState {
 struct Build(Model);
 
 impl Build {
-    fn module(&mut self, tris: &[[([f32; 3], [f32; 3]); 3]], mat: u8, segs: &[Seg], pieces: Vec<Piece>) {
+    fn module(
+        &mut self,
+        tris: &[[([f32; 3], [f32; 3]); 3]],
+        mat: u8,
+        segs: &[Seg],
+        pieces: Vec<Piece>,
+    ) {
         let m = &mut self.0;
         let (first_index, first_piece) = (m.indices.len() as u32, m.pieces.len() as u32);
         let mut radius = 0.0f32;
@@ -317,7 +330,12 @@ impl Build {
             m.indices.push(m.vertices.len() as u32);
             m.vertices.push(Vertex {
                 pos: *pos,
-                normal: [(n[0] * 127.0) as i8, (n[1] * 127.0) as i8, (n[2] * 127.0) as i8, 0],
+                normal: [
+                    (n[0] * 127.0) as i8,
+                    (n[1] * 127.0) as i8,
+                    (n[2] * 127.0) as i8,
+                    0,
+                ],
                 flow: pos[1],
                 vein: 0,
                 ao: 255,

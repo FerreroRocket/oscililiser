@@ -337,8 +337,7 @@ impl CathedralRenderer {
         let main_pick = if stone { Pick::All } else { Pick::Floor };
         let main_list = scene.collect(&camera, main_pick, tier.lod_dist);
         let line_list = (lines && !stone).then(|| scene.collect(&camera, Pick::All, 1e9));
-        let ghost_list =
-            (s.skeleton > 0.9).then(|| scene.collect(&camera, Pick::AboveFloor, -1e9));
+        let ghost_list = (s.skeleton > 0.9).then(|| scene.collect(&camera, Pick::AboveFloor, -1e9));
         let mirror_list =
             reflect.then(|| scene.collect(&mirrored, Pick::AboveFloor, tier.lod_dist * 0.4));
         let breaking = flight::broken(&s.broken).then_some((s.broken, s.camera.pos));

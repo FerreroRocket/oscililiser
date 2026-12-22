@@ -135,7 +135,12 @@ fn cells() -> Vec<u8> {
     })
 }
 
-fn upload(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, base: Vec<u8>) -> wgpu::TextureView {
+fn upload(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    base: Vec<u8>,
+) -> wgpu::TextureView {
     let mips = SIZE.ilog2() + 1;
     let extent = |s: usize| wgpu::Extent3d {
         width: s as u32,
@@ -198,7 +203,10 @@ fn upload(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, base: Vec<u8>
 }
 
 /// (grain, cells). Tiling; sample with a repeating trilinear sampler.
-pub fn textures(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::TextureView, wgpu::TextureView) {
+pub fn textures(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> (wgpu::TextureView, wgpu::TextureView) {
     (
         upload(device, queue, "stone grain", grain()),
         upload(device, queue, "stone cells", cells()),

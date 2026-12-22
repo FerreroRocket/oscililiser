@@ -61,7 +61,10 @@ impl Tier {
                     wgpu::DeviceType::DiscreteGpu => HIGH,
                     // GL and some virtual adapters don't say what they are.
                     _ if name.contains("rtx") || name.contains("radeon rx") => HIGH,
-                    _ if name.contains("iris xe") || name.contains("80m") || name.contains("90m") => {
+                    _ if name.contains("iris xe")
+                        || name.contains("80m")
+                        || name.contains("90m") =>
+                    {
                         MEDIUM
                     }
                     _ => LOW,

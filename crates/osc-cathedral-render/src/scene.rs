@@ -113,7 +113,8 @@ fn spill(p: &mut Piece, radius: f32, alcoves: &[plan::Alcove]) {
         let d = v.iter().map(|x| x * x).sum::<f32>().sqrt();
         let ahead: f32 = (0..3).map(|k| v[k] * a.facing[k]).sum();
         let aside = (d * d - ahead * ahead).max(0.0).sqrt();
-        let lit = ahead > -radius && d - radius < a.radius && aside < 2.6 + ahead.max(0.0) * 0.8 + radius;
+        let lit =
+            ahead > -radius && d - radius < a.radius && aside < 2.6 + ahead.max(0.0) * 0.8 + radius;
         if p.lamps.contains(&(a.index as u8)) || lit {
             near.push((d, a.index as u8));
         }
@@ -142,7 +143,11 @@ impl Scene {
         let mut radius = vec![0.0f32; model.pieces.len()];
         for m in &model.modules {
             let cut = |first: u32, n: u32| &model.indices[first as usize..(first + n) as usize];
-            let full = split(cut(m.first_index, m.index_count), &model.vertices, &mut indices);
+            let full = split(
+                cut(m.first_index, m.index_count),
+                &model.vertices,
+                &mut indices,
+            );
             let lod = if m.lod_first_index == m.first_index && m.lod_index_count == m.index_count {
                 full.clone()
             } else {
@@ -318,7 +323,10 @@ impl Scene {
         };
         for (i, a) in plan::alcoves().iter().enumerate() {
             let z = &s.broken.zones[a.zone as usize];
-            let gone = (z.out * 2.5).max(z.fall * 2.0).max(z.gather).max(s.skeleton * 0.7);
+            let gone = (z.out * 2.5)
+                .max(z.fall * 2.0)
+                .max(z.gather)
+                .max(s.skeleton * 0.7);
             u.niche[i / 4][i % 4] = 1.0 - gone.clamp(0.0, 0.94);
         }
         for (i, p) in s.pulses.iter().enumerate() {
@@ -369,7 +377,8 @@ impl Scene {
                 {
                     continue;
                 }
-                if pick == Pick::Casters || dot(v, v).sqrt() - r > lod_dist * (r * 0.5).clamp(0.35, 1.0)
+                if pick == Pick::Casters
+                    || dot(v, v).sqrt() - r > lod_dist * (r * 0.5).clamp(0.35, 1.0)
                 {
                     far.push(i);
                 } else {

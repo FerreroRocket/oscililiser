@@ -44,7 +44,7 @@ pub fn open() -> Result<(wgpu::Device, wgpu::Queue, wgpu::AdapterInfo), String> 
         required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
         ..Default::default()
     }))
-        .map_err(|e| format!("request_device: {e}"))?;
+    .map_err(|e| format!("request_device: {e}"))?;
     Ok((device, queue, adapter.get_info()))
 }
 

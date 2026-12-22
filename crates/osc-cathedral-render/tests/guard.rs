@@ -31,8 +31,7 @@ fn wall() -> Model {
             });
         }
         let first_index = m.indices.len() as u32;
-        m.indices
-            .extend([0, 1, 2, 0, 2, 3].map(|k: u32| first + k));
+        m.indices.extend([0, 1, 2, 0, 2, 3].map(|k: u32| first + k));
         m.modules.push(Module {
             name: "wall",
             first_index,

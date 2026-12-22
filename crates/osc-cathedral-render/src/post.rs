@@ -375,7 +375,11 @@ impl Post {
         let same = self.sized.as_ref().is_some_and(|z| z.internal == output);
         let c = s.strobe_color;
         // NaN must fail safe: no strobe, the default limit.
-        let rise = if s.max_rise.is_nan() { 0.3 } else { s.max_rise.max(0.0) };
+        let rise = if s.max_rise.is_nan() {
+            0.3
+        } else {
+            s.max_rise.max(0.0)
+        };
         let u = PostUniform {
             strobe: [c[0], c[1], c[2], s.strobe.clamp(0.0, 1.0)],
             guard: [rise, dt, f32::from(u8::from(rise >= 100.0)), 0.0],
@@ -430,11 +434,7 @@ impl Post {
             });
             p.set_bind_group(0, &z.guard, &[]);
             p.set_pipeline(&self.measure);
-            p.dispatch_workgroups(
-                z.internal[0].div_ceil(32),
-                z.internal[1].div_ceil(32),
-                1,
-            );
+            p.dispatch_workgroups(z.internal[0].div_ceil(32), z.internal[1].div_ceil(32), 1);
             p.set_pipeline(&self.decide);
             p.dispatch_workgroups(1, 1, 1);
         }

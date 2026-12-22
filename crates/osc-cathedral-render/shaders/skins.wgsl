@@ -122,11 +122,12 @@ fn skin_gold(s: Spot, t: f32, hit: f32) -> vec3<f32> {
     let flow = 0.5 + 0.5 * sin(s.flow * 0.8 - t * 1.6 + n * 9.0);
     let gold = mix(vec3<f32>(1.0, 0.42, 0.045), F.colors[1].rgb, 0.2);
     let blood = mix(vec3<f32>(0.75, 0.05, 0.008), F.colors[0].rgb, 0.4);
-    let line = max(s.edge, s.vein * 0.9);
+    // Shafts glow like embers; only their edges, and the crests running up them, are gold.
+    let line = max(s.edge, s.vein * (0.10 + 0.75 * pow(flow, 5.0)));
     // Hot from below, as if a furnace burned under the floor.
     let heat = 0.55 + 0.75 * exp(-max(s.rest.y, 0.0) * 0.09);
     var c = blood * (0.22 + 1.1 * n * n) * heat;
-    c += blood * s.vein * 0.9;
+    c += blood * s.vein * (0.9 + 0.8 * n);
     c += gold * line * (0.6 + 2.2 * flow * flow + 2.0 * hit);
     // Filigree on plain walls: fine veins of gold that come and go.
     let r = textureSampleLevel(cells_tex, repeat_samp, vec3<f32>(s.uv * 0.12, 0.37), 0.0).b;

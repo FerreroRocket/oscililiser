@@ -211,8 +211,9 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
     // Away from the nave's axis and from the epicentre.
     let axis = unit_or([p.pos[0], (p.pos[1] - 7.0) * 0.9, 0.0], [side, 0.3, 0.0]);
     let blast = unit_or(rel, axis);
-    let mut dir: V3 =
-        std::array::from_fn(|k| axis[k] + 0.55 * blast[k] + 0.45 * wander[k] + [side * 0.35, 0.3, 0.0][k]);
+    let mut dir: V3 = std::array::from_fn(|k| {
+        axis[k] + 0.55 * blast[k] + 0.45 * wander[k] + [side * 0.35, 0.3, 0.0][k]
+    });
     if dir[1] < 0.05 {
         dir[1] = 0.05 + 0.3 * r(9);
     }
@@ -227,7 +228,11 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
     let bob = |c: u32, k: f32| (b.drift * w * k + r(c) * TAU).sin();
     let gap = [p.pos[0], p.pos[1] - 5.0, (p.pos[2] + 34.0) * 0.45];
     pos = add(pos, gap, 0.2 * float * (0.7 + 0.6 * r(12)));
-    let sway = [bob(13, 0.7) * 0.35, bob(14, 1.0) * 0.55, bob(15, 0.8) * 0.35];
+    let sway = [
+        bob(13, 0.7) * 0.35,
+        bob(14, 1.0) * 0.55,
+        bob(15, 0.8) * 0.35,
+    ];
     pos = add(pos, sway, hover);
     pos = add(pos, dir, jolt * (0.6 + 1.6 * r(16)));
 
@@ -249,7 +254,10 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
     let rock = hover * (0.16 + 0.22 * eased) * bob(24, 0.9) + jolt * 0.12 * wander[0];
     let (s, c) = ((turn + rock) * 0.5).sin_cos();
     let spin_axis = rnd_unit(p.seed, i, 25);
-    let mut quat = quat_mul([spin_axis[0] * s, spin_axis[1] * s, spin_axis[2] * s, c], p.quat);
+    let mut quat = quat_mul(
+        [spin_axis[0] * s, spin_axis[1] * s, spin_axis[2] * s, c],
+        p.quat,
+    );
 
     // At the very end of an explosion half of it is only dust, and the view is free.
     let dust = if r(31) < 0.5 { 1.0 } else { 0.35 };
@@ -257,7 +265,11 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
     if gather > 0.0 {
         let (mut at, small) = slot(b, p.seed, i, radius);
         let centre = [0.0, 16.0, at[2]];
-        at = add(at, unit_or(add(at, centre, -1.0), dir), jolt * (0.8 + 1.4 * r(27)));
+        at = add(
+            at,
+            unit_or(add(at, centre, -1.0), dir),
+            jolt * (0.8 + 1.4 * r(27)),
+        );
         let g = gather * gather * (3.0 - 2.0 * gather);
         // A sweeping path instead of a straight line.
         let arc = (PI * g).sin() * 5.0;
@@ -354,7 +366,12 @@ mod tests {
         ] {
             for step in 1..=20 {
                 let k = step as f32 / 20.0;
-                for (o, d, h, g) in [(k, 0., 0., 0.), (0.3, k, 0.2, 0.), (0.5, 0., 0.5, k), (0., 0., 1., 0.)] {
+                for (o, d, h, g) in [
+                    (k, 0., 0., 0.),
+                    (0.3, k, 0.2, 0.),
+                    (0.5, 0., 0.5, k),
+                    (0., 0., 1., 0.),
+                ] {
                     let b = all(
                         ZoneBreak {
                             out: o,
