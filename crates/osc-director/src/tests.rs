@@ -2427,3 +2427,191 @@ fn strobe_off_means_no_blinder_flashes() {
     );
     assert!(blinders(&p).iter().all(|x| *x == 0.0));
 }
+
+// ---------------------------------------------------------------------------------------- Phase 15B
+
+/// A bassy two-step groove with a bar of snare 8ths every fourth bar (a fill).
+fn fill_events(k: u64) -> Vec<(EventKind, f32)> {
+    let slot = k % 16;
+    if (k / 16) % 4 == 3 {
+        return if slot % 2 == 0 {
+            vec![(EventKind::Snare, 0.9)]
+        } else {
+            Vec::new()
+        };
+    }
+    match slot {
+        0 | 10 => vec![(EventKind::Kick, 0.9)],
+        4 | 12 => vec![(EventKind::Snare, 0.9)],
+        _ => Vec::new(),
+    }
+}
+
+/// `locked`, with the bass up.
+fn bassy(t: f64) -> MusicState {
+    let mut s = locked(t, Section::Drop);
+    s.bands[Band::Sub as usize] = env(0.8);
+    s.bands[Band::Bass as usize] = env(0.8);
+    s.flow = env(0.2);
+    s
+}
+
+/// The blinders' light (Σ intensity × luminance).
+fn blinder_light(p: &SceneParams) -> f32 {
+    p.rig.fixtures[..usize::from(p.rig.count)]
+        .iter()
+        .filter(|f| f.kind == osc_core::rig::FixtureKind::Blinder)
+        .map(|f| f.intensity * flash::lamp_luma(f.color))
+        .sum()
+}
+
+/// Did `x` rise 10 % above its lowest value since the last rise?
+fn rose(low: &mut f32, x: f32) -> bool {
+    let up = x > *low * 1.1001 + 2e-3;
+    *low = if up { x } else { low.min(x) };
+    up
+}
+
+/// Phase 15B: a fill runs the lamps in quick succession and a groove swings them with the drums, on the
+/// hits and the grid, while the total light flashes at most twice a second.
+#[test]
+fn blinders_run_on_fills_and_play_along_with_the_groove() {
+    let mut d = Director::new(&stage_config());
+    let (mut next_k, mut low, mut prev) = (0u64, 0.0f32, vec![0.0f32; 4]);
+    // Per bar: steps, and the lamps they lit.
+    let mut bars = vec![(0usize, [false; 4]); 24];
+    let mut flashes: Vec<f64> = Vec::new();
+    for i in 0..(24.0 * 16.0 * SIXTEENTH * 60.0) as usize {
+        let t = i as f64 / 60.0;
+        let mut events = Vec::new();
+        while next_k as f64 * SIXTEENTH <= t {
+            let at = next_k as f64 * SIXTEENTH;
+            events.extend(fill_events(next_k).iter().map(|e| ev(e.0, e.1, at)));
+            next_k += 1;
+        }
+        let p = d.direct(&bassy(t), &events, t, 1.0 / 60.0);
+        let now = blinders(&p);
+        let bar = &mut bars[((t / (16.0 * SIXTEENTH)) as usize).min(23)];
+        let up: Vec<usize> = (0..4).filter(|&k| now[k] > prev[k] + 0.3).collect();
+        if !up.is_empty() {
+            bar.0 += 1;
+            up.iter().for_each(|&k| bar.1[k] = true);
+            let off = (t / (2.0 * SIXTEENTH)).fract() * 2.0 * SIXTEENTH;
+            assert!(
+                off < 0.025 || !events.is_empty(),
+                "a step off the hits and grid at {t}"
+            );
+        }
+        if rose(&mut low, blinder_light(&p)) {
+            flashes.push(t);
+        }
+        prev = now;
+    }
+    // The fills (from the second on, when the usual density is known): 8ths at 174 BPM are 5.8 a second.
+    for b in [7, 11, 15, 19] {
+        assert!(
+            bars[b].0 >= 5 && bars[b].1 == [true; 4],
+            "bar {b}: {bars:?}"
+        );
+    }
+    let played = (4..24).filter(|&b| bars[b].0 >= 2).count();
+    assert!(
+        (8..=18).contains(&played),
+        "grooves play and rest: {bars:?}"
+    );
+    for f in &flashes {
+        let n = flashes
+            .iter()
+            .filter(|o| (*f..*f + 1.0).contains(*o))
+            .count();
+        assert!(n <= 2, "{n} blinder flashes in a second");
+    }
+}
+
+/// Phase 15B: hits on every frame, drops, seeks, resets, config reloads and any frame rate: the blinders'
+/// total light and the strobe together never flash more than `max_per_second` times in a second, and
+/// neither does any lamp. Strobe off darkens them all on that frame.
+#[test]
+fn no_music_can_make_the_blinders_break_the_flash_limits() {
+    let cfg = stage_config();
+    let max = cfg.flash.max_per_second as usize;
+    let (mut steps, mut alls) = (0, 0);
+    for seed in 1..=8u64 {
+        let mut rng = Rng(seed * 0x9E37);
+        let mut d = Director::new(&cfg);
+        let (mut now, mut t, mut dt) = (0.0f64, 0.0f64, 1.0 / 60.0);
+        let (mut low, mut strobe_low, mut lamp_low) = (0.0, 0.0, [0.0f32; 4]);
+        let mut flashes: Vec<f64> = Vec::new();
+        let mut lamps: [Vec<f64>; 4] = Default::default();
+        let mut mode = 0;
+        for i in 0..9000 {
+            if i % 150 == 0 {
+                dt = 1.0 / (30.0 + 210.0 * f64::from(rng.f()));
+                mode = rng.next() % 4;
+            }
+            now += dt;
+            t += dt;
+            match rng.next() % 1500 {
+                0 => t = f64::from(rng.f()) * 300.0,
+                1 => d.reset(),
+                2..=8 => d.set_config(&cfg),
+                _ => {}
+            }
+            let p = match mode {
+                0 => 1.0,
+                1 => 0.02,
+                _ => 0.12,
+            };
+            let mut events = Vec::new();
+            for kind in [
+                EventKind::Kick,
+                EventKind::Snare,
+                EventKind::Hat,
+                EventKind::Onset,
+                EventKind::PatternHit { stream: 1 },
+            ] {
+                if rng.f() < p {
+                    events.push(ev(kind, rng.f(), t));
+                }
+            }
+            if rng.f() < 0.004 {
+                events.push(ev(EventKind::DropStart, 1.0, t));
+                events.push(ev(EventKind::SubReturn, 1.0, t));
+            }
+            let off = rng.f() < 0.002;
+            let mut c = d.controls();
+            c.strobe_enabled = !off;
+            d.set_controls(c);
+            let s = d.direct(&bassy(t), &events, t, dt as f32);
+            let now_lit = blinders(&s);
+            if off {
+                assert!(now_lit.iter().all(|x| *x == 0.0), "lit with strobe off");
+            }
+            if rose(&mut low, blinder_light(&s)) {
+                flashes.push(now);
+                alls += usize::from(now_lit.iter().all(|x| *x > 0.5));
+            }
+            if rose(&mut strobe_low, s.strobe.level) {
+                flashes.push(now);
+            }
+            for k in 0..4 {
+                if rose(&mut lamp_low[k], now_lit[k]) {
+                    lamps[k].push(now);
+                    steps += 1;
+                }
+            }
+            for list in lamps.iter().chain([&flashes]) {
+                let n = list
+                    .iter()
+                    .rev()
+                    .take_while(|&&f| f > now - 1.0 + 1e-9)
+                    .count();
+                assert!(n <= max, "seed {seed} frame {i}: {n} in a second");
+            }
+        }
+    }
+    assert!(
+        steps > 1000 && alls > 20,
+        "{steps} steps, {alls} all-lamp hits"
+    );
+}

@@ -61,6 +61,8 @@ const FOCI: [[f32; 3]; 3] = [[0.0, 0.1, -2.8], [0.0, -1.25, -2.3], [0.0, 0.85, -
 const SHAPE_FADE_S: f32 = 0.08;
 /// A sweep is let go after this long even without a `SweepEnd`. Seconds.
 const SWEEP_TIMEOUT_S: f64 = 6.0;
+/// An impact's all-lamp hit waits at most this long for room in the flash budget. Seconds.
+const IMPACT_WAIT_S: f64 = 0.12;
 /// Below this a fixture is fully dark (intensity 0).
 const DARK: f32 = 0.004;
 /// Index of each beam-move kind in [`DeskStatus::beam_moves`].
@@ -146,6 +148,23 @@ impl LampSet {
         self.0.get(i / 64).is_some_and(|w| w & (1 << (i % 64)) != 0)
     }
 
+    /// Only fixture `i`.
+    fn one(i: usize) -> LampSet {
+        let mut s = LampSet::default();
+        s.insert(i);
+        s
+    }
+
+    /// How many fixtures are in the set.
+    pub fn len(&self) -> usize {
+        self.0.iter().map(|w| w.count_ones() as usize).sum()
+    }
+
+    /// Whether every fixture of the set is in `o` too.
+    fn within(&self, o: &LampSet) -> bool {
+        self.0.iter().zip(&o.0).all(|(a, b)| a & !b == 0)
+    }
+
     /// Whether the set is empty.
     pub fn is_empty(&self) -> bool {
         self.0 == [0; 4]
@@ -161,6 +180,9 @@ pub struct BlinderRequest {
     pub lamps: LampSet,
     /// Peak level, 0..1.
     pub level: f32,
+    /// Phase 15B: every lamp on a drop or impact. Anything else is an accent or the start of a run, which
+    /// must leave room in the flash budget for an impact.
+    pub impact: bool,
 }
 
 /// Phase 14G: what the Director's FlashLimiter rules allow the blinders this frame.
@@ -496,6 +518,90 @@ impl BlinderCue {
     }
 }
 
+/// Phase 15B: what the blinders are playing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BlinderPlay {
+    /// Nothing but accents and impacts.
+    #[default]
+    Rest,
+    /// Quick hits: the light runs from lamp to lamp.
+    Run,
+    /// A bassy groove: half the lamps, then the other half, with the drums.
+    Beat,
+}
+
+/// Phase 15B: the lamps a run or beat pattern holds lit. A step hands their light over to other lamps at
+/// the same total; the Director's FlashLimiter checks every one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Chase {
+    lamps: LampSet,
+    /// Each lamp's level.
+    level: f32,
+    /// The last step.
+    at: f64,
+}
+
+/// Phase 15B: how fast the hits come. `fast` is the weighted hit rate now (hits/s), `slow` the usual one.
+#[derive(Debug, Clone, Copy, Default)]
+struct Rush {
+    fast: f32,
+    slow: f32,
+    /// The last hit and its weight: hits within `MERGE_S` count as one.
+    last: Option<(f64, f32)>,
+    /// Seconds of music heard (the usual rate means nothing at first).
+    heard: f32,
+}
+
+impl Rush {
+    const FAST_S: f32 = 0.6;
+    const SLOW_S: f32 = 12.0;
+    const MERGE_S: f64 = 0.04;
+
+    /// Weights: a snare roll is what a run is for; steady hats and kicks count half.
+    fn weight(kind: &EventKind, strength: f32) -> f32 {
+        let w = match kind {
+            EventKind::Snare => 1.0,
+            EventKind::Onset => 0.6,
+            EventKind::Kick | EventKind::Hat | EventKind::PatternHit { .. } => 0.5,
+            _ => return 0.0,
+        };
+        w * (0.5 + 0.5 * strength)
+    }
+
+    fn hit(&mut self, w: f32, time: f64) {
+        match &mut self.last {
+            Some((t, prev)) if time - *t <= Self::MERGE_S => {
+                self.fast += (w - *prev).max(0.0) / Self::FAST_S;
+                *prev = prev.max(w);
+            }
+            _ => {
+                self.fast += w / Self::FAST_S;
+                self.last = Some((time, w));
+            }
+        }
+    }
+
+    fn step(&mut self, dt: f32) {
+        self.fast *= decay(Self::FAST_S, dt);
+        self.slow += (self.fast - self.slow) * (1.0 - decay(Self::SLOW_S, dt));
+        self.heard += dt;
+    }
+
+    /// The usual rate, from the first seconds on (a running mean starts too low).
+    fn usual(&self) -> f32 {
+        self.slow / (1.0 - decay(Self::SLOW_S, self.heard)).max(1e-3)
+    }
+
+    /// Busier than usual and at least `density` hits/s: worth a run.
+    fn starts(&self, density: f32) -> bool {
+        self.heard > 4.0 && self.fast > density.max(1.35 * self.usual())
+    }
+
+    fn goes_on(&self, density: f32) -> bool {
+        self.fast > (0.6 * density).max(0.8 * self.usual())
+    }
+}
+
 /// The lighting desk.
 #[derive(Debug, Clone)]
 pub struct Desk {
@@ -572,11 +678,32 @@ pub struct Desk {
     blinder_req: Option<BlinderRequest>,
     blinder_arm: f64,
     blinder_last: f64,
-    blinder_chase: u32,
-    blinder_chase_k: u64,
     blinder_scale: f32,
+    /// Phase 15B: runs and beat patterns. `chase_room`: the lamps the FlashLimiter lets a step land on
+    /// (`None` without a limiter: then there are no hand-overs, only single flashes).
+    chase_room: Option<LampSet>,
+    impact_ready: bool,
+    chase: Option<Chase>,
+    chase_next: Option<LampSet>,
+    play: BlinderPlay,
+    /// Start and latest end of what is playing, and when the next run / beat pattern may start. Bars.
+    play_span: (f64, f64),
+    run_after: f64,
+    beat_after: f64,
+    /// Patterns played so far (each picks the next variation) and steps in this one.
+    play_k: u64,
+    step_k: usize,
+    rush: Rush,
+    /// How much the blinders have been playing over the last ~16 s, 0..1.
+    played: f32,
+    /// Whether the music allows runs and beat patterns now (lively, not calm or quiet).
+    patterns_on: bool,
+    bass_ref: f32,
+    /// An impact still waiting for its permit, and the last one granted. Seconds.
+    all_until: f64,
+    all_at: f64,
+    all_denied: u32,
     blinder_time: f64,
-    snare_times: [f64; 4],
     /// Phase 14G-1b: head moves so far, and how many of them were lit.
     head_moves: u32,
     lit_head_moves: u32,
@@ -656,11 +783,25 @@ impl Desk {
             blinder_req: None,
             blinder_arm: f64::NEG_INFINITY,
             blinder_last: f64::NEG_INFINITY,
-            blinder_chase: 0,
-            blinder_chase_k: 0,
             blinder_scale: 0.0,
+            chase_room: None,
+            impact_ready: true,
+            chase: None,
+            chase_next: None,
+            play: BlinderPlay::Rest,
+            play_span: (0.0, 0.0),
+            run_after: 0.0,
+            beat_after: 0.0,
+            play_k: 0,
+            step_k: 0,
+            rush: Rush::default(),
+            played: 0.0,
+            patterns_on: false,
+            bass_ref: 0.0,
+            all_until: f64::NEG_INFINITY,
+            all_at: f64::NEG_INFINITY,
+            all_denied: 0,
             blinder_time: 0.0,
-            snare_times: [f64::NEG_INFINITY; 4],
             head_moves: 0,
             lit_head_moves: 0,
         }
@@ -679,6 +820,7 @@ impl Desk {
                 .into_iter()
                 .map(Unit::new)
                 .collect();
+            self.chase = None;
             self.snap_colors = true;
         }
         self.show = config.show.clone();
@@ -697,6 +839,7 @@ impl Desk {
             return;
         }
         self.aspect = aspect;
+        self.chase = None;
         self.units = build_layout(&self.show.rig, aspect)
             .into_iter()
             .map(Unit::new)
@@ -778,22 +921,78 @@ impl Desk {
     /// returned). [`Desk::update`] leaves every blinder dark; only this writes their intensity:
     /// - `gate.enabled == false` (strobe off): every blinder goes dark at once;
     /// - a granted request snaps its lamps on (instant on, on the hit frame); a denied one leaves them dark;
+    /// - Phase 15B: a run's lamps hold steady until its next step hands the light over at the same total;
+    ///   the caller must then pass the result through its FlashLimiter and report back with
+    ///   [`Desk::blinders_shown`];
     /// - lit lamps decay over `blinder_decay_ms` with a small twinkle (± `blinder_twinkle`), never above
     ///   `gate.ceiling`.
     pub fn resolve_blinders(&mut self, rig: &mut RigState, gate: BlinderGate) {
         let req = self.blinder_req.take();
+        let mut step = self.chase_next.take();
+        // An impact with no flash left in the budget: after a second try, a running pattern spreads its
+        // light over every lamp instead (the same total, so it is a hand-over).
+        let mut spread = false;
+        if let Some(r) = req.filter(|r| r.impact && !gate.granted) {
+            self.all_denied += 1;
+            spread = self.chase.is_some() && self.all_denied >= 2;
+            if spread {
+                step = Some(r.lamps);
+                self.all_until = f64::NEG_INFINITY;
+                self.all_at = self.blinder_time;
+            }
+        } else if req.is_some() {
+            self.all_denied = 0;
+        }
         let n = usize::from(rig.count).min(self.units.len());
         if !gate.enabled {
             for u in &mut self.units {
                 u.blink = 0.0;
             }
-            self.blinder_chase = 0;
+            self.chase = None;
+            self.all_until = f64::NEG_INFINITY;
         } else if let (true, Some(r)) = (gate.granted, req) {
             for (i, u) in self.units.iter_mut().enumerate().take(n) {
                 if u.is_blinder() && r.lamps.contains(i) {
                     u.blink = u.blink.max(r.level.clamp(0.0, 1.0));
                 }
             }
+            if r.impact {
+                self.all_until = f64::NEG_INFINITY;
+                self.all_at = self.blinder_time;
+            }
+            // The light a pattern goes on with: after an impact, half the lamps stay up.
+            self.chase =
+                (self.chase_room.is_some() && self.play != BlinderPlay::Rest).then(|| Chase {
+                    lamps: if r.impact {
+                        self.beat_sets().0
+                    } else {
+                        r.lamps
+                    },
+                    level: r.level.min(gate.ceiling).clamp(0.0, 1.0),
+                    at: self.blinder_time,
+                });
+        } else if let (Some(c), Some(next)) = (&mut self.chase, step) {
+            // The light moves: same total, other lamps.
+            let level = c.level * c.lamps.len() as f32 / next.len().max(1) as f32;
+            let level = level.min(gate.ceiling).clamp(0.0, 1.0);
+            for (i, u) in self.units.iter_mut().enumerate().take(n) {
+                if next.contains(i) {
+                    u.blink = level;
+                } else if c.lamps.contains(i) {
+                    u.blink = 0.0;
+                }
+            }
+            *c = Chase {
+                lamps: next,
+                level,
+                // Like any impact, the spread fades from the next frame on.
+                at: if spread {
+                    f64::NEG_INFINITY
+                } else {
+                    self.blinder_time
+                },
+            };
+            self.step_k += 1;
         }
         let ceiling = fin(gate.ceiling, 0.0, 1.0);
         let tw = self.cfg.blinder_twinkle.clamp(0.0, 0.15);
@@ -810,13 +1009,219 @@ impl Desk {
                 continue;
             }
             let shimmer = 1.0 + tw * (2.0 * util::unit(hash2(0xB11D + i as u64, q)) - 1.0);
-            let level = (u.blink * shimmer * self.blinder_scale).min(ceiling);
+            let level = match self.chase.filter(|c| c.lamps.contains(i)) {
+                // Held lamps don't twinkle, and a run goes straight through the pre-drop dip.
+                Some(c) => c.level * self.chase_scale(),
+                None => u.blink * shimmer * self.blinder_scale,
+            }
+            .min(ceiling);
             fx.intensity = if gate.enabled && level >= DARK {
                 fin(level, 0.0, 1.0)
             } else {
                 0.0
             };
         }
+    }
+
+    fn chase_scale(&self) -> f32 {
+        self.energy.clamp(0.0, 1.0)
+    }
+
+    /// Phase 15B: the unit vectors from the default camera to each blinder, in fixture order (how close
+    /// two lamps look decides whether the FlashLimiter counts them as one spot).
+    pub fn blinder_dirs(&self) -> Vec<Vec3> {
+        let cam = osc_core::rig::Camera::default().position;
+        let to = |p: Vec3| unit3([p[0] - cam[0], p[1] - cam[1], p[2] - cam[2]]);
+        let lamps = self.units.iter().filter(|u| u.is_blinder());
+        lamps.map(|u| to(u.spec.position)).collect()
+    }
+
+    /// Phase 15B: call before every [`Desk::update`] with the FlashLimiter's answer for each blinder (in
+    /// [`Desk::blinder_dirs`] order): may a run step onto it now? Without this call the desk never runs
+    /// the lamps in succession, because nothing would check the steps. `impact_ready`: every lamp has room
+    /// for an impact now (if not, the desk waits up to `IMPACT_WAIT_S` for it).
+    pub fn set_chase_room(&mut self, room: &[bool], impact_ready: bool) {
+        self.impact_ready = impact_ready;
+        let mut set = LampSet::default();
+        let lamps = (0..self.units.len()).filter(|&i| self.units[i].is_blinder());
+        for (i, _) in lamps.zip(room).filter(|(_, r)| **r) {
+            set.insert(i);
+        }
+        self.chase_room = Some(set);
+    }
+
+    /// Phase 15B: what the FlashLimiter let through this frame. `ok` is false if it refused a lamp: then
+    /// the run stops (its lamps fade) instead of asking again.
+    pub fn blinders_shown(&mut self, rig: &RigState, ok: bool) {
+        for (i, (u, fx)) in self.units.iter_mut().zip(&rig.fixtures).enumerate() {
+            if !u.is_blinder() {
+                continue;
+            }
+            if fx.intensity == 0.0 {
+                u.blink = 0.0;
+            }
+            if let Some(c) = self.chase.as_mut().filter(|c| c.lamps.contains(i)) {
+                c.level = c.level.min(fx.intensity / self.energy.clamp(1e-3, 1.0));
+                u.blink = c.level;
+            }
+        }
+        if !ok || self.chase.is_some_and(|c| c.level < 0.1) {
+            self.chase = None;
+        }
+    }
+
+    /// Phase 15B: what the blinders are playing (for the lab).
+    pub fn blinder_play(&self) -> BlinderPlay {
+        self.play
+    }
+
+    /// The two halves a beat pattern swings between (the smaller first): outer and inner pairs, left and
+    /// right, or every other lamp, in turn from pattern to pattern.
+    fn beat_sets(&self) -> (LampSet, LampSet) {
+        let l = self.sorted(&[Group::Blinders]);
+        let n = l.len();
+        let (mut a, mut b) = (LampSet::default(), LampSet::default());
+        for (k, &i) in l.iter().enumerate() {
+            let left = match self.play_k % 3 {
+                0 if n >= 4 => k.min(n - 1 - k) % 2 == 0,
+                1 => k % 2 == 0,
+                _ => k < n / 2,
+            };
+            if left { a.insert(i) } else { b.insert(i) }
+        }
+        if a.len() <= b.len() { (a, b) } else { (b, a) }
+    }
+
+    /// The order a run visits the lamps in: left to right, there and back, outside in, half to half,
+    /// right to left, in turn from run to run.
+    fn run_order(&self) -> Vec<usize> {
+        let l = self.sorted(&[Group::Blinders]);
+        let n = l.len();
+        let mut o: Vec<usize> = (0..n).collect();
+        match self.play_k % 5 {
+            0 => {}
+            1 => o.extend((1..n.saturating_sub(1)).rev()),
+            2 => o.sort_by_key(|&k| (k.min(n - 1 - k), k)),
+            3 => o.sort_by_key(|&k| (k % n.div_ceil(2), k)),
+            _ => o.reverse(),
+        }
+        o.into_iter().map(|k| l[k]).collect()
+    }
+
+    /// Phase 15B: the lamps the pattern lights next, or `None` if no lamp has room (it holds).
+    /// `slot`: the 8th of the bar this step falls on.
+    fn next_lamps(&self, slot: usize) -> Option<LampSet> {
+        let room = self.chase_room?;
+        let now = self.chase.map(|c| c.lamps).unwrap_or_default();
+        match self.play {
+            BlinderPlay::Rest => None,
+            BlinderPlay::Run => {
+                let order = self.run_order();
+                if now.len() > 1 {
+                    // Coming from half the lamps: one of them stays.
+                    return order
+                        .iter()
+                        .find(|&&i| now.contains(i))
+                        .map(|&i| LampSet::one(i));
+                }
+                (0..order.len())
+                    .map(|k| order[(self.step_k + k) % order.len()])
+                    .find(|&i| room.contains(i) && !now.contains(i))
+                    .map(LampSet::one)
+            }
+            BlinderPlay::Beat => {
+                // The same slot of the bar lights the same half, so the bar repeats. The usual kick and
+                // snare places (1, 2, the "and" of 3, 4) swing back and forth.
+                const SWING: [bool; 8] = [true, false, false, true, true, true, false, false];
+                let (a, b) = self.beat_sets();
+                let (want, other) = if SWING[slot % 8] { (a, b) } else { (b, a) };
+                let next = if want == now { other } else { want };
+                (!next.is_empty() && next.within(&room)).then_some(next)
+            }
+        }
+    }
+
+    /// Phase 15B: whether a beat pattern steps on the grid here, with no hit: on the usual drum places of
+    /// the bar (two-step in fast breakbeat music, else every beat), when nothing has stepped for a while but
+    /// the drums are still going. It keeps the bar's shape when a kick or snare is buried in the mix.
+    fn beat_fill(&self, beat_pos: f64, bpm: f32, eighth: bool, beat_s: f32, time: f64) -> bool {
+        let slot = ((beat_pos * 2.0).floor() as i64).rem_euclid(8);
+        let place = if bpm >= 150.0 {
+            matches!(slot, 0 | 2 | 5 | 6)
+        } else {
+            slot % 2 == 0
+        };
+        self.locked
+            && eighth
+            && place
+            && time - self.last_hit < f64::from(2.0 * beat_s)
+            && self
+                .chase
+                .is_some_and(|c| time - c.at > f64::from(0.6 * beat_s))
+    }
+
+    /// Phase 15B: start and stop runs and beat patterns.
+    fn blinder_phrase(
+        &mut self,
+        time: f64,
+        beat_s: f32,
+        f: &Feat,
+        bass: f32,
+        on: bool,
+        quiet: bool,
+    ) {
+        let c = &self.cfg;
+        let bar = self.bar_pos;
+        let after_drop = time - self.all_at < f64::from(4.0 * 4.0 * beat_s);
+        // The bass came back: worth playing along with at once.
+        let bass_back = f.bass_slow > 1.25 * self.bass_ref;
+        let playing = self.play == BlinderPlay::Beat;
+        let bassy = bass >= c.blinder_beat_bass * if playing { 0.6 } else { 1.0 };
+        // (Once on, a moment's calm doesn't cut a pattern short.)
+        let calm_max = c.blinder_calm_max + if self.patterns_on { 0.15 } else { 0.0 };
+        let on = on && self.calm < calm_max && (!quiet || after_drop);
+        self.patterns_on = on;
+        // The more they have played lately, the more it takes: a run has to stay special.
+        let density = c.blinder_run_density * (0.9 + 0.4 * self.played);
+        let (from, to) = self.play_span;
+        match self.play {
+            BlinderPlay::Run => {
+                let hits = time - self.last_hit < f64::from(1.5 * beat_s);
+                let busy = self.rush.goes_on(c.blinder_run_density) || bar < from + 1.5;
+                if !(on && hits && busy && bar < to) {
+                    self.play = BlinderPlay::Rest;
+                    self.run_after = bar + 1.0;
+                    // A run closes the phrase: a short rest before the groove's pattern comes back.
+                    let rest = f64::from(c.blinder_rest_bars) * 0.5;
+                    self.beat_after = self.beat_after.max(bar + rest);
+                }
+            }
+            BlinderPlay::Beat if !(on && bar < to && (bassy || bar < from + 1.0)) => {
+                self.play = BlinderPlay::Rest;
+                self.beat_after = bar + f64::from(c.blinder_rest_bars);
+            }
+            _ => {}
+        }
+        if !on || self.play == BlinderPlay::Run {
+            return;
+        }
+        if c.blinder_run_bars > 0 && bar >= self.run_after && self.rush.starts(density) {
+            self.play = BlinderPlay::Run;
+            self.play_span = (bar, bar + f64::from(c.blinder_run_bars));
+        } else if self.play == BlinderPlay::Rest
+            && c.blinder_beat_bars > 0
+            && bassy
+            && (after_drop || bar >= self.beat_after || bass_back)
+        {
+            self.play = BlinderPlay::Beat;
+            self.play_span = (bar, bar + f64::from(c.blinder_beat_bars));
+            // A run's single lamp can't become half the lamps without a new flash.
+            self.chase = self.chase.filter(|c| c.lamps.len() > 1);
+        } else {
+            return;
+        }
+        self.play_k += 1;
+        self.step_k = 0;
     }
 
     /// Advance to frame time `time` (stream seconds, monotonic) and return the rig to draw.
@@ -916,7 +1321,9 @@ impl Desk {
                 cue = Some(c);
             }
         };
-        let mut fill = false;
+        self.rush.step(dt);
+        // Phase 15B: a hit a beat pattern answers.
+        let mut beat_hit = false;
         let busy_prev =
             (0.5 * (self.active_streams() as f32 / 3.0).min(1.0) + 0.5 * f.jitter).clamp(0.0, 1.0);
         for e in events {
@@ -932,6 +1339,15 @@ impl Desk {
                 self.last_hit = time;
                 hits.any = true;
             }
+            let w = Rush::weight(&e.kind, s);
+            if w > 0.0 {
+                self.rush.hit(w, time);
+            }
+            beat_hit |= match e.kind {
+                EventKind::Kick | EventKind::Snare | EventKind::Onset => s >= 0.3,
+                EventKind::PatternHit { stream } => stream < 2,
+                _ => false,
+            };
             let seed = hash2(e.time.to_bits(), u64::from(s.to_bits()));
             match e.kind {
                 EventKind::Kick => {
@@ -941,10 +1357,6 @@ impl Desk {
                 EventKind::Snare => {
                     hits.snare = Some(hits.snare.unwrap_or(0.0).max(s));
                     tints[1] = self.tints.color_for(e).or(tints[1]);
-                    self.snare_times.rotate_right(1);
-                    self.snare_times[0] = time;
-                    // A fill: four snares within a beat and a half.
-                    fill |= time - self.snare_times[3] < f64::from(1.5 * beat_s);
                     if s >= c.blinder_accent {
                         offer(BlinderCue::Pair {
                             seed,
@@ -974,7 +1386,9 @@ impl Desk {
                     seed: hash2(0x3071F, u64::from(id)),
                     level: c.blinder_level,
                 }),
-                EventKind::SubReturn if !e.time.is_finite() || time - e.time < 1.0 => {
+                EventKind::SubReturn | EventKind::DropStart
+                    if !e.time.is_finite() || time - e.time < 1.0 =>
+                {
                     offer(BlinderCue::All);
                 }
                 _ => {}
@@ -1708,20 +2122,33 @@ impl Desk {
         // ---- Phase 14G: blinders (the old twinkly straight-on spotlights). The desk only *asks*: the
         // Director grants each flash onset from the FlashLimiter's rules (`resolve_blinders`).
         self.blinder_req = None;
+        self.chase_next = None;
         self.blinder_time = time;
         let blinders = self.sorted(&[Group::Blinders]);
         let nb = blinders.len();
         if nb > 0 {
-            // The drop: every lamp on its first hit.
-            if drop_now {
+            // The drop: every lamp on its first hit, unless its event already flashed them.
+            let limited = self.chase_room.is_some();
+            let since_all = time - self.all_at;
+            if drop_now && (!limited || since_all > f64::from(4.5 * beat_s)) {
                 self.blinder_arm = time + f64::from(0.5 * beat_s);
             }
             if hits.any && time <= self.blinder_arm {
                 self.blinder_arm = f64::NEG_INFINITY;
                 cue = Some(BlinderCue::All);
             }
-            if fill && hits.any && self.blinder_chase == 0 && cue != Some(BlinderCue::All) {
-                self.blinder_chase = nb as u32;
+            // An impact is one flash, however many events report it. If its frame has no permit left (the
+            // strobe just took one), it asks again for a moment.
+            if limited {
+                if cue == Some(BlinderCue::All) && since_all > 0.5 {
+                    self.all_denied = 0;
+                    self.all_until = time + IMPACT_WAIT_S;
+                }
+                if time <= self.all_until {
+                    cue = Some(BlinderCue::All);
+                } else if cue == Some(BlinderCue::All) {
+                    cue = None;
+                }
             }
             // Calm music and quiet sections flash rarely; dnb drops stay lively.
             let slow = c.blinder_calm_slow.max(0.0);
@@ -1735,25 +2162,96 @@ impl Desk {
                 * if quiet_sec { 1.0 + slow } else { 1.0 };
             let gap_ok = time - self.blinder_last >= f64::from(gap);
             let lively = self.drive >= c.blinder_min_drive && music_on;
+
+            // Phase 15B: runs and beat patterns.
+            let low = |b: Band| fin(state.bands[b as usize].fast, 0.0, 1.5);
+            let bass = f.bass_slow.max(0.5 * (low(Band::Sub) + low(Band::Bass)));
+            let impact = cue == Some(BlinderCue::All);
+            if limited && nb >= 2 {
+                self.blinder_phrase(time, beat_s, &f, bass, lively || impact, quiet_sec);
+                if impact && self.play == BlinderPlay::Run {
+                    // The drop ends the run; the bassline's pattern takes over.
+                    self.play = BlinderPlay::Rest;
+                    self.run_after = self.bar_pos + 1.0;
+                }
+                if impact
+                    && self.play == BlinderPlay::Rest
+                    && bass >= c.blinder_beat_bass
+                    && calm < c.blinder_calm_max
+                    && c.blinder_beat_bars > 0
+                {
+                    self.play = BlinderPlay::Beat;
+                    self.play_span = (self.bar_pos, self.bar_pos + f64::from(c.blinder_beat_bars));
+                    self.play_k += 1;
+                }
+            }
+            if std::env::var("BDBG").is_ok()
+                && ((time * 4.0).floor() != ((time - f64::from(dt)) * 4.0).floor())
+            {
+                eprintln!(
+                    "{time:.2} {:?} fast {:.1} usual {:.1} calm {:.2} drive {:.2} bass {:.2}/{:.2} ref {:.2} bar {:.1} run_after {:.1} beat_after {:.1} sec {:?} ev {}",
+                    self.play,
+                    self.rush.fast,
+                    self.rush.usual(),
+                    calm,
+                    self.drive,
+                    bass,
+                    f.bass_slow,
+                    self.bass_ref,
+                    self.bar_pos,
+                    self.run_after,
+                    self.beat_after,
+                    state.section,
+                    music_on
+                );
+            }
+            let playing = f32::from(u8::from(self.play != BlinderPlay::Rest));
+            self.played += (playing - self.played) * (1.0 - decay(16.0, dt));
+            self.bass_ref += (f.bass_slow - self.bass_ref) * (1.0 - decay(6.0, dt));
+            let hold = f64::from(c.blinder_hold_ms.max(0.0) / 1000.0);
+            if (self.play == BlinderPlay::Rest && !impact)
+                || self.chase.is_some_and(|c| time - c.at > hold)
+            {
+                self.chase = None;
+            }
+            // Runs step on every hit and, while the hits keep coming, on the 8ths (16ths in slow music).
+            let div = if tactus_bps * 2.0 >= 3.6 { 2.0 } else { 4.0 };
+            let (due, min_gap) = match self.play {
+                BlinderPlay::Rest => (false, 0.0),
+                BlinderPlay::Run => (
+                    hits.any || (self.locked && crossed(div)),
+                    0.45 * beat_s / div as f32,
+                ),
+                BlinderPlay::Beat => (
+                    beat_hit || self.beat_fill(beat_pos, bpm, crossed(2.0), beat_s, time),
+                    0.4 * beat_s,
+                ),
+            };
+            let due = due && self.chase.is_none_or(|c| time - c.at >= f64::from(min_gap));
+            let slot = (self.bar_pos.fract() * 8.0).round() as usize % 8;
+
             let mut lamps = LampSet::default();
             let mut level = 0.0f32;
-            if cue == Some(BlinderCue::All) {
+            if impact && limited && !self.impact_ready && time + 0.02 < self.all_until {
+                // Wait for the strobe of this drop, or for a lamp's window to clear.
+            } else if impact {
                 blinders.iter().for_each(|&i| lamps.insert(i));
                 level = 1.0;
-                self.blinder_chase = 0;
-            } else if gap_ok && lively && hits.any && self.blinder_chase > 0 {
-                // A chase across the row on a fill, one lamp per hit.
-                self.blinder_chase -= 1;
-                self.blinder_chase_k += 1;
-                let k = (nb as u32 - 1 - self.blinder_chase) as usize;
-                let k = if self.blinder_chase_k % 2 == 0 {
-                    k
-                } else {
-                    nb - 1 - k
-                };
-                lamps.insert(blinders[k.min(nb - 1)]);
-                level = c.blinder_level;
-            } else if gap_ok && lively {
+            } else if self.chase.is_some() {
+                if due {
+                    self.chase_next = self.next_lamps(slot);
+                }
+            } else if self.play != BlinderPlay::Rest {
+                if let (true, Some(next)) = (due && hits.any, self.next_lamps(slot)) {
+                    lamps = next;
+                    level = c.blinder_level;
+                    if self.play == BlinderPlay::Beat {
+                        // Halves of an odd row: level them so both give the same light.
+                        level *= self.beat_sets().0.len() as f32 / next.len() as f32;
+                    }
+                }
+            } else if gap_ok && lively && !(limited && self.patterns_on) {
+                // Single accents, where no patterns play (they would use up the flash a run starts with).
                 match cue {
                     Some(BlinderCue::Pair { seed, level: l }) => {
                         let np = nb.div_ceil(2);
@@ -1769,11 +2267,14 @@ impl Desk {
                     _ => {}
                 }
             }
-            if !lamps.is_empty() && level > DARK {
+            // Don't spend a flash on lamps that had their share of onsets.
+            let room = impact || self.chase_room.is_none_or(|r| lamps.within(&r));
+            if !lamps.is_empty() && level > DARK && room {
                 self.blinder_last = time;
                 self.blinder_req = Some(BlinderRequest {
                     lamps,
                     level: level.clamp(0.0, 1.0),
+                    impact,
                 });
             }
         }
@@ -1785,7 +2286,8 @@ impl Desk {
         // Phase 14G: a sustained hold only *starts* on a hit (or after a beat with none: breaks, pads).
         let quiet = time - self.last_hit > f64::from(beat_s);
         let blink_tau = c.blinder_decay_ms.max(1.0) / 1000.0 / 3.0;
-        for u in &mut self.units {
+        let held = self.chase.map(|c| c.lamps).unwrap_or_default();
+        for (i, u) in self.units.iter_mut().enumerate() {
             u.advance(time, dt);
             if u.hold < DARK && u.hold_t > 0.0 && !hits.any && !quiet {
                 u.hold_t = 0.0;
@@ -1810,7 +2312,9 @@ impl Desk {
             if u.glow < DARK && glow_t == 0.0 {
                 u.glow = 0.0;
             }
-            u.blink *= decay(blink_tau, dt);
+            if !held.contains(i) {
+                u.blink *= decay(blink_tau, dt);
+            }
             if u.blink < DARK {
                 u.blink = 0.0;
             }

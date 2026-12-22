@@ -517,7 +517,7 @@ color_phrase_bars = 8          # show colours step every this many bars (and on 
 wash_level = 0.55              # wash / uplight level (they light large areas: deep and low), 0..1
 # Phase 14G: blinders (flash lamps facing you). Every flash needs a permit from the FlashLimiter's rules:
 # strobe off = no blinder flashes, and they share the max_per_second budget with the strobe.
-blinder_accent = 0.75          # a snare (or, when busy, a hat / onset / pattern hit) this strong flashes a lamp, 0..1
+blinder_accent = 0.75          # a snare (or, when busy, a hat / onset / pattern hit) this strong flashes a lamp, where no runs or beat patterns play, 0..1
 blinder_level = 0.9            # blinder flash level, 0..1 (impacts: 1; [flash] max_level caps both)
 blinder_decay_ms = 120.0       # a blinder flash fades to black over about this long, ms
 blinder_twinkle = 0.15         # a lit lamp shimmers by up to ± this share (a small sparkle, never a flicker), 0..0.15
@@ -525,6 +525,15 @@ blinder_gap_ms = 450.0         # at least this long between blinder flashes the 
 blinder_min_drive = 0.2        # blinders flash only while the show is driven at least this hard, 0..1
 blinder_color = [1.0, 0.8, 0.55]  # blinder colour, warm tungsten white (linear RGB; a preset's Spotlight colour overrides it)
 blinder_calm_slow = 5.0        # calm music / quiet sections: the gap between blinder flashes grows by 1 + this × calm (× (1 + this) in intros, breakdowns, outros)
+# Phase 15B: runs and beat patterns. The light moves from lamp to lamp at a steady total, so it isn't a new flash
+# at each step; the FlashLimiter checks every step and keeps each lamp under max_per_second by itself.
+blinder_run_density = 3.6      # lamps run in quick succession when the drums get busier than usual and reach this many hits a second (snare 1, kick / hat 0.5), 1..20; lower = more runs
+blinder_run_bars = 4           # a run lasts at most this many bars (0 = no runs)
+blinder_beat_bass = 0.5        # blinders play along with the drums while the bass is at least this loud, 0..1.5; lower = more often
+blinder_beat_bars = 8          # a beat pattern lasts at most this many bars (0 = none)
+blinder_rest_bars = 8          # bars of rest after a beat pattern (a drop or a returning bassline cuts it short)
+blinder_calm_max = 0.3         # no runs or beat patterns in music calmer than this, 0..1
+blinder_hold_ms = 450.0        # lamps stay lit this long waiting for the next hit of a run or beat pattern, then fade, ms
 head_hold_beats = 1.25         # a lit head move (grooves, builds, drops) holds lit this many beats after it lands, then fades
 head_glow = 0.8                # level of a lit head move, 0..1
 head_lit_share = 0.6           # a lit move lights at most this share of the density budget (at least a pair), 0..1
