@@ -91,7 +91,7 @@ fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
     let run = fract(i.flow_z.x * 0.055 - F.stone.w * 0.12 + i.flow_z.y * 0.021);
     level *= 0.72 + 0.7 * pow(run, 6.0);
     let pulses = pulse_light(i.flow_z.x, i.flow_z.y, i.zone, 0.4);
-    let glow = i.color * level * 1.5 + pulses * (0.25 + min(level, 1.0)) * 2.2 * (0.3 + 0.7 * min(length(i.color), 1.0));
+    let glow = i.color * level * 1.5 + pulses * (0.25 + min(level, 1.0)) * 1.6 * (0.3 + 0.7 * min(length(i.color), 1.0));
     let w = max(i.screen.z, 1e-4);
     let x = abs(i.screen.x) / w;
     let half = max(i.screen.y / w, 0.1);
