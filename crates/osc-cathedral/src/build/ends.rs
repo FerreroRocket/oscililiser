@@ -106,6 +106,7 @@ fn west(c: &mut Church) {
             let pts: Vec<V> = p.iter().map(|p| q.out(d).at(p.0, p.1)).collect();
             m.face(&pts, n);
         }
+        m.relief = true;
         stroke(m, &q, &[(-1.6, 3.5), (1.6, 3.5)], false, 0.09, 0.10);
         stroke(m, &q, &ring((0.0, 4.95), 0.62, 20), true, 0.05, 0.08);
         foils(m, &q, (0.0, 4.95), 0.58, 6, 90.0, 0.035, 0.06);
@@ -126,6 +127,7 @@ fn west(c: &mut Church) {
             ids.push(c.part("west wall", |m| {
                 stone(m, &WEST, x, y, 0.9);
                 let mid = (x.0 + x.1) / 2.0 - x.0.signum() * 0.35;
+                m.relief = true;
                 if y.0 < 5.0 {
                     for g in [-0.55, 0.55] {
                         let p: Vec<_> = window_outline(
@@ -222,6 +224,7 @@ fn west(c: &mut Church) {
         let p = [-half - 0.1, half + 0.1].map(|x| Pt::new(pl.at(x, 2.86), s, Y).flow(2.9));
         m.sweep(&string(0.3, 0.2), &p, false);
         m.wire_path(&p, 0.2, 0.2);
+        m.relief = true;
         for x in [-0.8, 0.0, 0.8] {
             let q: Vec<_> = window_outline(Arch { w: 0.33, h: 0.55 }, 0.4, 1.8, 6)
                 .iter()
@@ -638,6 +641,7 @@ fn transept(c: &mut Church) {
             ids.push(c.part("transept lower wall", |m| {
                 stone(m, &pl, (x[0], x[1]), (y[0], y[1]), 0.9);
                 let mid = (x[0] + x[1]) / 2.0;
+                m.relief = true;
                 if mid.abs() > 2.0 {
                     for k in [-0.62, 0.62] {
                         let p: Vec<_> =

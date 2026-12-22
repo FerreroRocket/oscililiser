@@ -132,13 +132,45 @@ impl Prof {
             let n = veins.len();
             veins = (0..n).map(|i| veins[(2 * n - 2 - i) % n]).collect();
         }
-        let (lp, lv) = simplify(&pts, &veins, 0.022);
+        // Points on a straight run add nothing.
+        let mut i = 0;
+        while pts.len() > 3 && i < pts.len() {
+            let n = pts.len();
+            let (h, j) = ((i + n - 1) % n, (i + 1) % n);
+            let (a, b) = (
+                (pts[i].0 - pts[h].0, pts[i].1 - pts[h].1),
+                (pts[j].0 - pts[i].0, pts[j].1 - pts[i].1),
+            );
+            let l = a.0.hypot(a.1) * b.0.hypot(b.1);
+            if veins[h] == veins[i]
+                && (a.0 * b.1 - a.1 * b.0).abs() < 1e-3 * l
+                && a.0 * b.0 + a.1 * b.1 > 0.0
+            {
+                pts.remove(i);
+                veins.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        let (lp, lv) = simplify(&pts, &veins, 0.03);
         Prof {
             full: finish(&pts, &veins, true),
             lod: finish(&lp, &lv, false),
             cap: pts,
             cap_lod: lp,
         }
+    }
+    /// Leave out what faces backwards (inside the wall it lies on).
+    fn open_back(mut self) -> Prof {
+        for l in [&mut self.full, &mut self.lod] {
+            let n = l.len();
+            for i in 0..n {
+                if l[i].p.1 < 0.0 && l[(i + 1) % n].p.1 < 0.0 {
+                    l[i].brk = true;
+                }
+            }
+        }
+        self
     }
     /// A plain polygon.
     pub fn poly(pts: &[P2]) -> Prof {
@@ -299,9 +331,8 @@ pub fn rib(half: f32, deep: f32) -> Prof {
         .to(half * 0.2, deep + 0.006)
         .to(half * 0.2, deep - 0.02)
         .vein(false)
-        .arc(c, r, 68.0, -38.0, 6)
+        .arc(c, r, 68.0, -38.0, 4)
         .to(half * 0.52, c.1 - r * 0.9)
-        .to(half * 0.60, c.1 - r * 1.25)
         .to(half * 0.86, c.1 - r * 1.62)
         .to(half, c.1 - r * 1.66)
         .to(half, -0.10)
@@ -311,14 +342,22 @@ pub fn rib(half: f32, deep: f32) -> Prof {
 /// One roll-and-fillet corner of a stepped order at (`a`, `b`): comes along +b, leaves along −a.
 fn order_corner(p: Pen, a: f32, b: f32, r: f32) -> Pen {
     let c = (a - r, b - r);
+    if r < 0.035 {
+        return p
+            .to(a, b - 2.7 * r)
+            .to(a - 0.6 * r, b - 2.1 * r)
+            .arc(c, r, -25.0, 32.0, 1)
+            .fillet(c, r, 45.0, 13.0, r * 0.22, 1.0)
+            .arc(c, r, 115.0, 115.0, 1)
+            .to(a - 2.1 * r, b - 0.6 * r)
+            .to(a - 2.7 * r, b);
+    }
     p.to(a, b - 3.2 * r)
-        .to(a - 0.55 * r, b - 2.75 * r)
-        .to(a - 0.62 * r, b - 2.0 * r)
-        .arc(c, r, -32.0, 34.0, 3)
+        .to(a - 0.6 * r, b - 2.4 * r)
+        .arc(c, r, -32.0, 34.0, 2)
         .fillet(c, r, 45.0, 11.0, r * 0.22, 1.0)
-        .arc(c, r, 56.0, 122.0, 3)
-        .to(a - 2.0 * r, b - 0.62 * r)
-        .to(a - 2.75 * r, b - 0.55 * r)
+        .arc(c, r, 56.0, 122.0, 2)
+        .to(a - 2.4 * r, b - 0.6 * r)
         .to(a - 3.2 * r, b)
 }
 
@@ -365,21 +404,44 @@ pub fn reveal(steps: &[(f32, f32)], r: f32, back: f32) -> Prof {
 
 /// A tracery bar: a = across, b = through (±`d`), a light ridge on both faces.
 pub fn bar(w: f32, d: f32) -> Prof {
-    let e = w * 0.24;
+    let e = w * 0.26;
     Pen::new(0.0, d)
         .vein(true)
         .to(e, d)
         .vein(false)
         .to(e, d * 0.8)
-        .to(w * 0.62, d * 0.52)
         .to(w, d * 0.36)
         .to(w, -d * 0.36)
-        .to(w * 0.62, -d * 0.52)
         .to(e, -d * 0.8)
         .vein(true)
         .to(e, -d)
         .to(0.0, -d)
         .mirrored()
+}
+
+/// The front of a bar that lies on a wall.
+pub fn half_bar(w: f32, d: f32) -> Prof {
+    let e = w * 0.26;
+    Pen::new(0.0, d)
+        .vein(true)
+        .to(e, d)
+        .vein(false)
+        .to(e, d * 0.8)
+        .to(w, d * 0.36)
+        .to(w, -0.01)
+        .mirrored()
+        .open_back()
+}
+
+/// A thin cusp: a light ridge with two chamfers on each face (or only the front).
+pub fn blade(w: f32, d: f32, half: bool) -> Prof {
+    let e = w * 0.35;
+    let p = Pen::new(0.0, d).vein(true).to(e, d).vein(false).to(w, 0.0);
+    if half {
+        p.to(w, -0.01).mirrored().open_back()
+    } else {
+        p.to(e, -d).vein(true).to(0.0, -d).mirrored()
+    }
 }
 
 /// A string course: a = out of the wall, b = up, `h` high and `d` deep.
@@ -509,6 +571,12 @@ pub struct Shaft {
 
 /// Outline of a pier plan, anticlockwise.
 pub fn cluster(core: f32, shafts: &[Shaft], lod: bool) -> (Vec<ProfPt>, Vec<P2>) {
+    cluster_with(core, shafts, if lod { 75.0 } else { 28.0 }, lod)
+}
+
+/// The same with arcs in steps of `per` degrees; `plain` leaves the fillets out.
+pub fn cluster_with(core: f32, shafts: &[Shaft], per: f32, plain: bool) -> (Vec<ProfPt>, Vec<P2>) {
+    let lod = plain;
     let mut pen = Pen::default();
     let mut sh = shafts.to_vec();
     sh.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -562,7 +630,7 @@ pub fn cluster(core: f32, shafts: &[Shaft], lod: bool) -> (Vec<ProfPt>, Vec<P2>)
                 }
             }
         }
-        let per = if lod { 45.0 } else { 24.0 };
+
         let half = if s.lit { 9.0 } else { 0.0 };
         let run = |pen: &mut Pen, from: f32, to: f32| {
             let k = (((to - from) / per).ceil() as usize).max(1);

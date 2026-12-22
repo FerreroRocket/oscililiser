@@ -42,10 +42,8 @@ pub fn build(c: &mut Church) {
     };
     let e = h - 0.10;
     let border = [(-e, -e), (e, -e), (e, e), (-e, e)];
-    let done = |m: &mut Mesh| {
-        let k = super::mesh::Mesh::default().mark();
-        m.flow(k, |p| p.2);
-    };
+    let start = Mesh::default().mark();
+    let done = |m: &mut Mesh| m.flow(start, |p| p.2);
     let star = c.part("floor star", |m| {
         body(m);
         strip(m, &border, true, 0.035);
@@ -105,7 +103,7 @@ pub fn build(c: &mut Church) {
             let x = (i as f32 + 0.5) * S;
             let ax = x.abs();
             let inside = if j < 0 {
-                ax < 14.0
+                ax < 2.0
             } else if z > plan::CROSSING_Z0 {
                 ax < 18.0
             } else if z > plan::CROSSING_Z1 - S {

@@ -64,6 +64,8 @@ impl Pt {
 pub struct Mesh {
     /// Building the simplified version.
     pub lod: bool,
+    /// Bars are drawn as reliefs: their backs are inside a wall.
+    pub relief: bool,
     pub verts: Vec<Vert>,
     pub idx: Vec<u32>,
     pub segs: Vec<Seg>,
@@ -119,6 +121,12 @@ impl Mesh {
             );
             (s.a, s.b, s.flow_a, s.flow_b) = (a.arr(), b.arr(), a.1, b.1);
         }
+    }
+    /// Draw tracery that lies on a wall.
+    pub fn on_wall(&mut self, f: impl FnOnce(&mut Mesh)) {
+        let old = std::mem::replace(&mut self.relief, true);
+        f(self);
+        self.relief = old;
     }
     /// Build with another material.
     pub fn with(&mut self, mat: u8, f: impl FnOnce(&mut Mesh)) {
@@ -203,6 +211,32 @@ impl Mesh {
 
     /// Sweep a closed profile along `path`; `ring` joins the end to the start, otherwise both ends are capped.
     pub fn sweep(&mut self, prof: &Prof, path: &[Pt], ring: bool) {
+        self.sweep_open(prof, path, ring);
+        if ring {
+            return;
+        }
+        let n = path.len();
+        let cap = if self.lod { &prof.cap_lod } else { &prof.cap };
+        for (e, o) in [(0, 1), (n - 1, n - 2)] {
+            let q = path[e];
+            let mut out = q.side.cross(q.up).unit();
+            if out.dot(q.p - path[o].p) < 0.0 {
+                out = -out;
+            }
+            let pts: Vec<V> = cap
+                .iter()
+                .map(|c| q.p + q.side * c.0 + q.up * c.1)
+                .collect();
+            let at = self.verts.len();
+            self.face(&pts, out);
+            for x in &mut self.verts[at..] {
+                x.flow = q.flow;
+                x.ao = 0.6;
+            }
+        }
+    }
+    /// The same without caps, for bars whose ends run into other stone.
+    pub fn sweep_open(&mut self, prof: &Prof, path: &[Pt], ring: bool) {
         let thin;
         let path = if self.lod {
             thin = thin_path(path, 0.02);
@@ -210,11 +244,7 @@ impl Mesh {
         } else {
             path
         };
-        let (pp, cap) = if self.lod {
-            (&prof.lod, &prof.cap_lod)
-        } else {
-            (&prof.full, &prof.cap)
-        };
+        let pp = if self.lod { &prof.lod } else { &prof.full };
         let first = self.verts.len() as u32;
         let k = pp.len() as u32;
         for q in path {
@@ -240,25 +270,6 @@ impl Mesh {
                 if !pp[j as usize].brk {
                     let l = (j + 1) % k;
                     self.quad(a + j, b + j, b + l, a + l);
-                }
-            }
-        }
-        if !ring {
-            for (e, o) in [(0, 1), (n - 1, n - 2)] {
-                let q = path[e];
-                let mut out = q.side.cross(q.up).unit();
-                if out.dot(q.p - path[o].p) < 0.0 {
-                    out = -out;
-                }
-                let pts: Vec<V> = cap
-                    .iter()
-                    .map(|c| q.p + q.side * c.0 + q.up * c.1)
-                    .collect();
-                let at = self.verts.len();
-                self.face(&pts, out);
-                for x in &mut self.verts[at..] {
-                    x.flow = q.flow;
-                    x.ao = 0.6;
                 }
             }
         }
@@ -305,9 +316,40 @@ impl Mesh {
 
     /// Sweep a vertical profile (a = outwards, b = up) round a plan outline (x, z). Closed top and bottom.
     pub fn loft(&mut self, plan: &(Vec<ProfPt>, Vec<(f32, f32)>), rows: &[(f32, f32)]) {
+        self.loft_with(plan, rows, false);
+    }
+    /// `open` leaves out the top and bottom, for parts that run on into others of the same stone.
+    pub fn loft_with(
+        &mut self,
+        plan: &(Vec<ProfPt>, Vec<(f32, f32)>),
+        rows: &[(f32, f32)],
+        open: bool,
+    ) {
         // rows: (outwards, height), from the bottom up.
+        let thin;
+        let rows = if self.lod {
+            thin = thin_rows(rows, 0.035);
+            &thin[..]
+        } else {
+            rows
+        };
         let m = self.mark();
         let k = plan.0.len();
+        // Creases must move as one: along the mean of their two normals.
+        let mean: Vec<V> = (0..k)
+            .map(|i| {
+                let q = plan.0[i];
+                let mut s = (q.n.0, q.n.1);
+                for j in [(i + 1) % k, (i + k - 1) % k] {
+                    let o = plan.0[j];
+                    if (o.p.0 - q.p.0).hypot(o.p.1 - q.p.1) < 1e-4 {
+                        s = (s.0 + o.n.0, s.1 + o.n.1);
+                    }
+                }
+                let u = v(s.0, 0.0, s.1).unit();
+                u * (1.0 / (u.0 * q.n.0 + u.2 * q.n.1).max(0.6))
+            })
+            .collect();
         for w in rows.windows(2) {
             let (a, b) = (w[0], w[1]);
             let (dx, dy) = (b.0 - a.0, b.1 - a.1);
@@ -328,10 +370,10 @@ impl Mesh {
             let ends = [(a, sharp(0)), (b, sharp(1))];
             let first = self.verts.len() as u32;
             for ((off, y), e) in ends {
-                for q in &plan.0 {
+                for (q, dir) in plan.0.iter().zip(&mean) {
                     let on = v(q.n.0, 0.0, q.n.1);
                     let i = self.push(
-                        v(q.p.0, y, q.p.1) + on * off,
+                        v(q.p.0, y, q.p.1) + *dir * off,
                         (on * (dy / l) - Y * (dx / l)).unit(),
                     );
                     let x = &mut self.verts[i as usize];
@@ -348,19 +390,23 @@ impl Mesh {
                 }
             }
         }
-        for (r, n) in [(rows[0], -Y), (rows[rows.len() - 1], Y)] {
-            let c = self.push(v(0.0, r.1, 0.0), n);
-            let ring: Vec<u32> = plan
-                .1
-                .iter()
-                .map(|p| {
-                    let l = p.0.hypot(p.1).max(1e-6);
-                    let s = (l + r.0.min(0.05)) / l;
-                    self.push(v(p.0 * s, r.1, p.1 * s), n)
-                })
-                .collect();
-            for i in 0..ring.len() {
-                self.tri(c, ring[i], ring[(i + 1) % ring.len()]);
+        if !open {
+            for (r, n) in [(rows[0], -Y), (rows[rows.len() - 1], Y)] {
+                let every = if plan.1.len() > 60 { 2 } else { 1 };
+                let c = self.push(v(0.0, r.1, 0.0), n);
+                let ring: Vec<u32> = plan
+                    .1
+                    .iter()
+                    .step_by(every)
+                    .map(|p| {
+                        let l = p.0.hypot(p.1).max(1e-6);
+                        let s = (l + r.0.min(0.05)) / l;
+                        self.push(v(p.0 * s, r.1, p.1 * s), n)
+                    })
+                    .collect();
+                for i in 0..ring.len() {
+                    self.tri(c, ring[i], ring[(i + 1) % ring.len()]);
+                }
             }
         }
         self.flow(m, |p| p.1);
@@ -387,7 +433,7 @@ impl Mesh {
         let flip = |f: &dyn Fn(f32, f32) -> V, a: f32, b: f32, swap: bool| {
             if swap { f(b, a) } else { f(a, b) }
         };
-        let base = |l: &[f32], swap: bool| {
+        let base = |l: &[f32], swap: bool| -> Vec<f32> {
             if self.lod {
                 thin_lines(l, &|a, b| flip(front, a, b, swap))
             } else {
@@ -406,15 +452,9 @@ impl Mesh {
                     o.push((x - e, true, 1.0));
                     if full {
                         o.push((x + ch / len, false, 1.0));
-                        if len > 0.3 {
-                            o.push((x + (ch + 0.04) / len, false, 0.0));
-                        }
                     }
                 } else if z {
                     if full {
-                        if len > 0.3 {
-                            o.push((x - (ch + 0.04) / len, false, 0.0));
-                        }
                         o.push((x - ch / len, false, 1.0));
                     }
                     o.push((x + e, true, 1.0));
@@ -457,7 +497,6 @@ impl Mesh {
                     let (a, b) = (gu[i], gv[j]);
                     let k = self.push(at(i, j), nrm(front, back, a.0, b.0));
                     let x = &mut self.verts[k as usize];
-                    x.edge = a.2.max(b.2);
                     x.uv = (a.0, b.0);
                 }
             }
@@ -486,7 +525,7 @@ impl Mesh {
                     n = -n;
                 }
                 let k = p.map(|p| self.push(p, n));
-                for (q, e) in k.iter().zip([0.4, 0.4, 1.0, 1.0]) {
+                for (q, e) in k.iter().zip([0.5, 0.5, 1.0, 1.0]) {
                     self.verts[*q as usize].edge = e;
                 }
                 for (q, (i, j)) in k.iter().zip(g) {
@@ -565,17 +604,17 @@ impl Mesh {
             }
             self.quad(k[0], k[1], k[2], k[3]);
         }
-        // Back.
-        let (cu, cv) = (lines(&bu, lu), lines(&bv, lv));
-        let pick = |l: &[(f32, bool, f32)]| -> Vec<f32> {
+        // Back: only as fine as its curve needs.
+        let ends = |l: &[f32], len: f32| {
+            let e = if ch > 0.0 { 0.004 / len } else { 0.0 };
+            let mut l = l.to_vec();
             let n = l.len();
-            l.iter()
-                .enumerate()
-                .filter(|(i, x)| x.1 || !full || (*i > 2 && *i + 3 < n && x.2 == 0.0))
-                .map(|(_, x)| x.0)
-                .collect()
+            l[0] -= e;
+            l[n - 1] += e;
+            l
         };
-        let (cu, cv) = (pick(&cu), pick(&cv));
+        let cu = ends(&thin_lines(&bu, &|a, b| back(a, b)), lu);
+        let cv = ends(&thin_lines(&bv, &|a, b| back(b, a)), lv);
         let first = self.verts.len() as u32;
         for &a in &cu {
             for &b in &cv {
@@ -591,6 +630,32 @@ impl Mesh {
             }
         }
         self.flow(m, |p| p.1);
+    }
+
+    /// A single-sided curved sheet, facing `n`.
+    pub fn sheet(&mut self, us: &[f32], vs: &[f32], f: &dyn Fn(f32, f32) -> V, n: V) {
+        let first = self.verts.len() as u32;
+        let e = 0.02;
+        for &a in us {
+            for &b in vs {
+                let (x, y) = (a.clamp(e, 1.0 - e), b.clamp(e, 1.0 - e));
+                let mut q = (f(x + e, y) - f(x - e, y))
+                    .cross(f(x, y + e) - f(x, y - e))
+                    .unit();
+                if q.dot(n) < 0.0 {
+                    q = -q;
+                }
+                let k = self.push(f(a, b), q);
+                self.verts[k as usize].edge = f32::from(u8::from(a <= 0.0 || a >= 1.0));
+            }
+        }
+        let w = vs.len() as u32;
+        for i in 0..us.len() as u32 - 1 {
+            for j in 0..w - 1 {
+                let a = first + i * w + j;
+                self.quad(a, a + w, a + w + 1, a + 1);
+            }
+        }
     }
 
     /// A flat stone between two frames of an axis-aligned box: `lo`..`hi`, its face towards `n` (an axis).
@@ -698,6 +763,7 @@ impl Mesh {
 
     /// A tapering limb through (centre, radius) points, `n`-sided.
     pub fn limb(&mut self, pts: &[(V, f32)], n: usize) {
+        let n = if self.lod { n.min(4) } else { n };
         let k = pts.len();
         let mut x = V::default();
         let rows: Vec<Vec<V>> = (0..k)
@@ -764,6 +830,25 @@ fn thin_path(path: &[Pt], tol: f32) -> Vec<Pt> {
     out
 }
 
+/// Fewer steps of a moulding, within `tol`.
+fn thin_rows(r: &[(f32, f32)], tol: f32) -> Vec<(f32, f32)> {
+    let mut out = vec![r[0]];
+    let mut a = 0;
+    while a + 1 < r.len() {
+        let mut b = r.len() - 1;
+        while b > a + 1 {
+            let t = |k: usize| (r[k].1 - r[a].1) / (r[b].1 - r[a].1).max(1e-6);
+            if (a + 1..b).all(|k| (r[a].0 + (r[b].0 - r[a].0) * t(k) - r[k].0).abs() < tol) {
+                break;
+            }
+            b -= 1;
+        }
+        out.push(r[b]);
+        a = b;
+    }
+    out
+}
+
 /// Grid lines a flat enough surface doesn't need.
 fn thin_lines(l: &[f32], at: &dyn Fn(f32, f32) -> V) -> Vec<f32> {
     let mut out = vec![l[0]];
@@ -775,7 +860,7 @@ fn thin_lines(l: &[f32], at: &dyn Fn(f32, f32) -> V) -> Vec<f32> {
                 let t = (l[k] - l[a]) / (l[b] - l[a]);
                 [0.0, 0.5, 1.0]
                     .iter()
-                    .all(|&w| (at(l[k], w) - at(l[a], w).lerp(at(l[b], w), t)).len() < 0.025)
+                    .all(|&w| (at(l[k], w) - at(l[a], w).lerp(at(l[b], w), t)).len() < 0.035)
             });
             if ok {
                 break;

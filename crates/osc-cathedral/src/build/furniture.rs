@@ -111,6 +111,7 @@ pub fn build(c: &mut Church) {
                     0.015,
                 );
                 m.ball(v(x, 1.10, 0.42), v(0.055, 0.08, 0.055), 8);
+                m.relief = true;
                 for g in [-1.0, 1.0] {
                     let q =
                         Plane::new(v(x + 0.045 * g, 0.0, 0.0), v(0.0, 0.0, 1.0), v(g, 0.0, 0.0));

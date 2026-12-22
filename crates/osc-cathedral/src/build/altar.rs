@@ -125,6 +125,7 @@ pub fn build(c: &mut Church) {
             }
         }
         // Roundels in the spandrels.
+        m.relief = true;
         for g in [-1.0, 1.0] {
             for f in [1.0, -1.0] {
                 let q = Plane {
@@ -287,6 +288,7 @@ fn altar_table(c: &mut Church, mid: Frame) {
             );
         });
         let q = Plane::new(v(0.0, 0.0, 0.45), v(1.0, 0.0, 0.0), n);
+        m.relief = true;
         m.with(material::GOLD, |m| {
             for i in 0..5 {
                 let x = (i as f32 - 2.0) * 0.44;
