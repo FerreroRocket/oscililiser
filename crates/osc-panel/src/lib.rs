@@ -11,6 +11,9 @@
 //! Oscilliscape), rig layout with a top-down schematic, look sliders (movement, energy, fog, edge-mode
 //! intensity; `[show.scape]` for Oscilliscape) and stage quality ([`show`]).
 //!
+//! **Cathedral tab** (Phase 16): start / stop the walk-in church, its `[cathedral]` settings, and a floor
+//! plan to colour each alcove lamp ([`cathedral`]).
+//!
 //! **Colours tab** (Phase 13): custom colour presets: per-element colours, an oscilloscope gradient,
 //! colour cycling and sound-colour rules ([`presets`] holds the logic, [`colours`] the UI).
 //!
@@ -30,6 +33,7 @@ mod about;
 mod advanced;
 pub mod app;
 pub mod backend;
+pub mod cathedral;
 pub mod colours;
 mod gpu;
 #[doc(hidden)]

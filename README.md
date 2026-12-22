@@ -11,6 +11,23 @@ while you work.
 Status: early development. See [`docs/PLAN.md`](docs/PLAN.md) for the full plan and [`docs/history/SPIKES.md`](docs/history/SPIKES.md)
 for Phase 0 feasibility results.
 
+## The Cathedral
+
+A second app in the same program: a giant Gothic church you walk around in, which plays the music. Every alcove has
+its own lamp (any colour), light runs through the veins of the stone, and on drops the walls can fall or burst apart to
+show vast worlds outside. Start it from the control panel's **Cathedral** tab, or with `oscililiser.exe --cathedral`
+(it and the visualiser take turns). Left alone for a while, the camera tours by itself.
+
+| Keys | |
+|---|---|
+| click · Esc | look with the mouse · release it (again: quit) |
+| WASD / arrows · Space · Ctrl or C · Shift | walk · jump or up · down (flying) · run |
+| V · T | walk / fly · tour on / off |
+| 1–6 | hold a world: night, nebula, koi, aurora, undercity, armada (again: let go) |
+| B · N · L | building whole / broken / auto · neon skeleton on / off / auto · strobe on / off |
+| F11 or F · F1 · H | fullscreen · control panel · print the keys |
+| [ ] · I | sync-out delay · debug line |
+
 > **Photosensitivity warning:** this project produces flashing images. All strobes are rate-limited
 > (default ≤3 flashes/second) and can be turned off entirely.
 

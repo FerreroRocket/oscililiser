@@ -3,6 +3,11 @@ oscililiser - real-time audio visualiser (analog oscilloscope x 90s rave show)
 Run oscililiser.exe. It opens the control panel; press START to launch the
 visualiser. While the visualiser is running, press F1 to bring the panel back.
 
+THE CATHEDRAL: a church you can walk around in, that plays the music. Open the
+panel's Cathedral tab and press ENTER THE CATHEDRAL (it stops the visualiser).
+Click to look with the mouse, Esc to release it (again to quit), WASD to walk,
+H prints all the keys. Alcove lamp colours are set on the same tab.
+
 Settings are saved to %APPDATA%\oscililiser\settings.toml (only what you change).
 
 PHOTOSENSITIVITY WARNING: this program produces flashing light. Flash limits are
@@ -15,6 +20,7 @@ pick your real speakers. See docs/SYNC_OUT.md in the repository.
 
 Command line (from a terminal):
   oscililiser.exe --list-devices
+  oscililiser.exe --cathedral [--fullscreen | --windowed]
   oscililiser.exe --edge | --fullscreen | --windowed | --sync-out --output "Speakers"
 
 Source and issues: https://github.com/FerreroRocket/oscililiser

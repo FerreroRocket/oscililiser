@@ -29,6 +29,8 @@
 //! (`osc_settings`, `--settings <file>` for another one); the visualiser watches it and applies changes
 //! live (`reload.rs`), printing which keys need a restart. The old flags (`--edge`, `--sync-out`, …) run
 //! the visualiser directly, overriding the settings for that run.
+//! Phase 16: `--cathedral` runs the second app, a walk-in church (`cathedral.rs`), on the same plumbing.
+//!
 //! Not yet: tray icon, global hotkeys, device-change handling.
 
 // Release builds on Windows are GUI-subsystem: launching from Explorer opens no console window. From a
@@ -54,6 +56,7 @@ macro_rules! errln {
     }};
 }
 
+mod cathedral;
 #[cfg(windows)]
 mod edge;
 mod host;
@@ -503,11 +506,12 @@ struct Gpu {
     last_draw: Instant,
 }
 
-/// Analysis output → Director, one frame at a time. Shared by the window and the edge overlay.
-pub(crate) struct Live {
-    pub director: Director,
+/// The analysis side as a frame loop sees it: the latest snapshot, the new events, the frame's stream
+/// time and the live settings. Shared by the visualiser (window and edge overlay) and the Cathedral.
+pub(crate) struct Feed {
     snaps: triple_buffer::Output<Snapshot>,
     events_in: rtrb::Consumer<Event>,
+    /// Events since the last [`Feed::tick`].
     events: Vec<Event>,
     last_frame: Instant,
     last_time: f64,
@@ -520,10 +524,139 @@ pub(crate) struct Live {
     settings: Option<mpsc::Receiver<Config>>,
     /// Rebuild the analyser with a new config.
     reconfigure: mpsc::Sender<Config>,
-    /// Phase 15: whether the analysis thread should split voices (the Oscilliscape style).
-    voices_wanted: Arc<AtomicBool>,
     /// Restart-only keys whose saved value differs from the running one (printed once per change).
     pending_restart: Vec<String>,
+}
+
+/// Phase 11: a settings change [`Feed::reload`] has taken in.
+struct Reloaded {
+    /// The config now in effect.
+    config: Config,
+    /// What differs from before.
+    changed: Vec<&'static osc_settings::Setting>,
+    /// The analyser was rebuilt.
+    analysis: bool,
+}
+
+impl Reloaded {
+    fn has(&self, path: &str) -> bool {
+        self.changed.iter().any(|s| s.path == path)
+    }
+
+    fn print(&self) {
+        let names: Vec<&str> = self.changed.iter().map(|s| s.path.as_str()).collect();
+        outln!(
+            "settings: applied {}{}",
+            names.join(", "),
+            if self.analysis {
+                " (analysis restarted: tempo and sections relearn for a few seconds)"
+            } else {
+                ""
+            }
+        );
+    }
+}
+
+impl Feed {
+    fn new(
+        config: &Config,
+        snaps: triple_buffer::Output<Snapshot>,
+        events_in: rtrb::Consumer<Event>,
+        sync: Option<sync::SyncCtl>,
+        settings: Option<mpsc::Receiver<Config>>,
+        reconfigure: mpsc::Sender<Config>,
+    ) -> Feed {
+        Feed {
+            latency_offset_s: f64::from(config.audio.latency_offset_ms) / 1000.0,
+            snaps,
+            events_in,
+            events: Vec::with_capacity(256),
+            last_frame: Instant::now(),
+            last_time: 0.0,
+            sync,
+            config: config.clone(),
+            settings,
+            reconfigure,
+            pending_restart: Vec::new(),
+        }
+    }
+
+    /// Take in a saved settings change, if there is one: report what needs a restart, apply the shared
+    /// parts (latency, sync delay, analyser) and hand the rest to the caller.
+    fn reload(&mut self) -> Option<Reloaded> {
+        let saved = self.settings.as_ref()?.try_iter().last()?;
+        let new = reload::effective(&self.config, &saved);
+        let changed = osc_settings::changed(&self.config, &new);
+        let restart: Vec<String> = osc_settings::changed(&new, &saved)
+            .iter()
+            .map(|s| s.path.clone())
+            .collect();
+        if restart != self.pending_restart {
+            if !restart.is_empty() {
+                outln!(
+                    "settings: restart needed for {} (Restart in the panel)",
+                    restart.join(", ")
+                );
+            }
+            self.pending_restart = restart;
+        }
+        if changed.is_empty() {
+            return None;
+        }
+        let analysis = reload::analysis_changed(&changed);
+        let r = Reloaded {
+            config: new.clone(),
+            changed,
+            analysis,
+        };
+        if r.has("audio.latency_offset_ms") {
+            self.latency_offset_s = f64::from(new.audio.latency_offset_ms) / 1000.0;
+        }
+        if r.has("audio.sync_out.delay_ms")
+            && let Some(ctl) = &self.sync
+        {
+            ctl.handle
+                .set_delay_s(f64::from(new.audio.sync_out.delay_ms.clamp(20.0, 1000.0)) / 1000.0);
+            ctl.print();
+        }
+        if analysis {
+            let _ = self.reconfigure.send(new.clone());
+        }
+        self.config = new;
+        Some(r)
+    }
+
+    /// Start a frame: collect the new events and return (stream time of this frame, seconds since the
+    /// last one). Never waits.
+    fn tick(&mut self) -> (f64, f32) {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.25);
+        self.last_frame = now;
+        self.events.clear();
+        while let Ok(e) = self.events_in.pop() {
+            self.events.push(e);
+        }
+        let snap = self.snaps.read();
+        // Stream time of this frame: the latest analysed time, moved on by the wall time since it was
+        // published (at most 0.25 s, so a stalled analysis doesn't run away), minus the latency offset.
+        let ahead = snap.at.elapsed().as_secs_f64().min(0.25);
+        let time = (snap.state.time + ahead - self.latency_offset_s).max(self.last_time);
+        self.last_time = time;
+        (time, dt)
+    }
+
+    /// The latest analyser state (debug readout).
+    pub fn state(&mut self) -> MusicState {
+        self.snaps.read().state
+    }
+}
+
+/// Analysis output → Director, one frame at a time. Shared by the window and the edge overlay.
+pub(crate) struct Live {
+    pub director: Director,
+    pub feed: Feed,
+    /// Phase 15: whether the analysis thread should split voices (the Oscilliscape style).
+    voices_wanted: Arc<AtomicBool>,
     /// Phase 14D: `show.quality` / `render.stage` changed; the renderer picks it up (`take_stage_update`).
     stage_update: bool,
     /// The Twinkly tree, if `tree.enabled`.
@@ -568,110 +701,54 @@ fn wants_voices(c: &Config) -> bool {
 impl Live {
     /// This frame's scene and the waveform to draw it with.
     pub fn next(&mut self) -> (osc_core::SceneParams, &Waveform) {
-        if let Some(new) = self.settings.as_ref().and_then(|rx| rx.try_iter().last()) {
-            self.apply(&new);
+        if let Some(r) = self.feed.reload() {
+            self.apply(&r);
         }
-        let now = Instant::now();
-        let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.25);
-        self.last_frame = now;
-        self.events.clear();
-        while let Ok(e) = self.events_in.pop() {
-            self.events.push(e);
-        }
-        let snap = self.snaps.read();
-        // Stream time of this frame: the latest analysed time, moved on by the wall time since it was
-        // published (at most 0.25 s, so a stalled analysis doesn't run away), minus the latency offset.
-        let ahead = snap.at.elapsed().as_secs_f64().min(0.25);
-        let time = (snap.state.time + ahead - self.latency_offset_s).max(self.last_time);
-        self.last_time = time;
+        let (time, dt) = self.feed.tick();
+        let snap = self.feed.snaps.read();
         self.director.set_voices(&snap.voices);
-        let scene = self.director.direct(&snap.state, &self.events, time, dt);
+        let scene = self
+            .director
+            .direct(&snap.state, &self.feed.events, time, dt);
         if let Some(tree) = &mut self.tree {
-            tree.show(&scene, &self.config.tree);
+            tree.show(&scene, &self.feed.config.tree);
         }
         (scene, &snap.wave)
     }
 
-    /// Phase 11: apply a reloaded config live; report what needs a restart.
-    fn apply(&mut self, saved: &Config) {
-        let new = reload::effective(&self.config, saved);
-        let changed = osc_settings::changed(&self.config, &new);
-        let restart: Vec<String> = osc_settings::changed(&new, saved)
-            .iter()
-            .map(|s| s.path.clone())
-            .collect();
-        if restart != self.pending_restart {
-            if !restart.is_empty() {
-                outln!(
-                    "settings: restart needed for {} (Restart in the panel)",
-                    restart.join(", ")
-                );
-            }
-            self.pending_restart = restart;
-        }
-        if changed.is_empty() {
-            return;
-        }
-        let has = |p: &str| changed.iter().any(|s| s.path == p);
+    /// Phase 11: apply a reloaded config to the visualiser's own parts.
+    fn apply(&mut self, r: &Reloaded) {
+        let new = &r.config;
         // Director: director/flash/palettes/render values (the renderer's post, palette and beam values
         // come in the SceneParams) and the edge cap. Flashes stay behind the FlashLimiter.
         // Phase 14D: `show.*` (style, layout, movement, energy, fog, edge_intensity, desk) reach the
         // lighting desk through here too; quality and the stage look go to the renderer.
-        self.director.set_config(&new);
-        if changed
+        self.director.set_config(new);
+        if r.changed
             .iter()
             .any(|s| s.path == "show.quality" || s.path.starts_with("render.stage."))
         {
             self.stage_update = true;
         }
         let mut c = self.director.controls();
-        if has("director.palette") {
+        if r.has("director.palette") {
             c.palette = new.director.palette;
         }
-        if has("flash.strobe_enabled") {
+        if r.has("flash.strobe_enabled") {
             c.strobe_enabled = new.flash.strobe_enabled;
         }
         self.director.set_controls(c);
-        if has("audio.latency_offset_ms") {
-            self.latency_offset_s = f64::from(new.audio.latency_offset_ms) / 1000.0;
-        }
-        if has("audio.sync_out.delay_ms")
-            && let Some(ctl) = &self.sync
-        {
-            ctl.handle
-                .set_delay_s(f64::from(new.audio.sync_out.delay_ms.clamp(20.0, 1000.0)) / 1000.0);
-            ctl.print();
-        }
-        if has("tree.enabled") || has("tree.host") {
+        if r.has("tree.enabled") || r.has("tree.host") {
             self.tree = tree::Tree::start(&new.tree);
         }
         self.voices_wanted
-            .store(wants_voices(&new), Ordering::Relaxed);
-        let analysis = reload::analysis_changed(&changed);
-        if analysis {
-            let _ = self.reconfigure.send(new.clone());
-        }
-        let names: Vec<&str> = changed.iter().map(|s| s.path.as_str()).collect();
-        outln!(
-            "settings: applied {}{}",
-            names.join(", "),
-            if analysis {
-                " (analysis restarted: tempo and sections relearn for a few seconds)"
-            } else {
-                ""
-            }
-        );
-        self.config = new;
+            .store(wants_voices(new), Ordering::Relaxed);
+        r.print();
     }
 
     /// The config in effect, if `show.quality` or `render.stage` changed since the last call.
     pub fn take_stage_update(&mut self) -> Option<&Config> {
-        std::mem::take(&mut self.stage_update).then_some(&self.config)
-    }
-
-    /// The latest analyser state (debug readout).
-    pub fn state(&mut self) -> MusicState {
-        self.snaps.read().state
+        std::mem::take(&mut self.stage_update).then_some(&self.feed.config)
     }
 }
 
@@ -833,22 +910,22 @@ impl App {
             Key::Named(NamedKey::F11) => self.toggle_fullscreen(),
             Key::Named(NamedKey::F1) => host::open_panel(&self.settings),
             Key::Named(NamedKey::ArrowUp) => {
-                self.live.latency_offset_s += 0.010;
+                self.live.feed.latency_offset_s += 0.010;
                 outln!(
                     "latency offset {:+.0} ms",
-                    self.live.latency_offset_s * 1000.0
+                    self.live.feed.latency_offset_s * 1000.0
                 );
             }
             Key::Named(NamedKey::ArrowDown) => {
-                self.live.latency_offset_s -= 0.010;
+                self.live.feed.latency_offset_s -= 0.010;
                 outln!(
                     "latency offset {:+.0} ms",
-                    self.live.latency_offset_s * 1000.0
+                    self.live.feed.latency_offset_s * 1000.0
                 );
             }
             Key::Character(ref s) => match s.to_ascii_lowercase().as_str() {
                 "f" => self.toggle_fullscreen(),
-                "[" | "]" => match &self.live.sync {
+                "[" | "]" => match &self.live.feed.sync {
                     Some(ctl) => ctl.nudge(if s.as_str() == "[" { -10.0 } else { 10.0 }),
                     None => outln!("[ / ] change the audio delay in --sync-out mode only"),
                 },
@@ -861,7 +938,7 @@ impl App {
                     outln!("palette {:?}", c.palette);
                 }
                 "d" => {
-                    let s = &self.live.state();
+                    let s = &self.live.feed.state();
                     outln!(
                         "t {:.1}s  {:.1} BPM (conf {:.2})  section {}  jitter {:.2} flow {:.2} harsh {:.2} tension {:.2}",
                         s.time,
@@ -924,6 +1001,7 @@ impl App {
 #[derive(Default)]
 struct Args {
     visualise: bool,
+    cathedral: bool,
     edge: bool,
     fullscreen: bool,
     windowed: bool,
@@ -971,10 +1049,12 @@ impl Args {
 const USAGE: &str = "\
 usage: osc-app [--settings <file>]                  control panel (starts and configures the visualiser)
        osc-app --visualise [--settings <file>]      the visualiser, as the settings say
+       osc-app --cathedral [--fullscreen | --windowed] [--settings <file>]   the Cathedral (walk-in 3D church)
        osc-app [--edge | --fullscreen | --windowed] [--sync-out [--output <name part>] [--capture <name part>] [--delay <ms>]]
        osc-app --list-devices
   --settings <file> settings file to use (default: %APPDATA%\\oscililiser\\settings.toml)
   --visualise       run the visualiser (display.mode and audio.sync_out.enabled from the settings)
+  --cathedral       run the Cathedral (also takes --fullscreen/--windowed and the sync-out flags)
   --edge            frame-band overlay around the screen (Windows)
   --fullscreen      borderless fullscreen on display.monitor
   --windowed        a window
@@ -1004,6 +1084,7 @@ fn parse_args() -> Result<Args> {
         };
         match key.as_str() {
             "--visualise" | "--visualize" => a.visualise = true,
+            "--cathedral" => a.cathedral = true,
             "--edge" => a.edge = true,
             "--fullscreen" => a.fullscreen = true,
             "--windowed" => a.windowed = true,
@@ -1038,6 +1119,36 @@ fn open_store(args: &Args) -> Result<osc_settings::Store> {
     .map_err(|e| anyhow::anyhow!("settings: {e}"))
 }
 
+/// Printed at start-up by anything that flashes; `how` says how to turn the strobe off.
+fn photosensitivity_warning(config: &Config, what: &str, how: &str) {
+    if !config.flash.strobe_enabled {
+        return;
+    }
+    let rate = if config.flash.limit_rate {
+        format!(
+            "at most {} flashes per second",
+            config.flash.max_per_second.floor()
+        )
+    } else {
+        "flashes-per-second limit OFF".to_string()
+    };
+    outln!("\n  ⚠  PHOTOSENSITIVITY WARNING: this {what} flashes ({rate}).\n     {how}\n");
+    if !(config.flash.limit_brightness && config.flash.limit_rate) {
+        outln!(
+            "  ⚠  FLASH LIMIT OFF (not recommended): flashes can trigger seizures in people with \
+             photosensitive epilepsy.\n"
+        );
+    }
+}
+
+/// Printed when sync-out stops.
+fn sync_farewell() {
+    outln!(
+        "\n  sync-out stopped. Your sound is still routed to the cable: switch Windows' output back \
+         to your speakers\n  (speaker icon in the taskbar, or Settings → System → Sound → Output).\n"
+    );
+}
+
 /// No mode flags: the control panel. One panel at a time; the visualiser it starts outlives it.
 fn run_panel(args: &Args) -> Result<()> {
     let store = open_store(args)?;
@@ -1068,6 +1179,9 @@ fn main() -> Result<()> {
     if args.list_devices {
         return sync::list_devices();
     }
+    if args.cathedral {
+        return cathedral::run(&args);
+    }
     if !args.runs_visualiser() {
         return run_panel(&args);
     }
@@ -1085,26 +1199,11 @@ fn main() -> Result<()> {
         };
     let overrides = args.overrides();
     let config = overrides.apply(store.config());
-    if config.flash.strobe_enabled {
-        let rate = if config.flash.limit_rate {
-            format!(
-                "at most {} flashes per second",
-                config.flash.max_per_second.floor()
-            )
-        } else {
-            "flashes-per-second limit OFF".to_string()
-        };
-        outln!(
-            "\n  ⚠  PHOTOSENSITIVITY WARNING: this visualiser flashes ({rate}).\n     \
-             Press S to turn strobes off, or turn the strobe off in the control panel (F1).\n"
-        );
-        if !(config.flash.limit_brightness && config.flash.limit_rate) {
-            outln!(
-                "  ⚠  FLASH LIMIT OFF (not recommended): flashes can trigger seizures in people with \
-                 photosensitive epilepsy.\n"
-            );
-        }
-    }
+    photosensitivity_warning(
+        &config,
+        "visualiser",
+        "Press S to turn strobes off, or turn the strobe off in the control panel (F1).",
+    );
     let sync_devs = if config.audio.sync_out.enabled {
         sync::choose(&config.audio.sync_out)?
     } else {
@@ -1139,19 +1238,16 @@ fn main() -> Result<()> {
     let sync_running = audio.sync.is_some();
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut live = Live {
-        latency_offset_s: f64::from(config.audio.latency_offset_ms) / 1000.0,
         director: Director::new(&config),
-        snaps: audio.snaps,
-        events_in: audio.events,
-        events: Vec::with_capacity(256),
-        last_frame: Instant::now(),
-        last_time: 0.0,
-        sync: audio.sync,
-        config: config.clone(),
-        settings: settings_rx,
-        reconfigure: reconfigure_tx,
+        feed: Feed::new(
+            &config,
+            audio.snaps,
+            audio.events,
+            audio.sync,
+            settings_rx,
+            reconfigure_tx,
+        ),
         voices_wanted,
-        pending_restart: Vec::new(),
         stage_update: false,
         tree: tree::Tree::start(&config.tree),
     };
@@ -1162,10 +1258,7 @@ fn main() -> Result<()> {
     }
     let farewell = || {
         if sync_running {
-            outln!(
-                "\n  sync-out stopped. Your sound is still routed to the cable: switch Windows' output back \
-                 to your speakers\n  (speaker icon in the taskbar, or Settings → System → Sound → Output).\n"
-            );
+            sync_farewell();
         }
     };
     if config.display.mode == osc_core::config::DisplayMode::Edge {

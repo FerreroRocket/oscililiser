@@ -105,7 +105,7 @@ fn parse_layout(s: &str) -> Result<osc_core::config::RigLayout, String> {
     parse_enum(s, "layout", "minimal | club | arena")
 }
 
-fn parse_quality(s: &str) -> Result<osc_core::config::ShowQuality, String> {
+pub(crate) fn parse_quality(s: &str) -> Result<osc_core::config::ShowQuality, String> {
     parse_enum(s, "quality", "auto | low | medium | high")
 }
 
@@ -295,7 +295,7 @@ fn parse_range(s: &str) -> Result<(f64, f64)> {
     Ok((a, b))
 }
 
-fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
+pub(crate) fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
@@ -311,7 +311,7 @@ fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn ffmpeg_available() -> bool {
+pub(crate) fn ffmpeg_available() -> bool {
     Command::new("ffmpeg")
         .arg("-version")
         .stdout(Stdio::null())
