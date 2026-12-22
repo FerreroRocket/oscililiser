@@ -147,6 +147,16 @@ const ITEMS: &[Item] = &{
             true,
             Solid,
         ),
+        // 3 carriers, then wings of 7.
+        item(
+            5,
+            "ships",
+            Ship,
+            [3 + 49, 3 + 70, 3 + 91],
+            ARMADA,
+            true,
+            Solid,
+        ),
         item(6, "backdrop", Free(3), [1; 3], 63, false, Sky),
         item(6, "moon", Free(6), [1; 3], NIGHT | KOI, false, Glow),
         item(
@@ -178,6 +188,17 @@ const ITEMS: &[Item] = &{
             Glow,
         ),
         item(4, "traffic", Free(6), [1000, 1800, 2600], CITY, true, Glow),
+        item(
+            5,
+            "trails",
+            Free(14 * 6),
+            [2 * 52, 2 * 73, 2 * 94],
+            ARMADA,
+            true,
+            Glow,
+        ),
+        item(5, "lances", Free(10 * 6), [4, 5, 6], ARMADA, true, Glow),
+        item(5, "bursts", Free(6), [3; 3], ARMADA, true, Glow),
     ]
 };
 
