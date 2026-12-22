@@ -45,6 +45,11 @@ const HIGH: Tier = Tier {
 };
 
 impl Tier {
+    /// Its name as in the settings.
+    pub fn name(&self) -> &'static str {
+        ["low", "medium", "high"][self.detail.min(2) as usize]
+    }
+
     /// The tier for a setting; `Auto` looks at the adapter.
     pub fn pick(q: ShowQuality, adapter: &wgpu::AdapterInfo) -> Tier {
         match q {

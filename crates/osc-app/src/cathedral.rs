@@ -682,9 +682,9 @@ impl App {
                     &snap.voices,
                 );
                 let output = [gpu.config.width, gpu.config.height];
-                let quality = format!("{:?}", self.config.cathedral.quality);
+                let quality = renderer.tier().name();
                 self.fps
-                    .frame(frame_s, renderer.internal(), output, &quality);
+                    .frame(frame_s, renderer.internal(), output, quality);
                 if self.fps.shown {
                     gpu.text
                         .draw(&gpu.queue, &mut encoder, &view, output, &self.fps.text);

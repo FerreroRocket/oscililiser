@@ -25,8 +25,8 @@ Think "Light of Creation" (Votivkirche, Vienna) made for Orbital and the Prodigy
 with `shaders/frame.wgsl` (uniform), `[cathedral]` in `config/default.toml`.
 
 ## Budget (RTX 4060 Ti, 1440p, 60 fps or better)
-≤ 2.5 M triangles full, ≤ 0.7 M simplified, ≤ 6000 stones; ≤ 12 ms a frame at High. Resolution scales down by itself to hold
-`cathedral.target_fps`.
+≤ 2.5 M triangles full, ≤ 0.7 M simplified, ≤ 6000 stones; ≤ 12 ms a frame at High. Always the full resolution, unless it may scale to hold
+`cathedral.target_fps` (0 = off, the default).
 
 ## How the show works
 - `osc-cathedral/src/conductor/`: `arc` holds the score of a 32-bar drop (explosion, gathered shapes, neon skeleton, three
@@ -67,7 +67,7 @@ They liked it ("very good") and asked for these:
 
 ## Not checked yet
 - **Frame rate on a real GPU.** Everything here ran on a software renderer. If it is slow: `cathedral.quality`,
-  then `cathedral.target_fps`. Press `I` for a debug line; resolution changes are printed.
+  then `cathedral.target_fps` (off by default: the user found the changing resolution soft and pixelated). Press `I` for a debug line; resolution changes are printed.
 - **Real recordings.** The songs were played from their annotations; only the demo song went through the analysis as audio.
 
 ## Known weak spots

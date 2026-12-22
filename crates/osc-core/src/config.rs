@@ -94,7 +94,7 @@ pub struct CathedralConfig {
     pub alcove_colors: Vec<String>,
     /// Render quality.
     pub quality: ShowQuality,
-    /// Lower the resolution by itself to hold this frame rate. 0 = never.
+    /// Lower the resolution by itself to hold this frame rate. 0 = never: always the window's own.
     pub target_fps: f32,
     /// Start fullscreen.
     pub fullscreen: bool,
@@ -129,7 +129,7 @@ impl Default for CathedralConfig {
             ],
             alcove_colors: Vec::new(),
             quality: ShowQuality::Auto,
-            target_fps: 60.0,
+            target_fps: 0.0,
             fullscreen: false,
             fov_deg: 72.0,
             mouse_sensitivity: 1.0,

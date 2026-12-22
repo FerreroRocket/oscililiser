@@ -768,7 +768,7 @@ const VIEW_SLIDERS: [Slider; 5] = [
     ("MOUSE SPEED", "cathedral.mouse_sensitivity", 0.1, 5.0, 0.1, Unit::Times),
     ("WALK SPEED", "cathedral.walk_speed", 1.0, 12.0, 0.5, Unit::Speed),
     ("TOUR AFTER", "cathedral.tour_after_s", 0.0, 300.0, 5.0, Unit::Seconds),
-    ("TARGET RATE", "cathedral.target_fps", 0.0, 240.0, 10.0, Unit::Fps),
+    ("AUTO-SCALE TO", "cathedral.target_fps", 0.0, 240.0, 10.0, Unit::Fps),
 ];
 
 /// Width of the label and value columns of a slider row.
