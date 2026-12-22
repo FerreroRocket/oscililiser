@@ -397,7 +397,7 @@ pub fn candle(m: &mut Mesh, at: V, h: f32) {
         (0.05, h * 0.45),
         (0.0, h * 0.45),
     ]);
-    m.with(material::GOLD, |m| m.lathe(at, &p, 8, false));
+    m.with(material::GOLD, |m| m.lathe(at, &p, 6, false));
     m.limb(&[(at + Y * (h * 0.44), 0.022), (at + Y * h, 0.02)], 6);
     m.with(material::FLAME, |m| {
         m.ball(at + Y * (h + 0.05), v(0.018, 0.055, 0.018), 6)

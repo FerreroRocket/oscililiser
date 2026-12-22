@@ -97,12 +97,6 @@ impl Mesh {
             x.flow = f(x.uv.0, x.uv.1);
         }
     }
-    /// Everything since `m` lights up as a vein by at least `level`.
-    pub fn veined(&mut self, m: Mark, level: f32) {
-        for x in &mut self.verts[m.0..] {
-            x.vein = x.vein.max(level);
-        }
-    }
     /// Build with `f` in another place: scaled, turned and moved. Flow stays as `f` set it, shifted by the
     /// height for parts that use the default (their height).
     pub fn placed(&mut self, at: Frame, scale: V, f: impl FnOnce(&mut Mesh)) {
@@ -121,12 +115,6 @@ impl Mesh {
             );
             (s.a, s.b, s.flow_a, s.flow_b) = (a.arr(), b.arr(), a.1, b.1);
         }
-    }
-    /// Draw tracery that lies on a wall.
-    pub fn on_wall(&mut self, f: impl FnOnce(&mut Mesh)) {
-        let old = std::mem::replace(&mut self.relief, true);
-        f(self);
-        self.relief = old;
     }
     /// Build with another material.
     pub fn with(&mut self, mat: u8, f: impl FnOnce(&mut Mesh)) {
@@ -328,7 +316,7 @@ impl Mesh {
         // rows: (outwards, height), from the bottom up.
         let thin;
         let rows = if self.lod {
-            thin = thin_rows(rows, 0.035);
+            thin = thin_rows(rows, 0.06);
             &thin[..]
         } else {
             rows
@@ -650,7 +638,10 @@ impl Mesh {
                     q = -q;
                 }
                 let k = self.push(f(a, b), q);
-                self.verts[k as usize].edge = f32::from(u8::from(a <= 0.0 || a >= 1.0));
+                let x = &mut self.verts[k as usize];
+                x.edge = f32::from(u8::from(a <= 0.0 || a >= 1.0));
+                // The midrib carries a little light.
+                x.vein = if a == 0.5 { 0.6 * (1.0 - b) } else { 0.0 };
             }
         }
         let w = vs.len() as u32;
@@ -685,7 +676,9 @@ impl Mesh {
         let near = a + axis * if pos { d.dot(axis) } else { 0.0 };
         let far = a + axis * if pos { 0.0 } else { d.dot(axis) };
         let (lx, ly) = (d.dot(x), d.dot(y));
-        let l = |len: f32| super::math::steps(0.0, 1.0, ((len / grid).round() as usize).max(1));
+        let l = |len: f32| {
+            super::math::steps(0.0, 1.0, ((len / (grid * 1.35)).round() as usize).max(1))
+        };
         self.slab(
             &l(lx),
             &l(ly),

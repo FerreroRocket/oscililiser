@@ -203,7 +203,7 @@ fn room(c: &mut Church) -> Vec<(Id, Option<f32>)> {
                 c.part("chapel rib", |m| {
                     let pl = Plane::new(v(o, 0.0, 0.0), v(0.0, 0.0, 1.0), v(-1.0, 0.0, 0.0));
                     let prof = rib(0.10, 0.22);
-                    let p = arch_path(&pl, arch, sp, (0.0, 1.0), 9, g > 0.0, sp, 1.0);
+                    let p = arch_path(&pl, arch, sp, (0.0, 1.0), 6, g > 0.0, sp, 1.0);
                     m.sweep(&prof, &p, false);
                     m.wire_path(&p, 0.0, 0.22);
                     let j = super::gothic::jamb_path(&pl, g * arch.w, 0.0, sp);

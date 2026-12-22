@@ -30,10 +30,6 @@ impl Plane {
             ..self
         }
     }
-    /// Frame with +X along the plane, +Y up, +Z towards the viewer or away (kept right-handed).
-    pub fn frame(&self, x: f32, y: f32) -> Frame {
-        Frame::axes(Y.cross(self.n), Y, self.n, self.at(x, y))
-    }
 }
 
 /// Stations along half an arch from `s0` to `s1` (0 = springing, 1 = apex); `right` = the +x half. The
@@ -173,7 +169,16 @@ pub fn foils(m: &mut Mesh, pl: &Plane, c: P2, r: f32, n: usize, turn: f32, w: f3
             rf,
             t - a,
             t + a,
-            ((2.0 * a / if r < 0.3 { 58.0 } else { 36.0 }).ceil() as usize).max(3),
+            ((2.0 * a
+                / if r < 0.3 {
+                    58.0
+                } else if r < 0.6 {
+                    48.0
+                } else {
+                    36.0
+                })
+            .ceil() as usize)
+                .max(3),
         );
         cusp(m, pl, &pts, w, d);
     }
@@ -224,7 +229,7 @@ impl Tracery {
                     r,
                     if g > 0.0 { -40.0 } else { 220.0 },
                     if g > 0.0 { 75.0 } else { 105.0 },
-                    6,
+                    4,
                 );
                 let top = a.h * 0.93;
                 pts.push((cx + g * a.w * 0.2, spring + mix(a.h * 0.55, top, 0.62)));
@@ -437,7 +442,7 @@ pub fn leaf(m: &mut Mesh, at: Frame, w: f32, h: f32, curl: f32) {
     );
     m.sheet(
         &[0.0, 0.5, 1.0],
-        &[0.0, 0.7, 1.0],
+        &[0.0, 0.35, 0.7, 1.0],
         &|u, t| f(u, t, w * 0.5 * u * (1.0 - u)),
         -n,
     );
@@ -457,7 +462,10 @@ pub fn crocket(m: &mut Mesh, at: Frame, s: f32) {
             (v(0.0, 0.95, 1.15), 0.32),
             (v(0.0, 0.6, 1.3), 0.12),
         ];
-        m.limb(&p.map(|(p, r)| (at.pt(p * s), r * s)), 4);
+        m.limb(
+            &p.map(|(p, r)| (at.pt(p * s), r * s)),
+            if s < 0.045 { 3 } else { 4 },
+        );
         return;
     }
     let p = [
@@ -691,9 +699,9 @@ pub fn figure(m: &mut Mesh, at: Frame, h: f32, kind: Kind, seed: u32) {
     ];
     // Large figures get deeper drapery.
     let (n, folds) = if h > 1.3 {
-        (42, 3.5 + 0.5 * (seed % 3) as f32)
+        (33, 3.5 + 0.5 * (seed % 3) as f32)
     } else {
-        (22, 2.5)
+        (18, 2.0)
     };
     let turn = hash(seed) * TAU;
     let sway = (hash(seed + 7) - 0.5) * 0.12;
@@ -719,11 +727,11 @@ pub fn figure(m: &mut Mesh, at: Frame, h: f32, kind: Kind, seed: u32) {
                 .collect()
         })
         .collect();
-    m.skin(&body, &|_, _| 0.0);
+    m.skin(&body, &|i, _| if i == 0 { 1.0 } else { 0.0 });
     // A mantle over it: hanging in swags from the shoulders, higher on one side.
     if !m.lod {
         let side = if seed.is_multiple_of(2) { 1.0 } else { -1.0 };
-        let mantle: Vec<Vec<V>> = steps(0.0, 1.0, 7)
+        let mantle: Vec<Vec<V>> = steps(0.0, 1.0, 6)
             .into_iter()
             .map(|r| {
                 (0..n)
@@ -752,13 +760,13 @@ pub fn figure(m: &mut Mesh, at: Frame, h: f32, kind: Kind, seed: u32) {
                     .collect()
             })
             .collect();
-        m.skin(&mantle, &|_, _| 0.0);
+        m.skin(&mantle, &|i, _| if i == 0 { 1.0 } else { 0.0 });
     }
     let hx = sway * 0.5;
     let tilt = if kind == Kind::Praying { 0.05 } else { 0.015 };
-    m.ball(p(hx, 1.67, 0.02 + tilt), v(0.088, 0.118, 0.10) * s, 12);
+    m.ball(p(hx, 1.67, 0.02 + tilt), v(0.088, 0.118, 0.10) * s, 10);
     // Hair or hood.
-    m.ball(p(hx, 1.695, -0.02 + tilt), v(0.108, 0.125, 0.105) * s, 10);
+    m.ball(p(hx, 1.695, -0.02 + tilt), v(0.106, 0.122, 0.105) * s, 8);
     if !m.lod && h > 1.3 {
         // Nose and brow catch the light.
         m.limb(
@@ -780,7 +788,7 @@ pub fn figure(m: &mut Mesh, at: Frame, h: f32, kind: Kind, seed: u32) {
             .iter()
             .map(|&(x, y, z, r)| (p(x, y, z), r * s))
             .collect();
-        m.limb(&q, 8);
+        m.limb(&q, 6);
     };
     let bent = |g: f32, hx: f32, hy: f32, hz: f32| {
         [
@@ -874,8 +882,8 @@ pub fn figure(m: &mut Mesh, at: Frame, h: f32, kind: Kind, seed: u32) {
             at.rot(v(0.0, 0.0, 1.0)),
         );
         let c = (0.0, 1.69 * s);
-        let path = flat_path(&pl, &ring(c, 0.18 * s, 18), true);
-        m.sweep(&bar(0.02 * s, 0.018 * s), &path, true);
+        let path = flat_path(&pl, &ring(c, 0.18 * s, 14), true);
+        m.sweep(&blade(0.022 * s, 0.018 * s, false), &path, true);
         m.wire_path(&path, 0.0, 0.0);
     });
     // Neon: silhouette, hem, belt.
@@ -965,11 +973,11 @@ pub fn canopy(m: &mut Mesh, at: Frame, r: f32, h: f32) {
         for i in 0..6 {
             let a = TAU * (i as f32 + 0.5) / 6.0;
             let d = v(a.cos(), 0.0, a.sin());
-            for k in 0..5 {
+            for k in 0..4 {
                 if m.lod {
                     break;
                 }
-                let t = (k as f32 + 0.3) / 5.0;
+                let t = (k as f32 + 0.3) / 4.0;
                 let c = Y * (top + h * (0.3 + 0.6 * t)) + d * (r * 0.5 * (1.0 - t));
                 crocket(m, Frame::facing(d, c), r * 0.13);
             }

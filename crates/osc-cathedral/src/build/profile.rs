@@ -124,6 +124,10 @@ fn area(p: &[P2]) -> f32 {
 
 impl Prof {
     pub fn closed(pts: &[P2], veins: &[bool]) -> Prof {
+        Prof::creased(pts, veins, 0.8)
+    }
+    /// Turns with a cosine below `crease` are sharp.
+    fn creased(pts: &[P2], veins: &[bool], crease: f32) -> Prof {
         let mut pts = pts.to_vec();
         let mut veins = veins.to_vec();
         if area(&pts) < 0.0 {
@@ -154,8 +158,8 @@ impl Prof {
         }
         let (lp, lv) = simplify(&pts, &veins, 0.03);
         Prof {
-            full: finish(&pts, &veins, true),
-            lod: finish(&lp, &lv, false),
+            full: finish(&pts, &veins, true, crease),
+            lod: finish(&lp, &lv, false, crease),
             cap: simplify(&pts, &veins, 0.012).0,
             cap_lod: lp,
         }
@@ -227,7 +231,7 @@ fn simplify(pts: &[P2], veins: &[bool], tol: f32) -> (Vec<P2>, Vec<bool>) {
 }
 
 /// Normals with creases split, edge glints and hollows darkened.
-fn finish(pts: &[P2], veins: &[bool], glints: bool) -> Vec<ProfPt> {
+fn finish(pts: &[P2], veins: &[bool], glints: bool, sharp: f32) -> Vec<ProfPt> {
     let n = pts.len();
     let seg = |i: usize| {
         let (a, b) = (pts[i], pts[(i + 1) % n]);
@@ -237,7 +241,7 @@ fn finish(pts: &[P2], veins: &[bool], glints: bool) -> Vec<ProfPt> {
     };
     let crease = |i: usize| {
         let (a, b) = (seg((i + n - 1) % n).0, seg(i).0);
-        a.0 * b.0 + a.1 * b.1 < 0.8
+        a.0 * b.0 + a.1 * b.1 < sharp
     };
     let convex = |i: usize| {
         let (a, b) = (seg((i + n - 1) % n).0, seg(i).0);
@@ -464,14 +468,6 @@ pub fn string(h: f32, d: f32) -> Prof {
         .close()
 }
 
-/// A round shaft for sweeping, with a light fillet at angle 90.
-pub fn shaft(r: f32, n: usize) -> Prof {
-    Pen::new(r * 100f32.to_radians().cos(), r * 100f32.to_radians().sin())
-        .arc((0.0, 0.0), r, 102.0, 438.0, n)
-        .fillet((0.0, 0.0), r, 90.0, 12.0, r * 0.14, 1.0)
-        .close()
-}
-
 /// Half of a pointed arch (an ellipse when lower than half its span): half width `w`, rise `h`.
 #[derive(Debug, Clone, Copy)]
 pub struct Arch {
@@ -571,7 +567,15 @@ pub struct Shaft {
 
 /// Outline of a pier plan, anticlockwise.
 pub fn cluster(core: f32, shafts: &[Shaft], lod: bool) -> (Vec<ProfPt>, Vec<P2>) {
-    cluster_with(core, shafts, if lod { 75.0 } else { 28.0 }, lod)
+    let per = if lod { 75.0 } else { 33.0 };
+    let mut p = cluster_with(core, shafts, per, lod);
+    if lod {
+        // No fillets: the whole front of a lit shaft glows a little instead.
+        for q in &mut p.0 {
+            q.vein = 0.3;
+        }
+    }
+    p
 }
 
 /// The same with arcs in steps of `per` degrees; `plain` leaves the fillets out.
@@ -651,11 +655,12 @@ pub fn cluster_with(core: f32, shafts: &[Shaft], per: f32, plain: bool) -> (Vec<
             pen.on = false;
             run(&mut pen, half, a1);
         } else {
-            pen.on = s.lit && lod;
             run(&mut pen, -a0, a1);
-            pen.on = false;
         }
     }
-    let p = pen.close();
+    // Coarse shafts still read as round.
+    let mut veins = pen.veins;
+    veins.push(false);
+    let p = Prof::creased(&pen.pts, &veins, 0.3);
     (p.full, p.cap)
 }

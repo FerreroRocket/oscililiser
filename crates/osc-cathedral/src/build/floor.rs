@@ -37,7 +37,8 @@ pub fn build(c: &mut Church) {
     let h = S / 2.0;
     let body = |m: &mut Mesh| {
         m.with(material::MARBLE, |m| {
-            m.block(v(-h, -0.25, -h), v(h, 0.0, h), Y, 0.7, 0.006);
+            let h = h + 0.003;
+            m.block(v(-h, -0.25, -h), v(h, 0.0, h), Y, 0.9, 0.0);
         });
     };
     let e = h - 0.10;
@@ -47,7 +48,7 @@ pub fn build(c: &mut Church) {
     let star = c.part("floor star", |m| {
         body(m);
         strip(m, &border, true, 0.035);
-        strip(m, &ring((0.0, 0.0), 0.78, 28), true, 0.035);
+        strip(m, &ring((0.0, 0.0), 0.78, 24), true, 0.035);
         for i in 0..8 {
             let a = 45.0 * i as f32;
             let p = |r: f32, a: f32| {
@@ -61,13 +62,15 @@ pub fn build(c: &mut Church) {
                 0.028,
             );
         }
-        m.wire(&[
-            (v(-e, 0.01, -e), 0.0),
-            (v(e, 0.01, -e), 0.0),
-            (v(e, 0.01, e), 0.0),
-            (v(-e, 0.01, e), 0.0),
-            (v(-e, 0.01, -e), 0.0),
-        ]);
+        for x in [-e, e] {
+            m.wire(&[(v(x, 0.01, -h), 0.0), (v(x, 0.01, h), 0.0)]);
+        }
+        let mut circle: Vec<_> = ring((0.0, 0.0), 0.78, 24)
+            .iter()
+            .map(|p| (v(p.0, 0.01, p.1), 0.0))
+            .collect();
+        circle.push(circle[0]);
+        m.wire(&circle);
         done(m);
     });
     let diamond = c.part("floor diamond", |m| {
@@ -92,7 +95,7 @@ pub fn build(c: &mut Church) {
             (-1.0, -1.0, 0.0),
             (1.0, -1.0, 90.0),
         ] {
-            strip(m, &arc((x * e, y * e), 0.72, a, a + 90.0, 8), false, 0.03);
+            strip(m, &arc((x * e, y * e), 0.72, a, a + 90.0, 6), false, 0.03);
         }
         done(m);
     });

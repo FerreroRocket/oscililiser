@@ -405,7 +405,7 @@ fn pipe(m: &mut Mesh, at: V, r: f32, h: f32) {
         (r * 1.08, h),
         (0.0, h),
     ]);
-    m.lathe(at, &p, 10, false);
+    m.lathe(at, &p, 8, false);
     if !m.lod {
         // The mouth.
         let f = Frame::at(at);
