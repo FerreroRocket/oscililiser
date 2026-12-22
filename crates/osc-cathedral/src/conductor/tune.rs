@@ -28,12 +28,14 @@ pub const HAT_TAU_BEATS: f32 = 0.2;
 
 /// Cross-fade of a key light cut (never below 0.08). s.
 pub const KEY_CUT_S: f64 = 0.16;
+/// Shortest fade to or from moonlight, seconds.
+pub const KEY_MOON_S: f64 = 0.7;
 /// Bars between key light cuts when busy, and otherwise.
 pub const KEY_BARS_BUSY: u32 = 2;
 /// See [`KEY_BARS_BUSY`].
 pub const KEY_BARS_CALM: u32 = 4;
-/// Bars a key takes to travel to its next place in Majesty.
-pub const KEY_TRAVEL_BARS: f64 = 8.0;
+/// Bars between two windows for the moonlight of quiet music.
+pub const KEY_CALM_BARS: f64 = 8.0;
 
 /// Least time between two kick pulses in the veins. s.
 pub const PULSE_GAP_S: f64 = 0.14;
@@ -54,6 +56,12 @@ pub const REBURST_GAP_S: f64 = 4.0;
 pub const SHOCK_MPS: f32 = 75.0;
 /// Shock radius that reaches every stone. m.
 pub const SHOCK_ALL: f32 = 1000.0;
+/// After a church's first burst the bare stone skeleton stands this long. Beats.
+pub const BONES_WAIT_BEATS: f32 = 13.0;
+/// Bars the meadow takes to come up over the floor, and beats it takes to let go.
+pub const SINK_BARS: f64 = 2.0;
+/// See [`SINK_BARS`].
+pub const LIFT_BEATS: f64 = 3.0;
 /// Stones flying home under a user override. s.
 pub const OVERRIDE_HOME_S: f64 = 0.9;
 

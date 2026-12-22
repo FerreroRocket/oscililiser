@@ -2,7 +2,8 @@
 
 use super::math::{Frame, V, hash, v};
 use super::mesh::{Mesh, Vert};
-use crate::model::{Collider, Model, Module, NO_LAMP, Piece, Vertex, material};
+use crate::crumble::{Role, role};
+use crate::model::{Collider, Model, Module, NO_LAMP, Piece, Shape, Vertex, material};
 use crate::plan;
 use osc_core::cathedral::Zone;
 use std::collections::HashMap;
@@ -107,17 +108,31 @@ impl Church {
         });
     }
     /// A round obstacle.
-    pub fn round(&mut self, at: V, r: f32) {
-        self.colliders.push(Collider::Circle {
-            at: [at.0, at.2],
-            r,
+    pub fn round(&mut self, at: V, r: f32, zone: Zone) {
+        self.colliders.push(Collider {
+            shape: Shape::Circle {
+                at: [at.0, at.2],
+                r,
+            },
+            zone,
+            role: match zone {
+                Zone::Furniture | Zone::Altar => Role::Loose,
+                _ => Role::Bone,
+            },
         });
     }
     /// A wall between two corners (x, z).
-    pub fn wall(&mut self, a: V, b: V) {
-        self.colliders.push(Collider::Box {
-            min: [a.0.min(b.0), a.2.min(b.2)],
-            max: [a.0.max(b.0), a.2.max(b.2)],
+    pub fn wall(&mut self, a: V, b: V, zone: Zone) {
+        self.colliders.push(Collider {
+            shape: Shape::Box {
+                min: [a.0.min(b.0), a.2.min(b.2)],
+                max: [a.0.max(b.0), a.2.max(b.2)],
+            },
+            zone,
+            role: match zone {
+                Zone::Furniture | Zone::Altar => Role::Loose,
+                _ => Role::Panel,
+            },
         });
     }
 
@@ -186,6 +201,7 @@ impl Church {
                 piece_count: p.stones.len() as u32,
                 radius: p.radius * 1.0005 + 1e-3,
                 casts_shadow: p.shadow,
+                role: role(p.name, p.stones[0].zone),
             });
         }
         m

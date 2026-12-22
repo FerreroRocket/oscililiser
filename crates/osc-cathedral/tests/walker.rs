@@ -1,7 +1,8 @@
-use osc_cathedral::model::Collider;
+use osc_cathedral::crumble::Role;
+use osc_cathedral::model::{Collider, Shape};
 use osc_cathedral::plan;
 use osc_cathedral::{WalkInput, WalkMode, Walker};
-use osc_core::cathedral::CathedralState;
+use osc_core::cathedral::{CathedralState, Zone};
 use osc_core::config::CathedralConfig;
 
 const R: f32 = 0.35;
@@ -12,37 +13,51 @@ fn church() -> Vec<Collider> {
     for x in [-plan::NAVE_HALF, plan::NAVE_HALF] {
         for bay in 0..=plan::NAVE_BAYS {
             let z = -(bay as f32) * plan::BAY;
-            out.push(Collider::Circle { at: [x, z], r: 1.1 });
+            out.push(Shape::Circle { at: [x, z], r: 1.1 });
         }
         for z in [plan::CROSSING_Z1, -62.0, plan::APSE_Z] {
-            out.push(Collider::Circle { at: [x, z], r: 1.1 });
+            out.push(Shape::Circle { at: [x, z], r: 1.1 });
         }
         let back = x.signum() * plan::CHAPEL_BACK;
-        out.push(Collider::Box {
+        out.push(Shape::Box {
             min: [back.min(back + x.signum()), -42.0],
             max: [back.max(back + x.signum()), 0.0],
         });
     }
-    out.push(Collider::Box {
+    out.push(Shape::Box {
         min: [-20.0, 0.0],
         max: [20.0, 1.0],
     });
     // A thin wall across an aisle, to be run into.
-    out.push(Collider::Box {
+    out.push(Shape::Box {
         min: [8.0, -10.05],
         max: [13.0, -10.0],
     });
-    out.push(Collider::Circle {
+    out.push(Shape::Circle {
         at: [0.0, plan::ALTAR_Z],
         r: 1.8,
     });
-    out
+    out.into_iter()
+        .map(|shape| Collider {
+            shape,
+            zone: match shape {
+                Shape::Circle { at: [0.0, _], .. } => Zone::Altar,
+                Shape::Circle { .. } => Zone::Piers,
+                Shape::Box { .. } => Zone::AisleR,
+            },
+            role: match shape {
+                Shape::Circle { at: [0.0, _], .. } => Role::Loose,
+                Shape::Circle { .. } => Role::Bone,
+                Shape::Box { .. } => Role::Panel,
+            },
+        })
+        .collect()
 }
 
 fn clear(p: [f32; 3], colliders: &[Collider], r: f32) -> bool {
-    colliders.iter().all(|c| match *c {
-        Collider::Circle { at, r: cr } => (p[0] - at[0]).hypot(p[2] - at[1]) >= cr + r - 1e-3,
-        Collider::Box { min, max } => {
+    colliders.iter().all(|c| match c.shape {
+        Shape::Circle { at, r: cr } => (p[0] - at[0]).hypot(p[2] - at[1]) >= cr + r - 1e-3,
+        Shape::Box { min, max } => {
             let dx = p[0] - p[0].max(min[0]).min(max[0]);
             let dz = p[2] - p[2].max(min[1]).min(max[1]);
             dx.hypot(dz) >= r - 1e-3
@@ -187,4 +202,94 @@ fn tour_is_smooth_and_clear_of_stone() {
         }
         assert!(p[1] > 0.9, "{p:?}");
     }
+}
+
+fn wrecked(k: f32) -> CathedralState {
+    let mut show = CathedralState::default();
+    for z in &mut show.broken.zones[..10] {
+        (z.out, z.bones) = (0.95 * k, k);
+    }
+    show.broken.zones[Zone::Furniture as usize].out = 0.95 * k;
+    show
+}
+
+#[test]
+fn what_is_gone_stops_nobody_and_eases_them_out_when_it_returns() {
+    let m = osc_cathedral::build();
+    let run = WalkInput {
+        right: 1.0,
+        run: true,
+        ..WalkInput::default()
+    };
+    let idle = WalkInput::default();
+    let (whole, gone) = (wrecked(0.0), wrecked(1.0));
+    for bay in 0..12 {
+        let mut w = walker();
+        let along = WalkInput {
+            forward: 1.0,
+            ..WalkInput::default()
+        };
+        for _ in 0..30 * bay {
+            w.step(&along, &m.colliders, &whole, 1.0 / 60.0);
+        }
+        let mut shut = walker();
+        for _ in 0..30 * bay {
+            shut.step(&along, &m.colliders, &whole, 1.0 / 60.0);
+        }
+        for _ in 0..60 * 6 {
+            w.step(&run, &m.colliders, &gone, 1.0 / 60.0);
+            shut.step(&run, &m.colliders, &whole, 1.0 / 60.0);
+        }
+        // Straight out through piers, pews and walls; the whole church holds them.
+        assert!(w.eye()[0] > 18.0, "bay {bay}: stuck at {:?}", w.eye());
+        assert!(shut.eye()[0] < 17.0, "bay {bay}: through {:?}", shut.eye());
+        // The stone comes home over a second.
+        for i in 0..60 * 8 {
+            let last = w.eye();
+            let show = wrecked((1.0 - i as f32 / 60.0).max(0.0));
+            w.step(&idle, &m.colliders, &show, 1.0 / 60.0);
+            let p = w.eye();
+            let step = (p[0] - last[0]).hypot(p[2] - last[2]);
+            assert!(step < 0.12, "bay {bay}: thrown {step} m");
+        }
+        let p = w.eye();
+        assert!(
+            clear(p, &m.colliders, R - 0.02),
+            "bay {bay}: in stone {p:?}"
+        );
+        assert!(
+            p[0].abs() < 17.0 || p[2] < -42.0,
+            "bay {bay}: outside {p:?}"
+        );
+    }
+}
+
+#[test]
+fn standing_ribs_still_stop_you() {
+    let m = osc_cathedral::build();
+    // Panels gone, skeleton standing: the piers are still there.
+    let mut show = CathedralState::default();
+    for z in &mut show.broken.zones[..10] {
+        z.out = 0.6;
+    }
+    let piers = m
+        .colliders
+        .iter()
+        .filter(|c| c.role == Role::Bone && c.zone == Zone::Piers);
+    let mut n = 0;
+    for c in piers {
+        let Shape::Circle { at, r } = c.shape else {
+            continue;
+        };
+        n += 1;
+        let _ = r;
+        assert!(osc_cathedral::crumble::stands(
+            &show.broken.zones[c.zone as usize],
+            c.zone,
+            c.role,
+            at[0],
+            at[1]
+        ));
+    }
+    assert!(n >= 12);
 }

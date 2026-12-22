@@ -190,10 +190,26 @@ pub struct ZoneBreak {
     pub out: f32,
     /// Fallen into the depths: 0 home .. 1 gone below (accelerating, tumbling).
     pub fall: f32,
-    /// Loosened and hovering: gaps open and stones bob and turn. 0..1.
+    /// Loosened and hovering: panels crumble open and their stones bob and turn. 0..1.
     pub float: f32,
     /// Joined the formation ([`Break::formation`]). 0..1.
     pub gather: f32,
+    /// How much of the stone skeleton (ribs, shafts, arches, piers) has let go too, from the top down.
+    /// The other amounts move the panels between it; what still stands stays put. 0..1.
+    pub bones: f32,
+}
+
+/// The floor's own part in the show, for when everything else has gone.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FloorShow {
+    /// 0 = the floor lies above the ground outside, 1 = the ground has come up over it (Aurora's meadow).
+    pub sink: f32,
+    /// Neon grid and inlay, over the marble. 0..1.
+    pub neon: f32,
+    /// The slabs move like an equaliser, away from the visitor. 0..1.
+    pub dance: f32,
+    /// What they move to: beats, continuous (wraps at 64).
+    pub beat: f32,
 }
 
 /// Shapes the loose stones can form around the nave.
@@ -324,8 +340,12 @@ pub struct CathedralState {
     pub skeleton: f32,
     /// Brightness of the skeleton's lines, also over solid stone. 0..1.5.
     pub lines: f32,
+    /// Every line of the standing stone is a neon tube that lights the church around it. 0..1.
+    pub overlay: f32,
     /// How the building is broken up.
     pub broken: Break,
+    /// What the floor does.
+    pub floor: FloorShow,
     /// The world outside.
     pub world: WorldState,
     /// Light shafts and haze. 0..1.
@@ -375,7 +395,9 @@ impl Default for CathedralState {
             skin: SkinMix::default(),
             skeleton: 0.0,
             lines: 0.0,
+            overlay: 0.0,
             broken: Break::default(),
+            floor: FloorShow::default(),
             world: WorldState {
                 level: 0.6,
                 ..WorldState::default()

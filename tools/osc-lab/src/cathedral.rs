@@ -276,7 +276,8 @@ fn fixed(
 }
 
 const CSV_HEADER: &str = "t,section,bpm,strobe,exposure,skeleton,lines,windows,veins,haze,skin,\
-world,next,mix,reveal,level,out,fall,float,gather,crack,alcoves,pulses,x,y,z,yaw,pitch";
+world,next,mix,reveal,level,out,fall,float,gather,crack,alcoves,pulses,x,y,z,yaw,pitch,\
+bones,sink,neon,dance,overlay";
 
 fn csv_row(t: f64, s: &CathedralState, m: &MusicState) -> String {
     let z = &s.broken.zones;
@@ -286,7 +287,8 @@ fn csv_row(t: f64, s: &CathedralState, m: &MusicState) -> String {
     let c = &s.camera;
     format!(
         "{t:.3},{},{:.1},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:?},{:?},{:?},{:.3},{:.3},{:.3},\
-         {:.3},{:.3},{:.3},{:.3},{:.3},{alcoves:.3},{pulses},{:.2},{:.2},{:.2},{:.3},{:.3}",
+         {:.3},{:.3},{:.3},{:.3},{:.3},{alcoves:.3},{pulses},{:.2},{:.2},{:.2},{:.3},{:.3},\
+         {:.3},{:.3},{:.3},{:.3},{:.3}",
         m.section.name(),
         m.tempo_bpm,
         s.strobe,
@@ -312,6 +314,11 @@ fn csv_row(t: f64, s: &CathedralState, m: &MusicState) -> String {
         c.pos[2],
         c.yaw,
         c.pitch,
+        max(|z| z.bones),
+        s.floor.sink,
+        s.floor.neon,
+        s.floor.dance,
+        s.overlay,
     )
 }
 

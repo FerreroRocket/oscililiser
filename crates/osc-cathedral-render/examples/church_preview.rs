@@ -13,7 +13,8 @@ use osc_core::{NUM_VOICES, VoiceFrame};
 use std::f32::consts::TAU;
 
 const ALL: &str = "majesty,glacier,ember,prism,lamps,veins,skeleton,half_dissolve,crack,explode1,explode2,\
-explode3,fall1,fall2,float,rings,helix,tunnel,sphere,caustics,glass,gold,ring_skin,circuit,scope";
+explode3,fall1,fall2,float,rings,helix,tunnel,sphere,caustics,glass,gold,ring_skin,circuit,scope,\
+ribs,ruin,neon,meadow1,meadow2,dance,moon0,moon1,moon2,moon3,moon4";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -212,6 +213,7 @@ fn scenario(name: &str) -> CathedralState {
             fall,
             float,
             gather,
+            bones: 0.0,
         })
     };
     theme(&mut s, GLACIER, 0.9);
@@ -284,6 +286,7 @@ fn scenario(name: &str) -> CathedralState {
             s.broken.crack = 0.9;
         }
         "explode1" => open(&mut s, b(0.12, 0.0, 0.3, 0.0)),
+        "explode1b" => open(&mut s, b(0.22, 0.0, 0.3, 0.0)),
         "explode2" => open(&mut s, b(0.4, 0.0, 0.5, 0.0)),
         "explode3" => open(&mut s, b(1.0, 0.0, 0.5, 0.0)),
         "fall1" => open(&mut s, b(0.0, 0.35, 0.0, 0.0)),
@@ -305,6 +308,51 @@ fn scenario(name: &str) -> CathedralState {
         "ring_skin" => skin(&mut s, Skin::Rings),
         "circuit" => skin(&mut s, Skin::Circuit),
         "scope" => skin(&mut s, Skin::Scope),
+        // Panels gone, the stone skeleton standing; and half of that gone too.
+        "ribs" => open(&mut s, b(0.95, 0.0, 0.5, 0.0)),
+        "ruin" => {
+            let mut br = b(0.95, 0.0, 0.5, 0.0);
+            br.zones.iter_mut().for_each(|z| z.bones = 0.6);
+            open(&mut s, br);
+        }
+        "neon" => {
+            theme(&mut s, NEON, 0.6);
+            (s.overlay, s.lines) = (1.0, 0.9);
+            s.keys
+                .iter_mut()
+                .for_each(|k| k.color = k.color.map(|c| c * 0.25));
+        }
+        "meadow1" | "meadow2" => {
+            let mut br = b(0.95, 0.0, 0.5, 0.0);
+            br.zones.iter_mut().for_each(|z| z.bones = 0.65);
+            for z in [Zone::Floor, Zone::Altar] {
+                br.zones[z as usize] = ZoneBreak::default();
+            }
+            open(&mut s, br);
+            s.world.kind = World::Aurora;
+            s.world.next = World::Aurora;
+            s.floor.sink = if name == "meadow1" { 0.85 } else { 1.0 };
+        }
+        "dance" => {
+            let mut br = b(0.95, 0.0, 0.5, 0.0);
+            br.zones.iter_mut().for_each(|z| z.bones = 0.9);
+            br.zones[Zone::Floor as usize] = ZoneBreak::default();
+            open(&mut s, br);
+            (s.floor.neon, s.floor.dance, s.floor.beat) = (1.0, 1.0, 3.3);
+        }
+        "moon0" | "moon1" | "moon2" | "moon3" | "moon4" => {
+            theme(&mut s, GLACIER, 0.5);
+            let (pos, target, cone, power) =
+                osc_cathedral::conductor::CALM[usize::from(name.as_bytes()[4] - b'0')];
+            s.keys[0] = KeyLight {
+                pos,
+                target,
+                cone,
+                color: [1.3, 1.05, 0.85].map(|c| c * power),
+            };
+            s.keys[1] = KeyLight::default();
+            s.windows = 0.75;
+        }
         _ => panic!("no scenario {name}; there are {ALL}"),
     }
     s
@@ -358,6 +406,7 @@ impl Build {
             piece_count: pieces.len() as u32,
             radius,
             casts_shadow: true,
+            role: Default::default(),
         });
         m.pieces.extend(pieces);
     }

@@ -9,7 +9,8 @@ Updated 2026-12-22: v0.4.0 is released (Phase 15); Phase 16 (the Cathedral) is o
 - **Phase 15** (drops, blinders, Oscilliscape) went up as one PR from `phase-15-oscilliscape` to `main`. Check it is merged, then start new work from `main`:
   one branch and one PR (base `main`) per phase.
 - **Phase 16** (the Cathedral: a walk-in church that plays the music, `osc-app --cathedral` or the panel's Cathedral tab) is on
-  `claude/dazzling-mayer-8ji8k0`, without a PR or a release so far. The user hasn't tried it yet. It targets their
+  `claude/dazzling-mayer-8ji8k0`, without a PR or a release so far. The user tried a first build and liked it; their six wishes are in
+  ("After the user's first try" in PHASE16.md). They install from a zip sent in chat, not from a release. It targets their
   RTX 4060 Ti; see "Not checked yet" and "Known weak spots" in `docs/history/PHASE16.md` first.
 - **Licence:** GPL-3.0 (the user's choice). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".

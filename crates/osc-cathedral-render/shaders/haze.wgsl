@@ -70,7 +70,9 @@ fn fs_haze(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
                     let spot = smoothstep(edge, mix(edge, 1.0, 0.45), c);
                     let toward = dot(dir, l);
                     let phase = 0.5 + 0.5 * toward * toward + 1.2 * pow(max(toward, 0.0), 8.0);
-                    sum += F.key_color[k].rgb * (lit * fall * spot * phase * dens * dt * 0.0105 * (1.0 - 0.95 * S.world_light.w));
+                    // The lamp itself never shows: no ball of light round it.
+                    let clear_of = smoothstep(1.5, 9.0, d);
+                    sum += F.key_color[k].rgb * (clear_of * lit * fall * spot * phase * dens * dt * 0.0105 * (1.0 - 0.95 * S.world_light.w));
                 }
             }
         }

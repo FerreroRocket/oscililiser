@@ -43,6 +43,7 @@ pub fn build(c: &mut Church) {
     c.wall(
         v(-3.3, 0.0, plan::ALTAR_Z - 3.3),
         v(3.3, 0.0, plan::ALTAR_Z + 3.3),
+        z,
     );
 
     // Corner piers: four shafts round one, a pinnacle over them.

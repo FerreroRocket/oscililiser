@@ -45,10 +45,25 @@ with `shaders/frame.wgsl` (uniform), `[cathedral]` in `config/default.toml`.
   the bloom), jumps when animation clocks started over, the resolution governor chasing a frame rate the display can't
   show, the window freezing while loading, both apps running at once.
 
+## After the user's first try
+They liked it ("very good") and asked for six things:
+- **No drifting lamp in quiet parts.** Key lights stand outside as moonlight through the windows (`lamps::CALM`), fade from
+  one to the next, and never travel. The haze shows no ball of light round a lamp.
+- **Natural breaking.** `crumble.rs` gives every part a role. *Panels* (vault webs, wall fields, glass) open from their middle
+  with ragged edges; *bones* (ribs, shafts, arches, piers) stand as a stone skeleton until `ZoneBreak::bones` takes them too,
+  top first. The shader computes the same field per pixel (`crumble_at` in `geometry.wgsl`: **keep the two alike**).
+- **Neon over the stone** (`CathedralState::overlay`): every edge a tube that lights the stone beside it, on the whole church,
+  in some phrases and at the height of a build-up.
+- **Undercity:** a shanty town in the bones of something enormous, instead of a grid of towers.
+- **A living floor** (`FloorShow`): over the aurora plain it sinks into the meadow and comes back (really the meadow rises over
+  it, so the visitor's height never changes); elsewhere it turns to neon or its slabs dance. Slabs only ever sink, and never
+  near the visitor or under a pier.
+- **No invisible walls.** A `Collider` knows its zone and role and counts only while its stone stands. Stone that comes back
+  round the visitor eases them out. A visitor outside through a hole is brought back in the same way.
+
 ## Not checked yet
 - **Frame rate on a real GPU.** Everything here ran on a software renderer. If it is slow: `cathedral.quality`,
   then `cathedral.target_fps`. Press `I` for a debug line; resolution changes are printed.
-- **Windows:** mouse capture, loopback audio and DX12 in this app.
 - **Real recordings.** The songs were played from their annotations; only the demo song went through the analysis as audio.
 
 ## Known weak spots

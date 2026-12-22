@@ -5,6 +5,7 @@
 //! - `lamps`: the key lights and the alcoves.
 //! - `veins`: pulses in the stone.
 //! - `breakup`: the building coming apart and returning.
+//! - `ground`: the floor sinking into the meadow, turning neon and dancing.
 //! - `tune`: every tunable number.
 
 mod anim;
@@ -12,6 +13,7 @@ mod arc;
 mod breakup;
 mod drift;
 mod ear;
+mod ground;
 mod lamps;
 mod looks;
 mod theme;
@@ -24,6 +26,8 @@ use arc::Cue;
 use breakup::Breakup;
 use drift::{Drift, Gentle};
 use ear::Ear;
+use ground::{Above, Ground};
+pub use lamps::CALM;
 use lamps::{Keys, Organ, Stroke};
 use looks::{Look, Looks, Outside, calm};
 use osc_core::cathedral::{
@@ -114,6 +118,9 @@ pub struct Conductor {
     outside: Outside,
     hits: Hits,
     skeleton: Tween,
+    ground: Ground,
+    /// Neon over the standing stone.
+    overlay: Tween,
     /// The gentle openings of music that doesn't drop.
     drift: Drift,
     /// One of them shows the neon skeleton, since `drift_since`; `drift_bars` is its dissolve.
@@ -168,6 +175,8 @@ impl Conductor {
             outside: Outside::default(),
             hits: Hits::default(),
             skeleton: Tween::at(0.0),
+            ground: Ground::default(),
+            overlay: Tween::at(0.0),
             drift: Drift::default(),
             drift_neon: false,
             drift_since: 0.0,
@@ -437,6 +446,8 @@ impl Conductor {
     /// The big moments of a drop, on their downbeats.
     fn cue(&mut self, cue: Cue, at: f64, eye: [f32; 3]) {
         match cue {
+            // A burst into the neon skeleton gives way to real stone in the air.
+            Cue::Gather if self.breakup.neon() => self.breakup.surge(at, &self.ear),
             Cue::Gather => self.breakup.form(&self.ear),
             Cue::Tron => {
                 if self.score.is_some_and(|d| d.tron) {
@@ -554,13 +565,13 @@ impl Conductor {
             let s = self.stroke(at, 0.8);
             self.organ.downbeat(s);
         }
-        // Key lights: slow travel in Majesty, cuts otherwise.
+        // Key lights: slow fades between the windows in Majesty, cuts otherwise.
         let busy = !calm(&self.ear);
         if self.looks.look == Look::Majesty || !busy {
-            if f64::from(self.bar - self.key_bar) >= KEY_TRAVEL_BARS {
+            if f64::from(self.bar - self.key_bar) >= KEY_CALM_BARS {
                 self.key_bar = self.bar;
-                let dur = self.ear.beats_s(BAR * KEY_TRAVEL_BARS);
-                self.keys.travel(at, dur);
+                let dur = self.ear.beats_s(BAR * 3.0);
+                self.keys.calm(at, dur);
             }
         } else {
             let every = if self.ear.energy > 0.6 || self.build > 0.6 {
@@ -697,8 +708,8 @@ impl Conductor {
         self.looks.choose_theme(&self.ear, &self.cfg, dur);
         if calm(&self.ear) {
             self.breakup.end(&self.ear, false);
-            let dur = self.ear.beats_s(BAR * 4.0);
-            self.keys.travel(self.ear.t, dur);
+            let dur = self.ear.beats_s(BAR * 2.0);
+            self.keys.calm(self.ear.t, dur);
         } else {
             self.keys.cut(self.ear.t, KEY_CUT_S * 3.0);
         }
@@ -749,6 +760,8 @@ impl Conductor {
             self.breakup.rebase(then, now);
             self.looks.rebase(then, now);
             self.skeleton.rebase(then, now);
+            self.ground.rebase(then, now);
+            self.overlay.rebase(then, now);
             self.organ.clear();
             self.veins.clear();
             self.hits = Hits::default();
@@ -915,8 +928,28 @@ impl Conductor {
             let start = if forced || neon { t } else { since };
             self.skeleton.go(want, start, dur, ease);
         }
+        self.update_overlay(look, want > 0.0);
 
         self.compose()
+    }
+
+    /// The standing church as neon: every stone's lines lit, before a dissolve into the bare skeleton,
+    /// for a phrase now and then, and at the height of a build-up.
+    fn update_overlay(&mut self, look: Look, dissolving: bool) {
+        let whole = !self.breakup.is_open() && !self.ear.silent;
+        let turn = !matches!(look, Look::Majesty | Look::Skeleton) && self.looks.n % 3 == 0;
+        let peak = self.section == Section::BuildUp && self.build > 0.6;
+        let on = self.cfg.skeleton > 0.0
+            && self.controls.skeleton != Some(false)
+            && whole
+            && !dissolving
+            && (turn || peak);
+        let to = if on { self.cfg.skeleton.min(1.0) } else { 0.0 };
+        if to != self.overlay.to {
+            let beats = if on { BAR } else { 2.0 };
+            let dur = self.ear.beats_s(beats).max(0.8);
+            self.overlay.go(to, self.ear.t, dur, Ease::Smooth);
+        }
     }
 
     fn compose(&mut self) -> CathedralState {
@@ -929,7 +962,7 @@ impl Conductor {
             .iter()
             .enumerate()
             .filter(|(i, _)| *i != Zone::Floor as usize)
-            .map(|(_, z)| z.out.max(z.fall))
+            .map(|(_, z)| z.out.max(z.fall).max(z.gather))
             .fold(0.0, f32::max);
         self.outside.update(
             &self.ear,
@@ -939,6 +972,16 @@ impl Conductor {
             skeleton,
             self.breakup.is_open() || self.score.is_some(),
         );
+
+        let above = Above {
+            open: self.breakup.open_since(),
+            gentle: self.breakup.is_gentle(),
+            bursts: self.breakup.bursts,
+            skeleton,
+        };
+        self.ground
+            .update(&self.ear, &above, &self.outside.state(0.0, 0.0));
+        let overlay = self.overlay.value(t).clamp(0.0, 1.0);
 
         let kick = self.hits.kick.value(t);
         let snare = self.hits.snare.value(t);
@@ -957,6 +1000,8 @@ impl Conductor {
         let tint = mix(tint, warm, 0.45 * open);
         let level = self.blend([1.3, 0.55, 0.45, 0.55, 0.3]) * (1.0 - open) + 0.85 * open;
         let level = level * (1.0 + 0.12 * kick * pulse) * (1.0 - 0.55 * hush);
+        // The neon lights the church by itself.
+        let level = level * (1.0 - 0.75 * overlay);
         let keys = self.keys.state(t, tint, level, build);
 
         // ------------------------------------------------------------ alcoves
@@ -1003,7 +1048,7 @@ impl Conductor {
         let pulses = self.veins.state(t, !self.strobes_on(), pulse);
 
         // ------------------------------------------------------------ air
-        let ambient_level = self.blend([0.16, 0.035, 0.03, 0.045, 0.03]) * loud + 0.016 * hush;
+        let ambient_level = self.blend([0.30, 0.035, 0.03, 0.045, 0.03]) * loud + 0.016 * hush;
         let ambient = scale(mix(colors[2], white, 0.25), ambient_level * (1.0 + open));
         let windows = self.blend([0.75, 0.22, 0.18, 0.4, 0.3]) * loud
             + hush * (0.35 + 0.15 * breath)
@@ -1013,6 +1058,7 @@ impl Conductor {
         // ------------------------------------------------------------ lines
         let hit = self.hits.lines.value(t);
         let mut lines = skeleton * (0.6 + 0.6 * hit * pulse);
+        lines += overlay * (0.55 + 0.45 * hit * pulse);
         lines += build * (0.12 + 0.3 * wave((self.ear.beat_pos * 2.0 % 64.0) as f32));
         lines += (0.15 * open + 0.3 * (1.0 - self.quiet)) * hit * pulse;
         let lines = (lines * (1.0 - 0.7 * self.dark)).clamp(0.0, 1.5);
@@ -1063,7 +1109,9 @@ impl Conductor {
             skin: self.looks.skin(self.hits.skin.value(t).clamp(0.0, 1.0)),
             skeleton,
             lines,
+            overlay: overlay * (0.7 + 0.3 * kick) * (1.0 - 0.7 * self.dark),
             broken,
+            floor: self.ground.state(&self.ear),
             world: self.outside.state(kick, snare),
             haze: haze.clamp(0.0, 1.0),
             exposure: self.state.exposure,

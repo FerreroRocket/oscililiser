@@ -2,7 +2,8 @@
 
 mod tour;
 
-use crate::model::Collider;
+use crate::crumble::{Role, front, stands};
+use crate::model::{Collider, Shape};
 use crate::plan::{
     ALTAR_Z, APSE_R, APSE_Z, CHAPEL_BACK, CROSSING_Z0, CROSSING_Z1, CROWN, TRANSEPT_END,
 };
@@ -30,6 +31,8 @@ const JUMP: f32 = 4.0;
 const GRAVITY: f32 = 9.8;
 /// Longest move checked against the walls in one go. m.
 const SUBSTEP: f32 = 0.1;
+/// How fast a visitor is eased out of stone that comes back where they stand. m/s.
+const EASE_OUT: f32 = 4.5;
 /// Head bob height (m) and stride (m).
 const BOB: f32 = 0.035;
 const STRIDE: f32 = 1.6;
@@ -98,6 +101,11 @@ pub struct Walker {
     tour: Tour,
     glide: Option<Glide>,
     view: CathedralCamera,
+    reach: Reach,
+    /// The church was open: see [`Walker::bring_back`].
+    out: bool,
+    /// Where the returning stone is easing the visitor to.
+    home: Option<[f32; 2]>,
 }
 
 fn finite(x: f32, or: f32) -> f32 {
@@ -124,13 +132,34 @@ fn ground(x: f32, z: f32) -> f32 {
     STEP * along * across
 }
 
-/// Keep a circle of the visitor's size at `p` (x, z) out of every collider and inside the bounds.
-fn resolve(mut p: [f32; 2], colliders: &[Collider]) -> [f32; 2] {
+/// Is this collider's stone still there, next to `p`? What has crumbled or flown off, or is only neon,
+/// doesn't stop anyone.
+fn there(c: &Collider, p: [f32; 2], show: &CathedralState) -> bool {
+    let z = &show.broken.zones[c.zone as usize];
+    if show.skeleton > 0.5 && c.role != Role::Loose {
+        return false;
+    }
+    if c.role != Role::Loose && front(z, c.role) < 0.0 {
+        return true;
+    }
+    let near = match c.shape {
+        Shape::Circle { at, .. } => at,
+        Shape::Box { min, max } => [p[0].clamp(min[0], max[0]), p[1].clamp(min[1], max[1])],
+    };
+    stands(z, c.zone, c.role, near[0], near[1])
+}
+
+/// Keep a circle of the visitor's size at `p` (x, z) out of every collider that stands and inside the
+/// bounds.
+fn resolve(mut p: [f32; 2], colliders: &[Collider], show: &CathedralState) -> [f32; 2] {
     for _ in 0..4 {
         let before = p;
         for c in colliders {
-            match *c {
-                Collider::Circle { at, r } => {
+            if !there(c, p, show) {
+                continue;
+            }
+            match c.shape {
+                Shape::Circle { at, r } => {
                     let d = [p[0] - at[0], p[1] - at[1]];
                     let len = d[0].hypot(d[1]);
                     let min = r + RADIUS;
@@ -143,7 +172,7 @@ fn resolve(mut p: [f32; 2], colliders: &[Collider]) -> [f32; 2] {
                         p = [at[0] + n[0] * min, at[1] + n[1] * min];
                     }
                 }
-                Collider::Box { min, max } => {
+                Shape::Box { min, max } => {
                     let near = [p[0].max(min[0]).min(max[0]), p[1].max(min[1]).min(max[1])];
                     let d = [p[0] - near[0], p[1] - near[1]];
                     let len = d[0].hypot(d[1]);
@@ -177,6 +206,79 @@ fn resolve(mut p: [f32; 2], colliders: &[Collider]) -> [f32; 2] {
         }
     }
     p
+}
+
+/// The floor plan in cells of [`Reach::CELL`]: where a visitor can walk to from the door in the whole church.
+/// Someone who walked out through a missing wall is brought back to it when the walls return.
+#[derive(Debug, Clone, Default)]
+struct Reach {
+    ok: Vec<bool>,
+    of: usize,
+}
+
+impl Reach {
+    const CELL: f32 = 0.25;
+    const N: (usize, usize) = (161, 325);
+
+    fn at(i: usize, k: usize) -> [f32; 2] {
+        [
+            (i as f32 - (Self::N.0 / 2) as f32) * Self::CELL,
+            -(k as f32) * Self::CELL,
+        ]
+    }
+
+    fn new(colliders: &[Collider]) -> Reach {
+        let whole = CathedralState::default();
+        let (w, h) = Self::N;
+        let mut ok = vec![false; w * h];
+        // The middle of the first bay, clear of the organ.
+        let mut todo = vec![(w / 2, 16usize)];
+        while let Some((i, k)) = todo.pop() {
+            let p = Self::at(i, k);
+            if ok[k * w + i] {
+                continue;
+            }
+            let q = resolve(p, colliders, &whole);
+            if (q[0] - p[0]).hypot(q[1] - p[1]) > 1e-3 {
+                continue;
+            }
+            ok[k * w + i] = true;
+            if i > 0 {
+                todo.push((i - 1, k));
+            }
+            if i + 1 < w {
+                todo.push((i + 1, k));
+            }
+            if k > 0 {
+                todo.push((i, k - 1));
+            }
+            if k + 1 < h {
+                todo.push((i, k + 1));
+            }
+        }
+        Reach {
+            ok,
+            of: colliders.len(),
+        }
+    }
+
+    /// `None` if `p` is a place to walk to, else the nearest one that is.
+    fn back(&self, p: [f32; 2]) -> Option<[f32; 2]> {
+        let (w, h) = Self::N;
+        let mut best: Option<(f32, [f32; 2])> = None;
+        for k in 0..h {
+            for i in 0..w {
+                if self.ok[k * w + i] {
+                    let q = Self::at(i, k);
+                    let d = (q[0] - p[0]).hypot(q[1] - p[1]);
+                    if best.is_none_or(|b| d < b.0) {
+                        best = Some((d, q));
+                    }
+                }
+            }
+        }
+        best.filter(|b| b.0 > 2.0 * Self::CELL).map(|b| b.1)
+    }
 }
 
 /// Within the church's walls and under its roof.
@@ -215,11 +317,11 @@ fn standing(show: &CathedralState) -> bool {
         .iter()
         .enumerate()
         .filter(|(i, _)| *i != Zone::Floor as usize)
-        .all(|(_, z)| z.out.max(z.fall) < 0.1)
+        .all(|(_, z)| z.out.max(z.fall).max(z.bones) < 0.1)
 }
 
 impl Walker {
-    /// Just inside the west door, looking at the altar.
+    /// The middle of the first bay, clear of the organ. looking at the altar.
     pub fn new(config: &CathedralConfig) -> Walker {
         let view = CathedralCamera::default();
         let mut w = Walker {
@@ -239,6 +341,9 @@ impl Walker {
             tour: Tour::default(),
             glide: None,
             view,
+            reach: Reach::default(),
+            out: false,
+            home: None,
         };
         w.set_config(config);
         w.view.fov_deg = w.fov;
@@ -314,7 +419,44 @@ impl Walker {
         })
     }
 
-    fn walk(&mut self, input: &WalkInput, colliders: &[Collider], dt: f32) {
+    /// Ease the visitor out of stone that has come back where they stand, or back in if they are outside
+    /// as the walls close. True while that is going on.
+    fn bring_back(&mut self, colliders: &[Collider], show: &CathedralState, dt: f32) -> bool {
+        let closed = standing(show) && show.skeleton < 0.5;
+        if !closed {
+            self.out = true;
+            self.home = None;
+        } else if self.out {
+            self.out = false;
+            self.home = self.reach.back([self.pos[0], self.pos[2]]);
+        }
+        let p = [self.pos[0], self.pos[2]];
+        let to = match self.home {
+            Some(h) => h,
+            None => {
+                let q = resolve(p, colliders, show);
+                if (q[0] - p[0]).hypot(q[1] - p[1]) < 0.05 {
+                    return false;
+                }
+                q
+            }
+        };
+        let d = [to[0] - p[0], to[1] - p[1]];
+        let len = d[0].hypot(d[1]);
+        let k = if len > 1e-4 {
+            (EASE_OUT * dt / len).min(1.0)
+        } else {
+            1.0
+        };
+        (self.pos[0], self.pos[2]) = (p[0] + d[0] * k, p[1] + d[1] * k);
+        if k >= 1.0 {
+            self.home = None;
+        }
+        self.vel = [0.0; 3];
+        true
+    }
+
+    fn walk(&mut self, input: &WalkInput, colliders: &[Collider], show: &CathedralState, dt: f32) {
         let (mut f, mut r) = (axis(input.forward), axis(input.right));
         let len = f.hypot(r);
         if len > 1.0 {
@@ -330,10 +472,14 @@ impl Walker {
         let step = self.push(want, ACCEL_S, dt);
         let start = [self.pos[0], self.pos[2]];
         let n = ((step[0].hypot(step[2]) / SUBSTEP).ceil() as usize).clamp(1, 256);
-        let mut p = resolve(start, colliders);
-        for _ in 0..n {
+        let pushed = self.bring_back(colliders, show, dt);
+        let mut p = [self.pos[0], self.pos[2]];
+        if !pushed {
+            p = resolve(p, colliders, show);
+        }
+        for _ in 0..if pushed { 0 } else { n } {
             let to = [p[0] + step[0] / n as f32, p[1] + step[2] / n as f32];
-            let out = resolve(to, colliders);
+            let out = resolve(to, colliders, show);
             // Lose the speed that went into a wall, keep what slides along it.
             let push = [out[0] - to[0], out[1] - to[1]];
             let len = push[0].hypot(push[1]);
@@ -407,13 +553,16 @@ impl Walker {
         dt: f32,
     ) {
         let dt = finite(dt, 0.0).clamp(0.0, 0.25);
+        if self.reach.of != colliders.len() || self.reach.ok.is_empty() {
+            self.reach = Reach::new(colliders);
+        }
         let mut cam = self.view;
         cam.fov_deg = self.fov;
         cam.roll = 0.0;
         match self.mode {
             WalkMode::Walk => {
                 self.turn(input.look);
-                self.walk(input, colliders, dt);
+                self.walk(input, colliders, show, dt);
                 (cam.pos, cam.yaw, cam.pitch) = (self.pos, self.yaw, self.pitch);
             }
             WalkMode::Fly => {
@@ -458,7 +607,7 @@ impl Walker {
                 let walled = standing(show) && show.skeleton < 0.5;
                 // Near the floor, round the piers and pews rather than through them.
                 if self.mode == WalkMode::Walk && cam.pos[1] < 3.0 && walled {
-                    let p = resolve([cam.pos[0], cam.pos[2]], colliders);
+                    let p = resolve([cam.pos[0], cam.pos[2]], colliders, show);
                     (cam.pos[0], cam.pos[2]) = (p[0], p[1]);
                 }
                 // No gliding through stone: if the way leads there, cut instead.
@@ -492,5 +641,28 @@ impl Walker {
         let kick = finite(o.fov_deg, 0.0);
         c.fov_deg = self.fov + if kick.abs() <= 8.0 { kick } else { 0.0 };
         c
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_can_leave_the_whole_church() {
+        let r = Reach::new(&crate::build().colliders);
+        let (w, h) = Reach::N;
+        let mut n = 0;
+        for k in 0..h {
+            for i in 0..w {
+                let [x, z] = Reach::at(i, k);
+                if r.ok[k * w + i] {
+                    n += 1;
+                    let inside = x.abs() < CHAPEL_BACK || (CROSSING_Z1..CROSSING_Z0).contains(&z);
+                    assert!(inside, "a leak at {x} {z}");
+                }
+            }
+        }
+        assert!(n > 5000, "{n}");
     }
 }

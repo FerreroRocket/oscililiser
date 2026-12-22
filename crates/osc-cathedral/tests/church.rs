@@ -1,6 +1,6 @@
 //! The visitor in the church as built: its colliders, and its actual stone.
 
-use osc_cathedral::model::{Collider, Model, material};
+use osc_cathedral::model::{Collider, Model, Shape, material};
 use osc_cathedral::{WalkInput, WalkMode, Walker, build, plan};
 use osc_core::cathedral::{CathedralState, Zone};
 use osc_core::config::CathedralConfig;
@@ -123,9 +123,9 @@ impl Stone {
 }
 
 fn free(x: f32, z: f32, colliders: &[Collider], r: f32) -> bool {
-    colliders.iter().all(|c| match *c {
-        Collider::Circle { at, r: cr } => (x - at[0]).hypot(z - at[1]) >= cr + r,
-        Collider::Box { min, max } => {
+    colliders.iter().all(|c| match c.shape {
+        Shape::Circle { at, r: cr } => (x - at[0]).hypot(z - at[1]) >= cr + r,
+        Shape::Box { min, max } => {
             (x - x.clamp(min[0], max[0])).hypot(z - z.clamp(min[1], max[1])) >= r
         }
     })

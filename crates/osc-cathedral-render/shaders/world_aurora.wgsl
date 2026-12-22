@@ -97,6 +97,19 @@ fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
 fn footprint(p: vec2<f32>) -> bool {
     return (abs(p.x) < 18.2 && p.y < 2.4 && p.y > -78.5) || (abs(p.x) < 21.4 && p.y < -40.8 && p.y > -56.2);
 }
+// The meadow comes up over the floor of the open church (`FloorShow::sink`): seen from the floor, that is
+// the floor sinking into it, and rising out again.
+fn sunk() -> f32 {
+    return F.floor.x;
+}
+fn ground_y() -> f32 {
+    return mix(GROUND, 0.07, sunk());
+}
+// Grass grows on the church's ground only when it is there; never through the altar's steps.
+fn bare(p: vec2<f32>) -> bool {
+    if !footprint(p) { return false; }
+    return sunk() < 0.72 || (abs(p.x) < 6.0 && p.y < -59.5 && p.y > -73.0);
+}
 fn land(p: vec2<f32>) -> f32 {
     let d = distance(p, CHURCH.xz);
     let a = n3(vec3<f32>(p / 900.0, 0.13));
@@ -107,7 +120,10 @@ fn land(p: vec2<f32>) -> f32 {
     // Hills round the edge, highest to the right of the altar; the west of the sun stays open.
     let right = smoothstep(-0.30, 0.7, dot(normalize(p - CHURCH.xz + vec2<f32>(0.01)), vec2<f32>(0.98, 0.20)));
     h += far * (0.06 + 1.0 * right) * (pow(max(b.r, 0.0), 2.0) * 1500.0 + (b2.a - 0.35) * 260.0 - 160.0);
-    return GROUND + max(h, -14.0);
+    // Uneven on its way up, so that it takes the floor in patches.
+    let s = sunk();
+    let lumps = (n3(vec3<f32>(p / 21.0, 0.37)).g - 0.75) * 1.5 * s * (1.0 - s) * 2.0;
+    return ground_y() + max(h, -14.0) + min(lumps, 0.0);
 }
 // The dance: fronts that spread from the church on every kick, and slow swells with the bass.
 fn dance(p: vec2<f32>) -> vec2<f32> {
@@ -176,6 +192,16 @@ fn fs_land(v: LandV) -> @location(0) vec4<f32> {
     c *= vec3<f32>(1.5, 0.95, 0.60) * lit * (1.0 + 3.0 * back + 1.4 * wind.x);
     c += vec3<f32>(0.0, 0.035, 0.030) * (0.3 + 0.7 * F.world2.w) * (0.5 + b.r);
     c += tint(vec3<f32>(0.05, 0.9, 0.65), F.colors[1].rgb, 0.4) * w.x * smoothstep(1.0, 0.72, F.world3.y) * 0.12 * f;
+    // Close by, matted stalks and moss: two layers of short streaks, each patch lying its own way.
+    let close = smoothstep(16.0, 5.0, l) * smoothstep(0.03, 0.01, px);
+    if close > 0.0 {
+        let q = v.p.xz + 0.25 * (n3(vec3<f32>(v.p.xz / 3.0, 0.6)).rg - 0.5);
+        let s1 = n3(vec3<f32>(dot(q, vec2<f32>(0.8, 0.6)) * 2.6, dot(q, vec2<f32>(-0.6, 0.8)) * 0.35, 0.2)).b;
+        let s2 = n3(vec3<f32>(dot(q, vec2<f32>(0.5, -0.87)) * 3.4, dot(q, vec2<f32>(0.87, 0.5)) * 0.5, 0.7)).g;
+        let straw = smoothstep(0.42, 0.72, 0.6 * s1 + 0.4 * s2);
+        let mat = mix(vec3<f32>(0.020, 0.018, 0.008), vec3<f32>(0.26, 0.125, 0.035), straw * (0.4 + 0.9 * b.g));
+        c = mix(c, mat * (0.8 + 1.5 * back + 0.8 * wind.x), 0.85 * close);
+    }
     return vec4<f32>(air(c, v.p) * F.world.w, cover);
 }
 
@@ -201,9 +227,9 @@ fn grass(v: u32, i: u32, side: u32, cell: f32, blades: u32, size: f32) -> GrassV
     let h = seed3(id, b * 6u);
     let k = seed3(id, b * 6u + 3u);
     let xz = (g + 0.5 + (h.xy - 0.5) * 1.5) * cell;
-    let rough_away = vec3<f32>(xz.x, GROUND, xz.y) - F.eye.xyz;
+    let rough_away = vec3<f32>(xz.x, ground_y(), xz.y) - F.eye.xyz;
     // Behind, inside the church, or past the edge of the patch.
-    if footprint(xz) || dot(rough_away, F.cam_fwd.xyz) < -3.0 || max(abs(xz.x - F.eye.x), abs(xz.y - F.eye.z)) > cell * f32(side) * 0.5 {
+    if bare(xz) || dot(rough_away, F.cam_fwd.xyz) < -3.0 || max(abs(xz.x - F.eye.x), abs(xz.y - F.eye.z)) > cell * f32(side) * 0.5 {
         return o;
     }
     let c0 = clip(F.eye.xyz + rough_away);
@@ -215,6 +241,9 @@ fn grass(v: u32, i: u32, side: u32, cell: f32, blades: u32, size: f32) -> GrassV
     let patch_n = n3(vec3<f32>(xz / 38.0, 0.55));
     let flower = select(0.0, 1.0, h.z < (0.03 + 0.20 * smoothstep(0.55, 0.72, patch_n.g + patch_n.r * 0.2)) * select(0.35, 1.0, cell < 1.0) && b == 0u);
     var height = size * (0.40 + 0.95 * k.x) * (0.35 + 1.25 * patch_n.r) * select(1.0, 1.25, flower > 0.5);
+    if footprint(xz) {
+        height *= 0.55 * smoothstep(0.72, 1.0, sunk());
+    }
     // Three pieces: two quads and a tip.
     let q = v % 15u;
     var row: f32;
@@ -307,13 +336,13 @@ fn vs_fireflies(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) 
     let box_m = vec2<f32>(120.0, 120.0);
     var xz = e.xz + (fract(h.xy + (vec2<f32>(0.7, 0.4) * ph - e.xz) / box_m) - 0.5) * box_m;
     xz += vec2<f32>(sin(ph * 0.7 + g.x * 9.0), cos(ph * 0.6 + g.y * 9.0)) * 1.6;
-    let p = vec3<f32>(xz.x, GROUND + 0.8 + 9.0 * h.z * h.z * h.z + 0.6 * sin(ph * 0.9 + g.z * 9.0) + 1.5 * F.world3.y * g.x, xz.y);
+    let p = vec3<f32>(xz.x, ground_y() + 0.8 + 9.0 * h.z * h.z * h.z + 0.6 * sin(ph * 0.9 + g.z * 9.0) + 1.5 * F.world3.y * g.x, xz.y);
     let blink = pow(0.5001 + 0.5 * sin(ph * (0.8 + g.y) + g.z * TAU), 3.0);
     let s = sprite(p, 0.045, 0.8, v);
     let d = distance(p, e);
     let c = mix(vec3<f32>(1.0, 0.62, 0.16), tint(vec3<f32>(0.1, 1.0, 0.7), F.colors[1].rgb, 0.4), step(0.55, g.x));
     let k = blink * (1.4 + 1.6 * F.world3.x) * s.gain * smoothstep(1.0, 3.0, d) * smoothstep(60.0, 45.0, d) * solid(AURORA) * F.world.w;
-    if footprint(xz) {
+    if bare(xz) {
         return FlyV(NOWHERE, vec2<f32>(0.0), vec3<f32>(0.0));
     }
     return FlyV(s.pos, s.q.xy, c * k);

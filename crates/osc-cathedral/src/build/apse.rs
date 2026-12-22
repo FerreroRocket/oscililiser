@@ -10,6 +10,7 @@ use super::profile::{Arch, Shaft, cluster, reveal, rib};
 use super::vault::{Cell, T, boss, rib_half, web};
 use super::wall::{arch_wall, colonnette, face, panes, string_part, surround};
 use super::{Bay, RIB_FLOW};
+use crate::crumble::Role;
 use crate::plan;
 use osc_core::cathedral::Zone;
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -331,7 +332,9 @@ pub fn build(c: &mut Church) {
         for i in 0..7 {
             let p = a.lerp(e, i as f32 / 6.0)
                 + (a.lerp(e, 0.5) - v(0.0, 0.0, plan::APSE_Z)).unit() * 0.35;
-            c.round(p, 0.42);
+            c.round(p, 0.42, b.zone);
+            // Part of the wall, not a pillar.
+            c.colliders.last_mut().expect("just added").role = Role::Panel;
         }
     }
 
@@ -413,7 +416,7 @@ pub fn build(c: &mut Church) {
         }
         c.put(statue, corner, Zone::Furniture);
         c.put(canopy, corner, Zone::Furniture);
-        c.round(corner.o, 0.5);
+        c.round(corner.o, 0.5, z);
     }
     let b = boss(c, 0.8, plan::FLOW_CROWN);
     c.put(

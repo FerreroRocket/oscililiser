@@ -4,6 +4,7 @@ use crate::flight::{self, Pose};
 use crate::frame::View;
 use bytemuck::{Pod, Zeroable};
 use osc_cathedral::Model;
+use osc_cathedral::crumble::Role;
 use osc_cathedral::model::{NO_LAMP, Piece, Vertex, material};
 use osc_cathedral::plan;
 use osc_core::cathedral::{CathedralState, NUM_ALCOVES, World, Zone};
@@ -73,6 +74,7 @@ pub struct Scene {
     parts: Vec<Part>,
     pieces: Vec<Piece>,
     radius: Vec<f32>,
+    role: Vec<Role>,
     poses: Vec<Pose>,
     moved: bool,
     vertices: wgpu::Buffer,
@@ -145,6 +147,7 @@ impl Scene {
         let mut indices = Vec::with_capacity(model.indices.len() * 2);
         let mut parts = Vec::new();
         let mut radius = vec![0.0f32; model.pieces.len()];
+        let mut role = vec![Role::Loose; model.pieces.len()];
         for m in &model.modules {
             let cut = |first: u32, n: u32| &model.indices[first as usize..(first + n) as usize];
             let full = split(
@@ -164,6 +167,7 @@ impl Scene {
             let pieces = m.first_piece..m.first_piece + m.piece_count;
             for i in pieces.clone() {
                 let s = model.pieces[i as usize].scale;
+                role[i as usize] = m.role;
                 radius[i as usize] = m.radius * s[0].max(s[1]).max(s[2]);
             }
             parts.push(Part {
@@ -276,6 +280,7 @@ impl Scene {
             parts,
             pieces,
             radius,
+            role,
             poses,
             moved: false,
             vertices,
@@ -291,11 +296,22 @@ impl Scene {
 
     /// Move every stone to where the state puts it, and upload the per-frame scene data.
     pub fn update(&mut self, queue: &wgpu::Queue, s: &CathedralState, detail: u32, mirror: bool) {
-        let broken = flight::broken(&s.broken);
+        let broken = flight::broken(&s.broken) || s.floor.dance > 0.0;
         if broken || self.moved {
             for (i, (pose, p)) in self.poses.iter_mut().zip(&self.pieces).enumerate() {
                 *pose = if broken {
-                    flight::pose(p, i as u32, self.radius[i], &s.broken, s.camera.pos)
+                    {
+                        let at = i;
+                        flight::pose(
+                            p,
+                            i as u32,
+                            self.radius[at],
+                            self.role[at],
+                            &s.broken,
+                            &s.floor,
+                            s.camera.pos,
+                        )
+                    }
                 } else {
                     Pose::home(p)
                 };

@@ -2,7 +2,7 @@
 
 use super::build;
 use super::math::V;
-use crate::model::{Collider, Model, NO_LAMP, Piece};
+use crate::model::{Model, NO_LAMP, Piece, Shape};
 use crate::plan;
 use osc_core::cathedral::NUM_ZONES;
 use std::sync::OnceLock;
@@ -287,9 +287,9 @@ fn a_visitor_can_reach_everything() {
     const S: f32 = 0.2;
     let r = 0.35;
     let free = |x: f32, z: f32| {
-        m.colliders.iter().all(|c| match *c {
-            Collider::Circle { at, r: q } => (x - at[0]).hypot(z - at[1]) > q + r,
-            Collider::Box { min, max } => {
+        m.colliders.iter().all(|c| match c.shape {
+            Shape::Circle { at, r: q } => (x - at[0]).hypot(z - at[1]) > q + r,
+            Shape::Box { min, max } => {
                 let dx = (min[0] - x).max(x - max[0]).max(0.0);
                 let dz = (min[1] - z).max(z - max[1]).max(0.0);
                 dx.hypot(dz) > r

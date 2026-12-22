@@ -12,7 +12,7 @@ struct Piece {
 struct Pose {
     pos: vec4<f32>,  // xyz, how loose (0 home .. 1)
     quat: vec4<f32>,
-    shrink: vec4<f32>, // x
+    shrink: vec4<f32>, // size, how much has crumbled (< 0 = nothing), role (osc_cathedral::crumble::Role)
 }
 struct Seg {
     a: vec4<f32>, // module space, flow
@@ -54,6 +54,33 @@ fn dissolve_at(rest: vec3<f32>) -> f32 {
     let fine = textureSampleLevel(grain_tex, repeat_samp, rest * 0.16, 0.0).a;
     let sweep = clamp((-rest.z * 0.6 + (28.0 - rest.y)) / 75.0, 0.0, 1.0);
     return 0.03 + 0.94 * clamp(broad * 0.70 + fine * 0.10 + 0.08 + (sweep - 0.5) * 0.8, 0.0, 1.0);
+}
+
+// When this spot crumbles as its zone breaks up, 0 first .. 1 last: `crumble::field` in osc-cathedral plus
+// the grain of the break. Gone where crumble_at < poses[].shrink.y.
+fn crumble_at(rest: vec3<f32>, zone: u32, role: f32) -> f32 {
+    let n = 0.5 + 0.25 * sin(rest.x * 0.61 + 1.7 * sin(rest.z * 0.23 + 0.5))
+        + 0.25 * sin(rest.z * 0.53 + rest.y * 0.41 + 1.3 * sin(rest.x * 0.37));
+    var f: f32;
+    if role > 1.5 {
+        f = 0.08 + 0.84 * (0.35 * n + 0.65 * (1.0 - clamp(rest.y / 26.0, 0.0, 1.0)));
+    } else {
+        let from_z = select(0.0, -55.0, zone == 7u);
+        let v = abs(2.0 * fract((from_z - rest.z) / 7.0) - 1.0);
+        let u = min(abs(rest.x) / 6.5, 1.0);
+        var middle = 0.5;
+        if zone == 0u || (zone == 7u && rest.y > 20.0 && rest.z > -69.0) {
+            middle = min(min(abs(u - v), 1.0 - max(u, v)) * 2.5, 1.0);
+        } else if zone == 1u || zone == 2u {
+            middle = min((1.0 - v) * 1.3, 1.0);
+        }
+        f = 0.10 + 0.80 * (0.5 * n + 0.5 * (1.0 - middle));
+    }
+    // Lumps the size of a hand and of a head, and a crack running here and there.
+    let broad = textureSampleLevel(cells_tex, repeat_samp, rest * 0.11, 0.0);
+    let grain = textureSampleLevel(grain_tex, repeat_samp, rest * 0.55, 0.0).a;
+    f += (broad.a - 0.5) * 0.30 + (grain - 0.5) * 0.12 - 0.10 * (1.0 - smoothstep(0.0, 0.12, broad.r));
+    return clamp(f, 0.0, 1.0);
 }
 
 // The travelling pulses at a spot: comets with a sharp head. `soften` widens the head (m).

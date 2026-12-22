@@ -173,6 +173,7 @@ pub struct FrameUniform {
     stone: [f32; 4],
     epicentre: [f32; 4],
     formation: [f32; 4],
+    floor: [f32; 4],
     zones: [[f32; 4]; NUM_ZONES],
     world: [f32; 4],
     world2: [f32; 4],
@@ -222,6 +223,8 @@ impl FrameUniform {
         u.stone = [s.veins, b.crack, b.jolt, b.drift];
         u.epicentre = with(b.epicentre, b.shock);
         u.formation = [b.formation as u32 as f32, b.turn, 0.0, 0.0];
+        let f = &s.floor;
+        u.floor = [f.sink, f.neon, f.dance, s.overlay];
         u.zones = b.zones.map(|z| [z.out, z.fall, z.float, z.gather]);
         let o = &s.world;
         u.world = [o.kind as u32 as f32, o.next as u32 as f32, o.mix, o.level];

@@ -581,7 +581,7 @@ pub fn build(c: &mut Church, w: &Walls) {
         }
         // Its collider.
         let (a, b) = (bay.f.pt(v(5.9, 0.0, -3.5)), bay.f.pt(v(6.9, 0.0, 3.5)));
-        c.wall(a, b);
+        c.wall(a, b, bay.zone);
     }
 }
 

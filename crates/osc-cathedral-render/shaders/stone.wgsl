@@ -47,6 +47,7 @@ struct DepthOut {
     @location(0) rest: vec3<f32>,
     @location(1) y: f32,
     @location(2) @interpolate(flat) zone: u32,
+    @location(3) @interpolate(flat) worn: vec2<f32>, // crumbled, role
 }
 @vertex
 fn vs_depth(@location(0) pos: vec3<f32>, @location(5) piece: u32) -> DepthOut {
@@ -56,12 +57,29 @@ fn vs_depth(@location(0) pos: vec3<f32>, @location(5) piece: u32) -> DepthOut {
     o.rest = at.rest;
     o.y = at.now.y;
     o.zone = pieces[piece].zone;
+    o.worn = poses[piece].shrink.yz;
     return o;
 }
-// Only while the stone dissolves.
+// How far a spot is from the edge of a hole, m (< 0 = gone), from a 0..1 field and its threshold.
+fn to_edge(field: f32, gone: f32, px: f32) -> f32 {
+    // Up close the 8-bit field is too coarse for a derivative: assume its usual slope there.
+    let slope = mix(0.15, clamp(fwidth(field) / px, 0.02, 1.0), smoothstep(0.004, 0.015, px));
+    return (field - gone) / slope;
+}
+// Only while there are holes. Their edges are smooth: as many samples as the pixel is covered.
 @fragment
-fn fs_dissolve(i: DepthOut) {
-    if i.zone != ZONE_FLOOR && dissolve_at(i.rest) < F.skin2.z { discard; }
+fn fs_dissolve(i: DepthOut) -> @builtin(sample_mask) u32 {
+    let px = max(distance(i.rest, F.eye.xyz), 0.2) * F.cam_up.w * 2.0 * F.size.w;
+    let skeleton = F.skin2.z;
+    // Derivatives need every pixel to get here.
+    let a = to_edge(dissolve_at(i.rest), skeleton, px);
+    let b = to_edge(crumble_at(i.rest, i.zone, i.worn.y), i.worn.x, px);
+    var d = 1e3;
+    if skeleton > 0.0 && i.zone != ZONE_FLOOR { d = a; }
+    if i.worn.x > 0.0 { d = min(d, b); }
+    let cover = clamp(d / px + 0.5, 0.0, 1.0);
+    if cover < 0.13 { discard; }
+    return array<u32, 5>(0u, 8u, 9u, 11u, 0xffffffffu)[u32(cover * 4.0 + 0.5)];
 }
 
 // ---------------------------------------------------------------- light
@@ -212,11 +230,12 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     // How far this spot is from the dissolving edge, in metres.
     var to_rim = 1e3;
     if F.skin2.z > 0.0 {
-        let field = dissolve_at(rest);
-        // Up close the 8-bit field is too coarse for a derivative: assume its usual slope there.
-        let slope = mix(0.15, clamp(fwidth(field) / px, 0.02, 1.0), smoothstep(0.004, 0.015, px));
-        to_rim = (field - F.skin2.z) / slope;
+        to_rim = to_edge(dissolve_at(rest), F.skin2.z, px);
     }
+    // ... and from where it broke off.
+    var to_break = 1e3;
+    let worn = poses[piece].shrink.y;
+    if worn > 0.0 { to_break = to_edge(crumble_at(rest, zone, poses[piece].shrink.z), worn, px); }
 
     if mat_id == 5u {
         // Candle flames.
@@ -284,6 +303,18 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         gloss = 30.0;
         f0 = vec3<f32>(0.04);
     }
+    let inside = !front && mat_id != 3u;
+    if inside {
+        // The broken inside of the stone: rough rubble, no carving, no marbling.
+        albedo = vec3<f32>(0.30, 0.25, 0.20) * (0.45 + 0.9 * g1.a);
+        bump = (g1.xyz - 0.5) * 1.6 + (g2.xyz - 0.5) * 0.8;
+        f0 = vec3<f32>(0.0);
+        reflect_k = 0.0;
+    }
+    // Fresh stone along the break, lighter and rougher.
+    let fresh = 1.0 - smoothstep(0.02, 0.10 + 0.16 * g1.a, to_break);
+    albedo = mix(albedo, vec3<f32>(0.70, 0.62, 0.52) * (0.55 + 0.7 * g1.a), 0.75 * fresh * f32(mat_id == 0u && !inside));
+    bump += (g1.xyz - 0.5) * 1.4 * fresh;
     let n = normalize(flat_n + quat_rotate(q, bump));
 
     // ---- light
@@ -299,6 +330,13 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     let rim = falloff(max(dot(n, v), 0.0), 3.0);
     let sky = S.world_light.rgb * (0.3 + 0.7 * max(dot(n, normalize(vec3<f32>(0.35, 0.5, -0.8))), 0.0)) * (0.4 + 0.6 * ao);
     light += sky * open * 0.9;
+    // Neon over the stone: every edge is a tube that lights the stone beside it, and all of them the room.
+    let neon = F.floor.w;
+    if neon > 0.003 {
+        let hue = mix(F.colors[0].rgb, F.colors[1].rgb, 0.5 + 0.5 * sin(rest.z * 0.09 + flow * 0.11 - F.stone.w * 0.25));
+        let beside = max(exp(-max(off_edge, 0.0) * 3.2), 0.9 * exp(-max(off_vein, 0.0) * 2.6) * f32(i.local.w > 0.02));
+        light += hue * neon * (0.95 * beside * (0.3 + 0.7 * ao_raw) + 0.16 * (0.5 + 0.5 * ao)) * select(1.0, 0.5, zone == ZONE_FLOOR);
+    }
     if loose > 0.0 {
         // Flying stones are lit from within the swarm, in the theme's colours, and it beats.
         let core = vec3<f32>(0.0, 15.0, p.z * 0.75 - 9.0) - p;
@@ -321,7 +359,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     color += S.world_light.rgb * rim * open * 0.55;
 
     // ---- projections
-    if F.skin.w > 0.001 && mat_id != 1u {
+    if F.skin.w > 0.001 && mat_id != 1u && !inside {
         let s = Spot(rest, unroll(rest, rest_n), rest_n, flow, vein, edge, ao_raw, px);
         // The projectors stand along the nave's axis: they rake the walls, and hardly reach the aisles, so
         // that the alcoves keep their own light.
@@ -336,7 +374,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
 
     // ---- light inside the stone
     let theme = mix(F.colors[0].rgb, F.colors[1].rgb, 0.5 + 0.5 * sin(flow * 0.22 + rest.z * 0.07));
-    if mat_id != 4u {
+    if mat_id != 4u && !inside {
         let pulses = pulse_light(flow, rest.z, zone, 0.5);
         var glow = vec3<f32>(0.0);
         let floor_dim = select(1.0, 0.35, zone == ZONE_FLOOR);
@@ -408,14 +446,14 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         }
         // The ground of the neon world: dark glass with a fine grid.
         let sk = F.skin2.z;
-        if sk > 0.0 && zone == ZONE_FLOOR {
-            let gone = smoothstep(0.0, 0.06, sk - dissolve_at(rest) * 0.98);
+        if max(sk, F.floor.y) > 0.0 && zone == ZONE_FLOOR {
+            let gone = max(smoothstep(0.0, 0.06, sk - dissolve_at(rest) * 0.98) * step(1e-4, sk), F.floor.y);
             let cell = abs(fract(rest.xz / 1.75 + 0.5) - 0.5) * 1.75;
             let line = max(1.0 - smoothstep(0.012, 0.022 + px * 1.3, cell.x), 1.0 - smoothstep(0.012, 0.022 + px * 2.2 / max(nv, 0.12) * 0.35, cell.y));
             let wave = 0.35 + 0.65 * pow(unit(cos(rest.z * 0.16 + F.stone.w * 0.9)), 4.0) + F.world3.y;
             let fadeout = 1.0 / (1.0 + px * 45.0);
             color = mix(color, color * 0.55 + F.colors[2].rgb * 0.01, gone);
-            color += gone * theme * line * wave * fadeout * (0.35 + 0.5 * F.skin2.w);
+            color += gone * theme * line * wave * fadeout * (0.35 + 0.5 * max(F.skin2.w, F.floor.y));
         }
     }
 
@@ -428,7 +466,17 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         color += (theme * 2.4 + F.colors[3].rgb * 1.2 * burn) * burn * (0.15 + 0.85 * g2.a) / (1.0 + px * 25.0);
         color += theme * (edge * 0.5 + 0.10 * g1.a) * exp(-d * 2.2);
     }
+    // Where it broke, a last ember of the veins' light, soon out.
+    if worn > 0.0 && !inside {
+        let d = max(to_break, 0.0);
+        color += theme * (0.10 + 0.35 * F.stone.z) * exp(-d * 9.0) * g2.a / (1.0 + px * 25.0);
+    }
     return vec4<f32>(clamp(color, vec3<f32>(0.0), vec3<f32>(24.0)), 1.0);
+}
+
+fn crumbled(i: VsOut) -> bool {
+    let s = poses[i.ids.x].shrink;
+    return s.y > 0.0 && crumble_at(i.rest.xyz, pieces[i.ids.x].zone, s.z) < s.y;
 }
 
 @fragment
@@ -437,6 +485,7 @@ fn fs_stone(i: VsOut, @builtin(front_facing) front: bool) -> StoneOut {
     // The mirror pass has no depth prepass: cut the floor plane and the dissolve here.
     if outside_mirror(i.now.y) { discard; }
     if MIRROR && F.skin2.z > 0.0 && dissolve_at(i.rest.xyz) < F.skin2.z { discard; }
+    if MIRROR && crumbled(i) { discard; }
     return StoneOut(c);
 }
 
@@ -447,6 +496,7 @@ fn fs_glass(i: VsOut, @builtin(front_facing) front: bool) -> StoneOut {
     if outside_mirror(i.now.y) { discard; }
     let sk = F.skin2.z;
     if sk > 0.0 && pieces[i.ids.x].zone != ZONE_FLOOR && dissolve_at(i.rest.xyz) < sk { discard; }
+    if crumbled(i) { discard; }
     return StoneOut(c);
 }
 

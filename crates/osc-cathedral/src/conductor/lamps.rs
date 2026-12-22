@@ -1,4 +1,4 @@
-//! The two key lights (cuts, sweeps and slow travel) and the alcoves played as an instrument.
+//! The two key lights (cuts, and slow fades between moonlit windows) and the alcoves played as an instrument.
 
 use super::anim::{Ease, Env, Tween, hash};
 use super::tune::*;
@@ -6,7 +6,7 @@ use crate::plan::{AlcoveKind, NAVE_BAYS};
 use osc_core::cathedral::{KeyLight, NUM_ALCOVES, NUM_KEYS, Rgb};
 
 /// A curated place for a key light: position, aim, cone (rad), intensity.
-type Place = ([f32; 3], [f32; 3], f32, f32);
+pub type Place = ([f32; 3], [f32; 3], f32, f32);
 
 /// Each throws a completely different set of shadows.
 pub const PLACES: [Place; 10] = [
@@ -32,32 +32,33 @@ pub const PLACES: [Place; 10] = [
     ([4.6, 0.6, -10.0], [6.6, 14.0, -30.0], 0.9, 1.2),
 ];
 
+/// Quiet music: moonlight from outside, through the windows. A light among the pillars would show as a
+/// drifting lamp, so these stand still and take turns.
+pub const CALM: [Place; 5] = [
+    // Through the clerestory on the right ...
+    ([26.0, 38.0, -20.0], [-5.0, 8.0, -28.0], 0.7, 13.0),
+    // ... and on the left.
+    ([-26.0, 38.0, -34.0], [5.0, 8.0, -26.0], 0.7, 13.0),
+    // Through the apse, over the altar.
+    ([5.0, 30.0, -96.0], [0.0, 5.0, -46.0], 0.5, 14.5),
+    // Through the rose window in the west.
+    ([0.0, 27.0, 26.0], [0.0, 8.0, -30.0], 0.5, 11.5),
+    // Through the left clerestory, towards the altar.
+    ([-24.0, 40.0, -8.0], [4.0, 9.0, -44.0], 0.7, 13.0),
+];
+
 #[derive(Debug, Clone, Copy)]
 struct Slot {
-    pos: [Tween; 3],
-    target: [Tween; 3],
-    cone: Tween,
-    power: Tween,
+    place: Place,
     gain: Tween,
 }
 
 impl Slot {
     fn at(p: Place, gain: f32) -> Slot {
         Slot {
-            pos: p.0.map(Tween::at),
-            target: p.1.map(Tween::at),
-            cone: Tween::at(p.2),
-            power: Tween::at(p.3),
+            place: p,
             gain: Tween::at(gain),
         }
-    }
-
-    fn each(&mut self) -> impl Iterator<Item = &mut Tween> {
-        self.pos.iter_mut().chain(self.target.iter_mut()).chain([
-            &mut self.cone,
-            &mut self.power,
-            &mut self.gain,
-        ])
     }
 }
 
@@ -67,6 +68,7 @@ pub struct Keys {
     active: usize,
     place: usize,
     n: u32,
+    dusk: u32,
     /// Latest start of a move: a hit reported late must not rewind the lights.
     moved: f64,
 }
@@ -74,10 +76,11 @@ pub struct Keys {
 impl Default for Keys {
     fn default() -> Self {
         Keys {
-            slots: [Slot::at(PLACES[0], 1.0), Slot::at(PLACES[2], 0.0)],
+            slots: [Slot::at(CALM[0], 1.0), Slot::at(PLACES[2], 0.0)],
             active: 0,
             place: 0,
             n: 0,
+            dusk: 0,
             moved: f64::NEG_INFINITY,
         }
     }
@@ -92,60 +95,57 @@ impl Keys {
         self.place
     }
 
-    /// Cross-fade to a new place over `dur` seconds (at least 80 ms).
+    /// Cross-fade to a new place over `dur` seconds (at least 80 ms, longer from moonlight).
     pub fn cut(&mut self, at: f64, dur: f64) {
+        let p = PLACES[self.next_place()];
+        self.fade(at, dur, p);
+    }
+
+    /// Slowly to the next moonlight.
+    pub fn calm(&mut self, at: f64, dur: f64) {
+        self.dusk = self.dusk.wrapping_add(1);
+        self.fade(at, dur, CALM[self.dusk as usize % CALM.len()]);
+    }
+
+    fn fade(&mut self, at: f64, dur: f64, p: Place) {
         let t = at.max(self.moved);
         let other = 1 - self.active;
         if self.slots[other].gain.value(t) > 0.01 {
             return;
         }
         self.moved = t;
-        let p = PLACES[self.next_place()];
-        let dur = dur.max(0.08);
+        // Moonlight fills the church: it never snaps on or off.
+        let moon = |p: &Place| CALM.contains(p);
+        let least = if moon(&p) || moon(&self.slots[self.active].place) {
+            KEY_MOON_S
+        } else {
+            0.08
+        };
+        let dur = dur.max(least);
         self.slots[other] = Slot::at(p, 0.0);
         self.slots[other].gain.go(1.0, t, dur, Ease::Smooth);
         self.slots[self.active].gain.go(0.0, t, dur, Ease::Smooth);
         self.active = other;
     }
 
-    /// The light itself moves to a new place, so the shadows sweep across the carving.
-    pub fn travel(&mut self, at: f64, dur: f64) {
-        let t = at.max(self.moved);
-        self.moved = t;
-        let p = PLACES[self.next_place()];
-        let s = &mut self.slots[self.active];
-        for (i, tw) in s.pos.iter_mut().enumerate() {
-            tw.go(p.0[i], t, dur, Ease::Smooth);
-        }
-        for (i, tw) in s.target.iter_mut().enumerate() {
-            tw.go(p.1[i], t, dur, Ease::Smooth);
-        }
-        s.cone.go(p.2, t, dur, Ease::Smooth);
-        s.power.go(p.3, t, dur, Ease::Smooth);
-    }
-
     pub fn rebase(&mut self, then: f64, now: f64) {
         self.moved = now;
         for s in &mut self.slots {
-            s.each().for_each(|tw| tw.rebase(then, now));
+            s.gain.rebase(then, now);
         }
     }
 
-    /// `level` scales the light, `close` 0..1 draws the lights in on their targets (build-ups).
+    /// `level` scales the light, `close` 0..1 narrows the beams (build-ups).
     pub fn state(&self, t: f64, color: Rgb, level: f32, close: f32) -> [KeyLight; NUM_KEYS] {
         std::array::from_fn(|i| {
             let s = &self.slots[i];
-            let target: [f32; 3] = std::array::from_fn(|k| s.target[k].value(t));
-            let pos: [f32; 3] = std::array::from_fn(|k| {
-                let p = s.pos[k].value(t);
-                p + (target[k] - p) * 0.3 * close
-            });
-            let k = s.gain.value(t) * s.power.value(t) * level;
+            let (pos, target, cone, power) = s.place;
+            let k = s.gain.value(t) * power * level;
             KeyLight {
                 pos,
                 target,
                 color: color.map(|c| c * k),
-                cone: (s.cone.value(t) * (1.0 - 0.4 * close)).clamp(0.2, 1.2),
+                cone: (cone * (1.0 - 0.4 * close)).clamp(0.2, 1.2),
             }
         })
     }

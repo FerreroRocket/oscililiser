@@ -4,8 +4,10 @@
 //! detail stay exact while the building flies, and it can be tested without a GPU.
 
 use bytemuck::{Pod, Zeroable};
+use osc_cathedral::crumble::{self, Role};
 use osc_cathedral::model::Piece;
-use osc_core::cathedral::{Break, Formation, Zone};
+use osc_cathedral::plan;
+use osc_core::cathedral::{Break, FloorShow, Formation, Zone, ZoneBreak};
 use std::f32::consts::{PI, TAU};
 
 /// A stone now, 48 bytes (mirrors `struct Pose` in geometry.wgsl).
@@ -20,8 +22,12 @@ pub struct Pose {
     pub quat: [f32; 4],
     /// Shrinks the stone: 1 at home, 0 = gone.
     pub shrink: f32,
+    /// How much of it has crumbled ([`osc_cathedral::crumble`]), below 0 = nothing.
+    pub worn: f32,
+    /// Its [`Role`].
+    pub role: f32,
     /// Unused.
-    pub pad: [f32; 3],
+    pub pad: f32,
 }
 
 type V3 = [f32; 3];
@@ -84,7 +90,9 @@ impl Pose {
             loose: 0.0,
             quat: p.quat,
             shrink: 1.0,
-            pad: [0.0; 3],
+            worn: -1.0,
+            role: 0.0,
+            pad: 0.0,
         }
     }
 }
@@ -93,7 +101,7 @@ impl Pose {
 pub fn broken(b: &Break) -> bool {
     b.zones
         .iter()
-        .any(|z| z.out > 0.0 || z.fall > 0.0 || z.float > 0.0 || z.gather > 0.0)
+        .any(|z| z.out > 0.0 || z.fall > 0.0 || z.float > 0.0 || z.gather > 0.0 || z.bones > 0.0)
 }
 
 /// A stone's place in a formation.
@@ -215,13 +223,58 @@ fn lay_along(d: V3, roll: f32) -> [f32; 4] {
 /// and the default `destruction` holds it at 0.6.
 const GATHERED: f32 = 0.55;
 
+/// How far the dancing slabs sink. Metres.
+const DANCE: f32 = 1.3;
+
+/// How deep a floor slab has sunk with the music: rings of waves, still under the visitor's feet and round
+/// the piers that stand on it. Only ever down, so nothing on it is run through.
+fn dance(p: &Piece, i: u32, f: &FloorShow, eye: V3) -> f32 {
+    if f.dance <= 0.0 {
+        return 0.0;
+    }
+    let [x, _, z] = p.pos;
+    let off = |n: f32| (n / plan::BAY - (n / plan::BAY).round()) * plan::BAY;
+    let pier = (x.abs() - plan::NAVE_HALF).hypot(off(z));
+    let altar = x.hypot(z - plan::ALTAR_Z);
+    let free = smooth(1.6, 3.0, pier) * smooth(6.5, 9.0, altar);
+    let near = smooth(2.2, 7.0, (x - eye[0]).hypot(z - eye[2]));
+    // Whole waves every two beats, over a loose chequer that steps on the beat.
+    let d = x.hypot(z + 34.0);
+    let wave = 0.5 - 0.5 * (TAU * (f.beat * 0.5 - d * 0.055)).cos();
+    let step = 0.5 - 0.5 * (TAU * (f.beat * 0.25 + rnd(p.seed, i, 40))).cos();
+    DANCE * f.dance * free * near * (0.7 * wave * wave + 0.3 * step)
+}
+
 /// The pose of stone `i`. `radius` = its bounding radius, `eye` = the walker's eye.
-pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
-    let home = Pose::home(p);
+pub fn pose(
+    p: &Piece,
+    i: u32,
+    radius: f32,
+    role: Role,
+    b: &Break,
+    fs: &FloorShow,
+    eye: V3,
+) -> Pose {
+    let mut home = Pose::home(p);
     let z = &b.zones[(p.zone as usize).min(b.zones.len() - 1)];
     let floor = p.zone == Zone::Floor as u32;
     let rel = add(p.pos, b.epicentre, -1.0);
-    let arrived = smooth(0.0, 7.0, b.shock - len(rel));
+    let mut arrived = smooth(0.0, 7.0, b.shock - len(rel));
+    if role != Role::Loose {
+        // What stands stays put to the millimetre and only crumbles at the holes; the rest flies.
+        let k = arrived;
+        let z = ZoneBreak {
+            out: z.out * k,
+            fall: z.fall * k,
+            float: z.float * k,
+            gather: z.gather * k,
+            bones: z.bones * k,
+        };
+        let front = crumble::front(&z, role);
+        let (free, worn) = crumble::let_go(p.pos, p.zone, role, front);
+        (home.worn, home.role) = (worn, role as u32 as f32);
+        arrived *= free;
+    }
     let stagger = |v: f32, lag: f32, c: u32| {
         (v.clamp(0.0, 1.0) * (1.0 + lag) - lag * rnd(p.seed, i, c)).clamp(0.0, 1.0)
     };
@@ -238,6 +291,9 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
         )
     };
     if out <= 0.0 && float <= 0.0 && fall <= 0.0 && gather <= 0.0 {
+        if floor {
+            home.pos[1] -= dance(p, i, fs, eye);
+        }
         return home;
     }
     let r = |c| rnd(p.seed, i, c);
@@ -258,7 +314,7 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
         let near = smooth(1.5, 8.0, len(add(p.pos, eye, -1.0)));
         let away = [p.pos[0], 0.0, p.pos[2] + 34.0].map(|x| x * (0.05 * float + 0.5 * out));
         let mut pos = add(p.pos, away, near);
-        pos[1] -= (float * (0.03 + 0.16 * sink) + out * 2.0 * r(8)) * near;
+        pos[1] -= (float * (0.03 + 0.16 * sink) + out * 2.0 * r(8)) * near + dance(p, i, fs, eye);
         let a = 0.05 * float * near * wander[1];
         let q = quat_unit([wander[0] * a, 0.0, wander[2] * a, 1.0]);
         return Pose {
@@ -366,7 +422,7 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
         loose,
         quat: quat_unit(quat),
         shrink,
-        pad: [0.0; 3],
+        ..home
     }
 }
 
@@ -391,6 +447,9 @@ mod tests {
                 }
             })
             .collect()
+    }
+    fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
+        super::pose(p, i, radius, Role::Loose, b, &FloorShow::default(), eye)
     }
     fn all(z: ZoneBreak, formation: Formation) -> Break {
         Break {
@@ -417,6 +476,7 @@ mod tests {
             fall: 1.0,
             float: 1.0,
             gather: 1.0,
+            bones: 1.0,
         }; 12];
         b.shock = 0.0;
         for (i, p) in pieces().iter().enumerate() {
@@ -447,6 +507,7 @@ mod tests {
                             fall: d,
                             float: h,
                             gather: g,
+                            bones: 1.0,
                         },
                         f,
                     );
@@ -478,6 +539,7 @@ mod tests {
                     fall: 0.0,
                     float: k,
                     gather: (k * 1.5 - 0.5).max(0.0),
+                    bones: k,
                 };
                 let q = pose(p, i as u32, 1.0, &all(z, Formation::Rings), eye);
                 if let Some(l) = last {
@@ -504,5 +566,56 @@ mod tests {
                 assert!(q.pos[1] < -60.0 && q.shrink < 1e-3);
             }
         }
+    }
+
+    #[test]
+    fn standing_stone_does_not_stir() {
+        let eye = [0.0, 1.7, -4.0];
+        let z = ZoneBreak {
+            out: 0.3,
+            float: 0.5,
+            ..ZoneBreak::default()
+        };
+        let b = all(z, Formation::Rings);
+        let (mut left, mut worn) = (0, 0);
+        for (i, p) in pieces().iter().enumerate().filter(|(_, p)| p.zone < 10) {
+            let fly = |role| super::pose(p, i as u32, 1.0, role, &b, &FloorShow::default(), eye);
+            let rib = fly(Role::Bone);
+            assert_eq!((rib.pos, rib.quat), (p.pos, p.quat));
+            assert!(rib.worn < 0.0);
+            let panel = fly(Role::Panel);
+            left += u32::from(panel.pos != p.pos);
+            worn += u32::from(panel.worn > 0.0);
+        }
+        assert!(left > 50 && worn >= left, "{left} {worn}");
+    }
+
+    #[test]
+    fn dancing_slabs_only_sink_and_never_underfoot() {
+        let mut deepest = 0.0f32;
+        for step in 0..256 {
+            let f = FloorShow {
+                dance: 1.0,
+                beat: step as f32 * 0.25,
+                ..FloorShow::default()
+            };
+            for k in 0..39 {
+                for j in -9..9 {
+                    let mut p = pieces()[0];
+                    p.zone = Zone::Floor as u32;
+                    p.pos = [j as f32 * 2.0 + 1.0, 0.0, -(k as f32) * 2.0 - 1.0];
+                    let eye = [0.0, 1.7, -20.0];
+                    let q = super::pose(&p, 7, 1.4, Role::Loose, &Break::default(), &f, eye);
+                    let down = p.pos[1] - q.pos[1];
+                    assert!((0.0..=DANCE + 1e-3).contains(&down));
+                    let near = (p.pos[0] - eye[0]).hypot(p.pos[2] - eye[2]) < 2.2;
+                    assert!(!near || down == 0.0);
+                    deepest = deepest.max(down);
+                }
+            }
+        }
+        assert!(deepest > 0.8, "{deepest}");
+        // Beats wrap without a jump.
+        assert!((1.0 - (TAU * 64.0 * 0.25).cos()).abs() < 1e-4);
     }
 }

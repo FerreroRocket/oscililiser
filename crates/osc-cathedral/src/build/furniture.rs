@@ -86,7 +86,7 @@ pub fn build(c: &mut Church) {
         for g in [-1.0, 1.0] {
             let p = v(g * x, 0.0, zz);
             c.put(stand, Frame::at(p), z);
-            c.round(p, 0.2);
+            c.round(p, 0.2, z);
         }
     }
     // Pews either side of the middle aisle, leaving every bay open to the aisles.
@@ -140,7 +140,7 @@ pub fn build(c: &mut Church) {
             for d in [-1.6, -0.55, 0.5, 1.55] {
                 c.put(pew, Frame::at(v(g * 3.35, 0.0, zz + d)), z);
             }
-            c.wall(v(g * 2.0, 0.0, zz - 1.7), v(g * 4.7, 0.0, zz + 2.05));
+            c.wall(v(g * 2.0, 0.0, zz - 1.7), v(g * 4.7, 0.0, zz + 2.05), z);
         }
     }
     // Choir rail.
@@ -167,7 +167,7 @@ pub fn build(c: &mut Church) {
                 z,
             );
         }
-        c.wall(v(g * 1.7, 0.0, -56.75), v(g * 4.9, 0.0, -56.45));
+        c.wall(v(g * 1.7, 0.0, -56.75), v(g * 4.9, 0.0, -56.45), z);
     }
 }
 

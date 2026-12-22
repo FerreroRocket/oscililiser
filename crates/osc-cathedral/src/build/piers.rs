@@ -208,7 +208,7 @@ pub fn build(c: &mut Church, w: &Walls) {
                 zone,
             );
             c.put(cap, f, zone);
-            c.round(f.o, 1.02);
+            c.round(f.o, 1.02, zone);
         }
         for i in 0..5 {
             let y = from + shaft_h * i as f32;
@@ -313,7 +313,7 @@ pub fn build(c: &mut Church, w: &Walls) {
                 c.put_flow(id, f.of(Frame::at(Y * y)), (y, 1.0), Zone::Crossing);
             }
             c.put(cap_c, f, Zone::Crossing);
-            c.round(f.o, 1.36);
+            c.round(f.o, 1.36, Zone::Crossing);
         }
     }
 }

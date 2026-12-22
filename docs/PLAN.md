@@ -302,6 +302,8 @@ A separate app in the same binary (`--cathedral`): a procedural Gothic church to
 turned to neon by the same analysis. Detail and results: `docs/history/PHASE16.md`.
 - **Contract:** `osc-core/src/cathedral.rs`. `CathedralState` is one frame of the show: camera, key lights, 36 alcove lamps,
   veins, stone skins, skeleton, how each zone is broken, and the world outside. The renderer keeps no show state of its own.
+  `ZoneBreak::bones` takes the stone skeleton down after the panels, `FloorShow` sinks, lights and dances the floor,
+  `overlay` is neon over the whole stone. `Collider`s and `Module`s carry a `crumble::Role`.
 - **`osc-cathedral`** (pure): plan and model of the church, `Conductor` (music → `CathedralState`), `Walker` (camera).
 - **`osc-cathedral-render`**: draws a `CathedralState`. `strobe` comes from the `FlashLimiter`; all other brightening passes
   the renderer's guard, which limits how fast the picture can get brighter.

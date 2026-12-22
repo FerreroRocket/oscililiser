@@ -10,6 +10,7 @@ const OUT: usize = 0;
 const FALL: usize = 1;
 const FLOAT: usize = 2;
 const GATHER: usize = 3;
+const BONES: usize = 4;
 
 /// Ways of bursting. The last one leaves the stones and shows the neon skeleton.
 pub const EXPLODE: u32 = 0;
@@ -20,9 +21,9 @@ pub const NEON: u32 = 3;
 // Zone order: nave vault, walls L R, aisles L R, piers, crossing, apse, altar, west, floor, furniture.
 type Amounts = [f32; NUM_ZONES];
 const EXPLODE_OUT: Amounts = [
-    0.95, 0.95, 0.95, 0.9, 0.9, 0.3, 0.85, 0.7, 0.12, 0.9, 0.08, 0.95,
+    0.95, 0.95, 0.95, 0.9, 0.9, 0.85, 0.85, 0.85, 0.0, 0.9, 0.0, 0.95,
 ];
-const EXPLODE_FLOAT: Amounts = [0.4, 0.5, 0.5, 0.5, 0.5, 0.35, 0.5, 0.4, 0.2, 0.4, 0.3, 0.6];
+const EXPLODE_FLOAT: Amounts = [0.4, 0.5, 0.5, 0.5, 0.5, 0.35, 0.5, 0.4, 0.0, 0.4, 0.0, 0.6];
 const WALLS_OUT: Amounts = [
     0.9, 0.85, 0.85, 0.82, 0.82, 0.0, 0.5, 0.4, 0.0, 0.85, 0.0, 0.5,
 ];
@@ -30,17 +31,21 @@ const WALLS_FALLS: Amounts = [
     0.0, 0.8, 0.8, 0.9, 0.9, 0.0, 0.25, 0.35, 0.0, 0.85, 0.0, 0.4,
 ];
 const WALLS_FLOAT: Amounts = [
-    0.3, 0.25, 0.25, 0.2, 0.2, 0.1, 0.25, 0.15, 0.05, 0.2, 0.0, 0.5,
+    0.3, 0.25, 0.25, 0.2, 0.2, 0.0, 0.25, 0.15, 0.0, 0.2, 0.0, 0.5,
+];
+/// How much of the stone skeleton goes with an explosion. Broken piers stay as stumps.
+const EXPLODE_BONES: Amounts = [
+    1.0, 1.0, 1.0, 0.95, 0.95, 0.62, 0.8, 0.9, 0.0, 0.95, 0.0, 0.0,
 ];
 // A gentle opening: the vault lifts, the walls part.
 const GENTLE_OUT: Amounts = [
     0.45, 0.3, 0.3, 0.12, 0.12, 0.0, 0.3, 0.15, 0.0, 0.15, 0.0, 0.2,
 ];
 const GENTLE_FLOAT: Amounts = [
-    0.5, 0.3, 0.3, 0.2, 0.2, 0.08, 0.35, 0.25, 0.08, 0.25, 0.0, 0.6,
+    0.5, 0.3, 0.3, 0.2, 0.2, 0.0, 0.35, 0.25, 0.0, 0.25, 0.0, 0.6,
 ];
 const VAULT_OUT: Amounts = [
-    0.95, 0.9, 0.9, 0.85, 0.85, 0.15, 0.8, 0.65, 0.1, 0.85, 0.05, 0.85,
+    0.95, 0.9, 0.9, 0.85, 0.85, 0.0, 0.8, 0.65, 0.0, 0.85, 0.0, 0.85,
 ];
 /// Beats after the burst at which each zone goes, when the vault goes first.
 const VAULT_DELAY: Amounts = [
@@ -71,7 +76,7 @@ enum Phase {
 
 #[derive(Debug, Clone)]
 pub struct Breakup {
-    zones: [[Tween; 4]; NUM_ZONES],
+    zones: [[Tween; 5]; NUM_ZONES],
     phase: Phase,
     pub variant: u32,
     amount: f32,
@@ -94,12 +99,14 @@ pub struct Breakup {
     low_bars: u32,
     /// Set for one frame when the stones land.
     pub landed: bool,
+    /// Beats after an explosion at which the stone skeleton lets go too.
+    bones_wait: f32,
 }
 
 impl Default for Breakup {
     fn default() -> Self {
         Breakup {
-            zones: [[Tween::at(0.0); 4]; NUM_ZONES],
+            zones: [[Tween::at(0.0); 5]; NUM_ZONES],
             phase: Phase::Closed,
             variant: EXPLODE,
             amount: 0.0,
@@ -119,6 +126,7 @@ impl Default for Breakup {
             bursts: 0,
             low_bars: 0,
             landed: false,
+            bones_wait: BONES_WAIT_BEATS,
         }
     }
 }
@@ -215,6 +223,16 @@ impl Breakup {
         self.flare.hit(at, s, 0.012, 0.5 * period);
     }
 
+    /// Open and staying so (not yet on the way home), and since when.
+    pub fn open_since(&self) -> Option<f64> {
+        (self.phase == Phase::Open && self.variant != NEON).then_some(self.burst_at)
+    }
+
+    /// Opened gently.
+    pub fn is_gentle(&self) -> bool {
+        self.phase == Phase::Gentle
+    }
+
     /// The neon-skeleton burst is showing.
     pub fn neon(&self) -> bool {
         self.phase == Phase::Open && self.variant == NEON
@@ -282,6 +300,11 @@ impl Breakup {
             self.shock_from = at;
             self.aim(eye);
         }
+        self.bones_wait = if self.bursts > 1 && variant == EXPLODE {
+            1.0
+        } else {
+            BONES_WAIT_BEATS
+        };
         self.settle_to(at, ear, self.variant);
     }
 
@@ -312,6 +335,14 @@ impl Breakup {
             z[FALL].go(fall * a, start, dur * 1.5, ease);
             z[FLOAT].go(float * a, start, dur.min(1.2), Ease::Out);
             z[GATHER].go(0.0, start, dur, Ease::Smooth);
+            // The panels burst first, and for a while the skeleton stands alone against the world.
+            let wait = f64::from(self.bones_wait) * beat;
+            let bones = if variant == EXPLODE {
+                EXPLODE_BONES[i] * a
+            } else {
+                0.0
+            };
+            z[BONES].go(bones, start + wait, 4.0 * beat, Ease::Smooth);
         }
     }
 
@@ -366,6 +397,7 @@ impl Breakup {
             self.variant = EXPLODE;
             self.bursts = self.bursts.wrapping_add(1);
             self.jolt.hit(at, 1.0, 0.012, ear.beats_s(1.0) as f32);
+            self.bones_wait = 0.0;
             self.settle_to(at, ear, EXPLODE);
         }
     }
@@ -419,6 +451,7 @@ impl Breakup {
             if self.variant == NEON {
                 // The skeleton gives way to real stone in the air.
                 self.variant = EXPLODE;
+                self.bones_wait = 0.0;
                 self.settle_to(ear.t, ear, EXPLODE);
             } else if away >= 8 && r < 0.3 && !held_open && open + 4 < self.planned {
                 self.end(ear, true);
@@ -567,6 +600,7 @@ impl Breakup {
                 fall: if floor { 0.0 } else { v(FALL) },
                 float: (v(FLOAT) + extra).min(1.0),
                 gather: if floor { 0.0 } else { v(GATHER) },
+                bones: v(BONES),
             }
         });
         let since = (t - self.shock_from) as f32;

@@ -328,8 +328,9 @@ impl CathedralRenderer {
         let camera = View::camera(s, aspect);
         let mirrored = camera.mirrored();
         let stone = s.skeleton < SKELETON_ONLY;
-        let dissolving = stone && s.skeleton > 0.0;
-        let lines = s.lines > 0.003 || s.skeleton > 0.0;
+        // Something has holes: by the neon dissolve, or crumbling.
+        let dissolving = stone && (s.skeleton > 0.0 || flight::broken(&s.broken));
+        let lines = s.lines > 0.003 || s.skeleton > 0.0 || s.floor.neon > 0.003;
         // From below the floor there is nothing to mirror.
         let reflect = tier.mirror && s.camera.pos[1] > 0.05;
 
@@ -517,7 +518,7 @@ impl CathedralRenderer {
             church(&mut pass);
             pass.set_pipeline(if dissolving { &p.pre_dissolve } else { &p.pre });
             scene.draw(&mut pass, &main_list, false);
-            pass.set_pipeline(&p.stone);
+            pass.set_pipeline(if dissolving { &p.stone_open } else { &p.stone });
             scene.draw(&mut pass, &main_list, false);
             self.world.draw(&mut pass, &self.main, tier.samples);
             church(&mut pass);

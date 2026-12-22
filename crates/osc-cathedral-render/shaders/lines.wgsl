@@ -9,6 +9,7 @@ struct LineOut {
     @location(3) flow_z: vec2<f32>,
     @location(4) @interpolate(flat) zone: u32,
     @location(5) rest: vec3<f32>,
+    @location(6) @interpolate(flat) worn: vec2<f32>, // crumbled, role
 }
 
 const WORLD_HALF: f32 = 0.016; // half-width of a tube, m
@@ -64,6 +65,7 @@ fn vs_line(@builtin(vertex_index) vi: u32, @location(5) piece: u32) -> LineOut {
     o.flow_z = vec2<f32>(flow, rest.z);
     o.zone = p.zone;
     o.rest = rest;
+    o.worn = poses[piece].shrink.yz;
 
     // Steady colour drifts from the main to the accent colour up the building.
     let hue = 0.5 + 0.5 * sin(rest.z * 0.09 + flow * 0.11 - F.stone.w * 0.25);
@@ -81,6 +83,7 @@ fn vs_line(@builtin(vertex_index) vi: u32, @location(5) piece: u32) -> LineOut {
 
 @fragment
 fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
+    if i.worn.x > 0.0 && crumble_at(i.rest, i.zone, i.worn.y) < i.worn.x { discard; }
     let skeleton = F.skin2.z;
     var level = F.skin2.w;
     if skeleton > 0.0 {
@@ -89,6 +92,11 @@ fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
         let full = smoothstep(0.985, 1.0, skeleton);
         level += 0.95 * max(smoothstep(-0.02, 0.05, d), full);
         level += 0.8 * exp(-abs(d) * 30.0) * (1.0 - full);
+    }
+    if i.zone == ZONE_FLOOR {
+        // Rings of light run out over the neon floor.
+        let d = length(i.rest.xz + vec2<f32>(0.0, 34.0));
+        level += F.floor.y * (0.45 + 1.3 * pow(unit(cos(d * 0.35 - F.stone.w * 1.6)), 4.0) + 0.6 * F.world3.y);
     }
     // Packets of light always wander through the wires.
     let run = fract(i.flow_z.x * 0.055 - F.stone.w * 0.12 + i.flow_z.y * 0.021);

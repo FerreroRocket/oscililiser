@@ -8,6 +8,7 @@
 
 pub mod build;
 pub mod conductor;
+pub mod crumble;
 pub mod model;
 pub mod plan;
 pub mod walk;

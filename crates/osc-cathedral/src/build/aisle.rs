@@ -390,7 +390,7 @@ pub fn build(c: &mut Church, w: &Walls) {
             for id in [sp, sp2] {
                 bay.put(c, id, v(OUTER + 0.10, 0.0, z));
             }
-            c.round(bay.f.pt(v(OUTER, 0.0, z)), 0.5);
+            c.round(bay.f.pt(v(OUTER, 0.0, z)), 0.5, zone);
         }
         for id in &ch.walls {
             bay.put(c, *id, V::default());
@@ -409,7 +409,7 @@ pub fn build(c: &mut Church, w: &Walls) {
         };
         b2.put(c, id, V::default());
         // Colliders: the wall either side of the opening, the chapel's box, the altar.
-        let mut wall = |a: V, b: V| c.wall(bay.f.pt(a), bay.f.pt(b));
+        let mut wall = |a: V, b: V| c.wall(bay.f.pt(a), bay.f.pt(b), bay.zone);
         for g in [-1.0f32, 1.0] {
             wall(
                 v(OUTER - 0.1, 0.0, g * OPEN.w),
@@ -442,7 +442,7 @@ pub fn build(c: &mut Church, w: &Walls) {
             ..*bay
         };
         b2.put(c, id, v(OUTER - plan::CHAPEL_BACK, 0.0, 0.0));
-        let mut wall = |a: V, b: V| c.wall(bay.f.pt(a), bay.f.pt(b));
+        let mut wall = |a: V, b: V| c.wall(bay.f.pt(a), bay.f.pt(b), bay.zone);
         for g in [-1.0f32, 1.0] {
             wall(v(6.9, 0.0, g * 3.2), v(OUTER, 0.0, g * 3.5));
         }

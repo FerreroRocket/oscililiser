@@ -113,8 +113,10 @@ fn all_values(s: &CathedralState) -> Vec<f32> {
     v.extend(b.epicentre);
     v.extend([b.shock, b.drift, b.jolt, b.crack, b.turn]);
     for z in &b.zones {
-        v.extend([z.out, z.fall, z.float, z.gather]);
+        v.extend([z.out, z.fall, z.float, z.gather, z.bones]);
     }
+    let f = &s.floor;
+    v.extend([f.sink, f.neon, f.dance, f.beat, s.overlay]);
     let w = &s.world;
     v.extend([w.mix, w.level, w.reveal, w.phase, w.energy, w.bass]);
     v.extend([w.treble, w.kick, w.snare]);
@@ -132,11 +134,12 @@ fn check_ranges(s: &CathedralState) {
     assert!(s.keys.iter().all(|k| (0.2..=1.2).contains(&k.cone)));
     let b = &s.broken;
     assert!(unit(b.jolt) && unit(b.crack));
-    assert!(
-        b.zones
-            .iter()
-            .all(|z| unit(z.out) && unit(z.fall) && unit(z.float) && unit(z.gather))
-    );
+    assert!(b.zones.iter().all(|z| unit(z.out)
+        && unit(z.fall)
+        && unit(z.float)
+        && unit(z.gather)
+        && unit(z.bones)));
+    assert!(unit(s.floor.sink) && unit(s.floor.neon) && unit(s.floor.dance) && unit(s.overlay));
     let floor = b.zones[Zone::Floor as usize];
     assert!(floor.out <= 0.15 && floor.fall == 0.0 && floor.gather == 0.0);
     let w = &s.world;
@@ -204,8 +207,15 @@ fn the_show_holds_together() {
                     );
                 }
                 // A cut is a cross-fade: the light as a whole doesn't jump.
-                let sum = |s: &CathedralState| s.keys[0].color[1] + s.keys[1].color[1];
-                assert!((sum(a) - sum(b)).abs() < 12.0 * dt, "key light {}", f.t);
+                // Counted where it falls: the moon stands far outside.
+                let sum = |s: &CathedralState| -> f32 {
+                    let at = |k: &osc_core::cathedral::KeyLight| {
+                        let d: f32 = (0..3).map(|i| (k.pos[i] - k.target[i]).powi(2)).sum();
+                        k.color[1] / (0.25 + 0.75 * (d.sqrt() * 0.1).powf(1.5))
+                    };
+                    s.keys.iter().map(at).sum()
+                };
+                assert!((sum(a) - sum(b)).abs() < 8.0 * dt, "key light {}", f.t);
                 // The world changes only through its cross-fade.
                 if a.world.kind != b.world.kind {
                     assert_eq!(b.world.kind, a.world.next, "{}", f.t);

@@ -258,10 +258,10 @@ fn west(c: &mut Church) {
         for id in &side {
             c.put(*id, Frame::at(v(g * 10.05, 0.0, 0.0)), z);
         }
-        c.wall(v(g * 6.0, 0.0, -0.1), v(g * 14.0, 0.0, 1.0));
-        c.wall(v(g * 1.5, 0.0, -0.1), v(g * 6.5, 0.0, 1.0));
+        c.wall(v(g * 6.0, 0.0, -0.1), v(g * 14.0, 0.0, 1.0), z);
+        c.wall(v(g * 1.5, 0.0, -0.1), v(g * 6.5, 0.0, 1.0), z);
     }
-    c.wall(v(-1.6, 0.0, 0.5), v(1.6, 0.0, 1.5));
+    c.wall(v(-1.6, 0.0, 0.5), v(1.6, 0.0, 1.5), z);
 }
 
 /// The rose window: twelve petals round a hexafoil, all from one sector.
@@ -489,7 +489,7 @@ fn organ(c: &mut Church) {
     });
     for x in steps(-5.35, 5.35, 4) {
         c.put(column, Frame::at(v(x * 0.985, 0.0, -2.42)), z);
-        c.round(v(x * 0.985, 0.0, -2.42), 0.3);
+        c.round(v(x * 0.985, 0.0, -2.42), 0.3, z);
     }
     // The case: tall towers outside, falling towards the middle so that the rose stays open.
     for g in [-1.0f32, 1.0] {
@@ -770,14 +770,19 @@ fn transept(c: &mut Church) {
         f.put(c, figures, V::default());
         for x in [-4.0, 4.0] {
             f.put(c, side_fig, v(0.0, 0.0, x));
-            c.round(b.f.pt(v(o - 0.5, 0.0, x)), 0.5);
+            c.round(b.f.pt(v(o - 0.5, 0.0, x)), 0.5, Zone::Furniture);
         }
-        c.wall(b.f.pt(v(o - 0.05, 0.0, -6.6)), b.f.pt(v(o + 1.0, 0.0, 6.6)));
-        c.wall(b.f.pt(v(18.65, 0.0, -1.7)), b.f.pt(v(o, 0.0, 1.7)));
+        c.wall(
+            b.f.pt(v(o - 0.05, 0.0, -6.6)),
+            b.f.pt(v(o + 1.0, 0.0, 6.6)),
+            b.zone,
+        );
+        c.wall(b.f.pt(v(18.65, 0.0, -1.7)), b.f.pt(v(o, 0.0, 1.7)), b.zone);
         for g in [-1.0, 1.0] {
             c.wall(
                 b.f.pt(v(o0 - 0.1, 0.0, g * 1.65)),
                 b.f.pt(v(o, 0.0, g * 2.15)),
+                b.zone,
             );
         }
     }

@@ -3,8 +3,9 @@
 //! The church is a few dozen **modules** (meshes in local space, origin at the centre of mass) placed as
 //! thousands of rigid **stones** ([`Piece`]). When the building breaks, each stone flies as one body.
 
+use crate::crumble::Role;
 use bytemuck::{Pod, Zeroable};
-use osc_core::cathedral::NUM_ALCOVES;
+use osc_core::cathedral::{NUM_ALCOVES, Zone};
 
 /// No lamp in a [`Piece::lamps`] slot.
 pub const NO_LAMP: u8 = 255;
@@ -113,11 +114,24 @@ pub struct Module {
     pub radius: f32,
     /// Draw into the shadow maps.
     pub casts_shadow: bool,
+    /// What it does when the church breaks up.
+    pub role: Role,
 }
 
-/// Something you can't walk through (seen from above).
+/// Something you can't walk through, as long as it stands (seen from above).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Collider {
+pub struct Collider {
+    /// Its outline.
+    pub shape: Shape,
+    /// It goes when this part of the church goes ...
+    pub zone: Zone,
+    /// ... in this way.
+    pub role: Role,
+}
+
+/// An outline on the floor plan.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Shape {
     /// A pier or statue.
     Circle {
         /// Centre x, z.
