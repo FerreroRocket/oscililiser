@@ -178,10 +178,11 @@ fn px_per_m(w: f32) -> f32 {
     return F.size.y * 0.5 / (F.cam_up.w * max(w, 0.05));
 }
 
-// A glowing beam from a to b. `q` = across, along (both in sigmas), length in sigmas.
+// A glowing beam from a to b. `q` = across, along (both in sigmas), length in sigmas; all x w, and w, so that
+// they interpolate evenly on the screen.
 struct Beam {
     pos: vec4<f32>,
-    q: vec3<f32>,
+    q: vec4<f32>,
     gain: f32,
 }
 const BEAM_REACH: f32 = 4.5;
@@ -190,13 +191,31 @@ fn beam(a0: vec3<f32>, b0: vec3<f32>, sigma: f32, min_px: f32, v: u32) -> Beam {
     var b = clip(b0);
     let near = 0.08;
     if a.w < near && b.w < near {
-        return Beam(NOWHERE, vec3<f32>(9.0), 0.0);
+        return Beam(NOWHERE, vec4<f32>(9.0), 0.0);
     }
-    if a.w < near {
-        a = mix(b, a, (b.w - near) / (b.w - a.w));
-    } else if b.w < near {
-        b = mix(a, b, (a.w - near) / (a.w - b.w));
+    // Keep to a box somewhat larger than the screen (and in front of the eye): each plane is a distance >= 0.
+    let da = array<f32, 5>(a.w - near, 3.0 * a.w - a.x, 3.0 * a.w + a.x, 3.0 * a.w - a.y, 3.0 * a.w + a.y);
+    let db = array<f32, 5>(b.w - near, 3.0 * b.w - b.x, 3.0 * b.w + b.x, 3.0 * b.w - b.y, 3.0 * b.w + b.y);
+    var t0 = 0.0;
+    var t1 = 1.0;
+    for (var i = 0; i < 5; i++) {
+        let x = da[i];
+        let y = db[i];
+        if x < 0.0 && y < 0.0 {
+            return Beam(NOWHERE, vec4<f32>(9.0), 0.0);
+        }
+        if x < 0.0 {
+            t0 = max(t0, x / (x - y));
+        } else if y < 0.0 {
+            t1 = min(t1, x / (x - y));
+        }
     }
+    if t0 >= t1 {
+        return Beam(NOWHERE, vec4<f32>(9.0), 0.0);
+    }
+    let whole = a;
+    a = mix(whole, b, t0);
+    b = mix(whole, b, t1);
     let half = F.size.xy * 0.5;
     let pa = a.xy / a.w * half;
     let pb = b.xy / b.w * half;
@@ -213,30 +232,32 @@ fn beam(a0: vec3<f32>, b0: vec3<f32>, sigma: f32, min_px: f32, v: u32) -> Beam {
     let z = select(a.z, b.z, at_b);
     return Beam(
         vec4<f32>(p / half * w, z, w),
-        vec3<f32>(c.y * BEAM_REACH, select(-BEAM_REACH, l / s + BEAM_REACH, at_b), l / s),
+        vec4<f32>(c.y * BEAM_REACH, select(-BEAM_REACH, l / s + BEAM_REACH, at_b), l / s, 1.0) * w,
         min(want / s, 1.0),
     );
 }
-fn erf_ish(x: f32) -> f32 {
+fn erf_ish(x0: f32) -> f32 {
+    let x = clamp(x0, -4.0, 4.0);
     return tanh(x * (1.1283 + 0.1 * x * x) / (1.0 + 0.05 * x * x));
 }
 // Brightness of a beam: joints of a polyline add up evenly.
-fn beam_light(q: vec3<f32>) -> f32 {
+fn beam_light(qw: vec4<f32>) -> f32 {
+    let q = qw.xyz / qw.w;
     let along = 0.5 * (erf_ish(q.y * 0.7071) - erf_ish((q.y - q.z) * 0.7071));
     let e = max(1.0 - sq(q.x / BEAM_REACH), 0.0);
     return along * (exp(-0.5 * q.x * q.x) + 0.10 * exp(-0.13 * q.x * q.x) * e);
 }
-// A camera-facing square: corners at `reach` radii.
+// A camera-facing square: q.xy = -1..1.
 fn sprite(p: vec3<f32>, r: f32, min_px: f32, v: u32) -> Beam {
     var c = clip(p);
     if c.w < 0.1 {
-        return Beam(NOWHERE, vec3<f32>(9.0), 0.0);
+        return Beam(NOWHERE, vec4<f32>(9.0), 0.0);
     }
     let want = r * px_per_m(c.w);
     let s = max(want, min_px);
     let k = corner(v);
     c = vec4<f32>(c.xy + k * s / (F.size.xy * 0.5) * c.w, c.zw);
-    return Beam(c, vec3<f32>(k, 0.0), min(sq(want / s), 1.0));
+    return Beam(c, vec4<f32>(k, 0.0, 1.0), min(sq(want / s), 1.0));
 }
 // The floor's mirror only shows what is above the floor.
 fn under(p: vec3<f32>) -> bool {

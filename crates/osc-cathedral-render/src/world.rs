@@ -127,6 +127,9 @@ const ITEMS: &[Item] = &{
             false,
             Glow,
         ),
+        item(1, "orb_glow", Free(6), [50, 90, 130], NEBULA, true, Glow),
+        item(1, "orbs", Free(400 * 6), [50, 90, 130], NEBULA, true, Glow),
+        item(1, "links", Free(96 * 6), [5, 8, 12], NEBULA, true, Glow),
     ]
 };
 
