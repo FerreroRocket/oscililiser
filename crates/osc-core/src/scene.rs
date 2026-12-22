@@ -355,6 +355,7 @@ impl SceneColors {
             E::SplitLaser,
             E::Spotlight,
             E::SpotBeam,
+            E::Blinders,
             E::Sweeps,
             E::Accent,
         ] {
@@ -446,6 +447,9 @@ pub struct SceneParams {
     /// Phase 14: the light rig (fixtures, haze, camera, style). Filled by the desk (`osc-show`).
     #[serde(default)]
     pub rig: crate::rig::RigState,
+    /// Phase 15: the Oscilliscape (inactive in every other style). Filled by `osc-scape`.
+    #[serde(default)]
+    pub scape: crate::scape::ScapeState,
     /// Confidence-gated beat clock.
     pub beat: BeatClock,
     /// Phosphor persistence.

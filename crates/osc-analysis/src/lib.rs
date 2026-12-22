@@ -12,6 +12,7 @@
 //! [`fixtures`] generates the synthetic test signals of PLAN §2.5 together with their exact expected outputs.
 
 mod character;
+mod drops;
 mod envelope;
 pub mod fixtures;
 mod impact;
@@ -26,6 +27,7 @@ mod ring;
 mod shape;
 mod spectrum;
 mod sweep;
+mod voices;
 
 pub use envelope::EnvelopeFollower;
 pub use shape::ShapeLog;
@@ -104,6 +106,8 @@ pub struct Analyzer {
     motif: motif::MotifTracker,
     sweep: sweep::SweepTracker,
     shape: shape::ShapeTracker,
+    /// Phase 15: voices for the Oscilliscape (off unless enabled).
+    voices: voices::Voices,
     /// Scratch for this hop's PatternHit/Motif events (appended after the structural ones).
     phase8_events: Vec<Event>,
     /// Envelopes for jitter, flow, harshness, repetition, novelty, tension.
@@ -126,6 +130,8 @@ pub struct Analyzer {
     silence_hold_s: f64,
     /// Phase 10E: impacts (`SubReturn`) on relative low-end contrast.
     impact: impact::ImpactDetector,
+    /// Phase 15A: drops and hits from the raw low end.
+    drops: drops::DropDetector,
     /// Phase 10E: a `Resume` after at least this much silence restarts the adaptive state. Seconds.
     song_change_silence_s: f64,
     /// When the current silence began (stream time), while silent.
@@ -259,6 +265,7 @@ impl Analyzer {
                 spectrum.power.len(),
             ),
             phase8_events: Vec::with_capacity(32),
+            voices: voices::Voices::new(sample_rate, &a.voices, n),
             spectrum,
             pitch,
             pitch_every: a.bass_fft_every.max(1),
@@ -283,6 +290,11 @@ impl Analyzer {
                 hop_s,
                 fft_size as f64 / f64::from(sample_rate),
             ),
+            drops: drops::DropDetector::new(
+                &a.impact.drops,
+                hop_s,
+                fft_size as f64 / f64::from(sample_rate),
+            ),
             song_change_silence_s: f64::from(a.impact.song_change_silence_s.max(0.0)),
             silent_from: None,
             gain_hold_until: f64::NEG_INFINITY,
@@ -304,6 +316,21 @@ impl Analyzer {
     /// The latest raw waveform (updated once per completed hop).
     pub fn waveform(&self) -> &Waveform {
         &self.waveform
+    }
+
+    /// Phase 15: split the music into voices from now on (costs CPU; only the Oscilliscape needs it).
+    pub fn set_voices_enabled(&mut self, on: bool) {
+        self.voices.set_enabled(on);
+    }
+
+    /// Phase 15: the latest voices (all zero, `valid = false`, unless enabled).
+    pub fn voices(&self) -> &osc_core::VoiceFrame {
+        self.voices.frame()
+    }
+
+    /// Phase 15: each voice's share of the latest voice frame's power (lab diagnostics).
+    pub fn voice_energy(&self) -> [f32; osc_core::NUM_VOICES] {
+        self.voices.energy()
     }
 
     /// Raw front-end features of the latest hop.
@@ -339,6 +366,7 @@ impl Analyzer {
             self.loudness.push(l, r);
             if self.pending.len() == 2 * self.hop {
                 self.run_hop();
+                self.voices.update(&self.pending, &self.state);
                 self.pending.clear();
             }
         }
@@ -436,13 +464,11 @@ impl Analyzer {
             &mut self.phase8_events,
         );
         let bar_s = (r.tempo_bpm > 0.0).then(|| 240.0 / f64::from(r.tempo_bpm));
-        self.impact.update(
-            time,
-            &spec.band_db.map(|x| x - gain_db),
-            silent,
-            bar_s,
-            &mut self.phase8_events,
-        );
+        self.impact
+            .update(time, &spec.band_db, silent, bar_s, &mut self.phase8_events);
+        let slam = self
+            .drops
+            .update(time, &spec.band_db, spec.centroid_hz, silent, bar_s);
         if !silent {
             self.motif.update(
                 time,
@@ -516,6 +542,13 @@ impl Analyzer {
 
         // ---- character and sections (Phase 4)
         let mut structural = Vec::new();
+        if self.drops.enabled() {
+            self.character.set_low_out(self.drops.low_out());
+        }
+        if let Some(x) = slam {
+            self.character
+                .slam(x.time, x.drop, x.strength, &mut structural);
+        }
         let c = self.character.update(
             &character::HopInput {
                 time,
@@ -568,6 +601,8 @@ impl Analyzer {
         self.character
             .restart(&self.character_cfg, &self.sections_cfg, t, silence_from);
         self.impact.reset();
+        self.voices.new_song();
+        self.drops.reset();
         self.gain_hold_until = t + GAIN_HOLD_S;
     }
 

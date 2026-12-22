@@ -1,0 +1,80 @@
+# Chase & Status – Selecta
+# Built from your Audacity labels (original labels kept at the bottom).
+# BPM: Measured 178.0 from the file (`osc-lab eval`); no published figure checked.
+# No sections or jitter/flow/harshness ratings: your labels mark moments, not sections, so none were invented.
+# first_downbeat_s is left out: it needs checking by ear.
+
+file = "C&S-Selecta.flac"
+title = "Chase & Status – Selecta"
+genre = "dnb"
+bpm = 178.0
+half_time = false
+# Full flashes. The "small drop" at 97.35 is a cue below (you suggested all blinders, not a full flash).
+drops = [54.12, 75.67, 140.39, 162.10]
+
+# Blinder moments. `all` = every blinder together, `run` = quick individual flashes on the beats,
+# `beat` = blinders playing along with a bassy beat. `run` and `beat` last until `end_s` (your labels
+# give only starts, so the ends are Claude's guesses: the next label, or 8 s at most).
+[[blinders]]
+start_s = 55.94
+end_s = 59.40
+kind = "beat"
+
+[[blinders]]
+start_s = 59.46
+kind = "all"
+
+[[blinders]]
+start_s = 61.27
+end_s = 65.10
+kind = "beat"
+
+[[blinders]]
+start_s = 65.14
+end_s = 67.90
+kind = "run"
+
+[[blinders]]
+start_s = 75.67
+end_s = 83.67
+kind = "beat"
+
+[[blinders]]
+start_s = 97.35
+kind = "all"
+
+[[blinders]]
+start_s = 135.06
+end_s = 140.30
+kind = "run"
+
+[[blinders]]
+start_s = 143.19
+end_s = 151.19
+kind = "beat"
+
+[[blinders]]
+start_s = 157.69
+end_s = 162.00
+kind = "run"
+
+[[blinders]]
+start_s = 162.10
+end_s = 170.10
+kind = "beat"
+
+# ---- Original labels (time s | your note) ----
+#    54.12 | drop
+#    55.94 | blinders
+#    56.94 | blinders
+#    59.46 | flash all blinders
+#    61.27 | blinders
+#    62.27 | blinders
+#    65.14 | quick succession individual blinder flash with beat
+#    75.67 | drop (then bassy beat where blinders should be used)
+#    97.35 | small drop (all blinders?)
+#   135.06 | quick succession indivisual blinders on beats
+#   140.39 | drop
+#   143.19 | blinders (for this bassy beat)
+#   157.69 | quick drum beat (indicidual blinder flashes again)
+#   162.10 | drop (then bassy beat where the blinders should be used)

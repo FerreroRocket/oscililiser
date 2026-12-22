@@ -105,7 +105,7 @@ pub fn vector_parts(rig: &RigState) -> VectorParts {
     match rig.style {
         ShowStyle::Scope => VectorParts::All,
         ShowStyle::Hybrid => VectorParts::Lasers,
-        ShowStyle::Stage | ShowStyle::Classic => VectorParts::None,
+        ShowStyle::Stage | ShowStyle::Classic | ShowStyle::Oscilliscape => VectorParts::None,
     }
 }
 

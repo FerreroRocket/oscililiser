@@ -4,7 +4,7 @@
 //! The structural `SubReturn` of [`crate::character`] needs the sub gone for ≥ `sub_return_min_bars`
 //! on the 30 s-normalised level, so it never sees the short stops of a drop ("beat stops … massive
 //! bass drop" 0.3 s later) and it drifts with the normalisers. This detector works on **relative dB**
-//! of the raw, gain-compensated band levels:
+//! of the raw band levels:
 //!
 //! - `L` = sub + bass power, `B` = broadband power, per hop.
 //! - A *candidate* is a hop where `L` rises `rise_db` over the power mean of the previous `pre_ms`.
@@ -101,7 +101,7 @@ impl ImpactDetector {
         self.ring[(self.pos + n - 1 - back) % n]
     }
 
-    /// One hop. `band_db` are the raw band levels with the onset gain removed. `bar_s`: bar length when
+    /// One hop. `band_db` are the raw band levels. `bar_s`: bar length when
     /// the tempo is known.
     pub fn update(
         &mut self,

@@ -54,7 +54,12 @@ pub fn spearman(x: &[f32], y: &[f32]) -> f32 {
     c / (vx * vy).sqrt().max(1e-9)
 }
 
-pub fn eval_character(config: &Config, annotations: &Path, tracks: &Path) -> Result<()> {
+pub fn eval_character(
+    config: &Config,
+    annotations: &Path,
+    tracks: &Path,
+    only: Option<&str>,
+) -> Result<()> {
     let mut paths: Vec<_> = std::fs::read_dir(annotations)
         .with_context(|| format!("reading {}", annotations.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -73,6 +78,9 @@ pub fn eval_character(config: &Config, annotations: &Path, tracks: &Path) -> Res
         let a = Annotation::load(&p)?;
         let audio_path = tracks.join(&a.file);
         if a.genre == "synthetic" || !audio_path.exists() {
+            continue;
+        }
+        if only.is_some_and(|x| !a.file.contains(x)) {
             continue;
         }
         let audio = wav::read(&audio_path)?;

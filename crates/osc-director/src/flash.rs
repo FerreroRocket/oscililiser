@@ -22,10 +22,29 @@
 //! Config values are sanitised on the way in (NaN counts as the strictest setting), so a broken
 //! hot-reloaded file can't panic the limiter or switch a limit off.
 //!
+//! **Blinders** (Phase 14G, 15B) are flash lamps, so their light passes through here too, every frame
+//! ([`FlashLimiter::limit_lamps`] is the last word on it). For any proposed lamp levels:
+//! 6. **Total light.** `Σ level × luma` never rises more than [`HANDOVER_TOL`] above its lowest value since
+//!    the last granted blinder onset, unless this frame has a granted onset
+//!    ([`FlashLimiter::permit_blinder`], the window shared with the strobe). So slow creeping, twinkle,
+//!    colour changes and chains of small rises can't add up to a flash either.
+//! 7. **Hand-over.** Without an onset a lamp may only come up if the total stays within ±[`HANDOVER_TOL`]
+//!    of the frame before, with everything counted (lamps still decaying too): the light moves, it
+//!    doesn't flash. Otherwise the rise is refused.
+//! 8. **Per spot.** A lamp coming up is an onset *at that spot*, steady total or not. A lamp and all lamps
+//!    within [`SPOT_DEG`] of it as seen by the camera count as one spot, and strobe onsets count at every
+//!    spot. No spot gets more than `max_per_second` onsets in a rolling second; everything but an impact stops
+//!    one short of that, which leaves room for a drop. (A strobe and a lamp onset within [`SPOT_MERGE_S`] are one
+//!    flash at the spot; the shared window of guarantee 2 still counts both.)
+//!
+//! The spot history is kept by direction, not by lamp number, so rebuilding the rig can't reopen it.
+//! Not covered: lamps further apart than [`SPOT_DEG`] whose *glare* overlaps on screen.
+//!
 //! Requests can only *ask* for a flash; the limiter decides. Nothing else in the Director writes
 //! `SceneParams::strobe.level`.
 
 use osc_core::config::FlashConfig;
+use std::collections::VecDeque;
 
 /// Most flash onsets remembered for the rolling-window check. Caps `max_per_second` at this value, and
 /// is the technical ceiling (onsets per rolling second) when the rate limit is switched off.
@@ -36,6 +55,37 @@ const MAX_PENDING: usize = 8;
 const DARK: f32 = 1e-3;
 /// A luminance-contribution rise smaller than this isn't a new flash (a ramp, not a flash).
 const DARK_LUM: f32 = 1e-3;
+
+/// How far the blinders' total light may move in a hand-over without counting as a flash (share).
+pub const HANDOVER_TOL: f32 = 0.10;
+/// Lamps closer together than this, seen from the camera, are one spot. Degrees.
+pub const SPOT_DEG: f32 = 8.0;
+/// A strobe onset and a lamp onset this close together are one flash at the lamp's spot. Seconds.
+pub const SPOT_MERGE_S: f64 = 0.05;
+
+/// One blinder as the limiter sees it: what the desk proposes, and on return what may be shown.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lamp {
+    /// Intensity, 0..1. Lowered by [`FlashLimiter::limit_lamps`] if needed, never raised.
+    pub level: f32,
+    /// Relative luminance of its colour at full level ([`lamp_luma`]).
+    pub luma: f32,
+    /// Unit vector from the camera to the lamp.
+    pub dir: [f32; 3],
+}
+
+/// Phase 15B: what was shown last frame, and each spot's recent onsets.
+#[derive(Debug, Clone, Default)]
+struct LampHistory {
+    dirs: Vec<[f32; 3]>,
+    /// Lowest level of each lamp since its last onset.
+    trough: Vec<f32>,
+    /// Last frame's total light, and its lowest value since the last granted onset.
+    total: f32,
+    total_trough: f32,
+    /// Lamp onsets of the last second: (`mono`, direction).
+    onsets: VecDeque<(f64, [f32; 3])>,
+}
 
 /// A request for a flash.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -96,6 +146,12 @@ pub struct FlashLimiter {
     last_time: Option<f64>,
     /// `mono` of the last recorded onset (strobe or blinder): at most one onset per frame.
     last_onset: f64,
+    /// This frame's blinder onset, granted and not used yet: how many onsets it must leave free at each
+    /// lamp's spot (0 for an impact).
+    blinder_grant: Option<usize>,
+    /// `mono` of recent strobe onsets (for the per-spot windows).
+    strobe_onsets: VecDeque<f64>,
+    lamps: LampHistory,
 }
 
 impl FlashLimiter {
@@ -115,6 +171,9 @@ impl FlashLimiter {
             pending: [None; MAX_PENDING],
             last_time: None,
             last_onset: f64::NEG_INFINITY,
+            blinder_grant: None,
+            strobe_onsets: VecDeque::new(),
+            lamps: LampHistory::default(),
         }
     }
 
@@ -179,6 +238,10 @@ impl FlashLimiter {
         };
         // The rate window runs on real frame time, which only moves forward.
         self.mono += dt as f64;
+        self.blinder_grant = None;
+        let old = self.mono - 1.0;
+        self.strobe_onsets.retain(|&t| t >= old);
+        self.lamps.onsets.retain(|&(t, _)| t >= old);
         // Stream time went backwards (seek / restart) or is invalid: scheduled requests are
         // meaningless now. The rate window, envelope and output carry on untouched.
         let backwards = self.last_time.is_some_and(|t| time < t);
@@ -246,8 +309,9 @@ impl FlashLimiter {
         if wanted_lum > self.lum_out + DARK_LUM {
             if self.rising {
                 self.env = self.env.max(due);
-            } else if self.onsets_in_window(self.mono) < self.max_onsets() {
+            } else if self.onsets_in_window(self.mono) < self.max_onsets() && self.spots_open() {
                 self.record_onset(self.mono);
+                self.strobe_onsets.push_back(self.mono);
                 self.env = self.env.max(due);
             } else {
                 // No room: no rise. Keep decaying from where we are.
@@ -295,10 +359,205 @@ impl FlashLimiter {
         let room = self.max_onsets().saturating_sub(1);
         if self.onsets_in_window(self.mono) < room {
             self.record_onset(self.mono);
+            self.blinder_grant = Some(0);
             true
         } else {
             false
         }
+    }
+
+    /// Phase 15B: like [`FlashLimiter::permit_blinder`], but for flashes that can wait (accents, the start
+    /// of a run): granted only if another blinder flash would still fit after it, so a drop's all-lamp hit
+    /// finds room. With `max_per_second` below 3 there is nothing to reserve and the plain rule applies.
+    pub fn permit_blinder_spare(&mut self, runtime: bool) -> bool {
+        let room = self.max_onsets().saturating_sub(1);
+        if room >= 2 && self.onsets_in_window(self.mono) + 1 >= room {
+            return false;
+        }
+        let ok = self.permit_blinder(runtime);
+        if ok {
+            self.blinder_grant = Some(1);
+        }
+        ok
+    }
+
+    /// Onsets at the spot of `dir` in the last second: distinct frames with a lamp onset within
+    /// [`SPOT_DEG`] (and one more now, if `now`), plus the strobe onsets that don't merge with one of them.
+    fn spot_onsets(&self, dir: [f32; 3], now: bool) -> usize {
+        let near = SPOT_DEG.to_radians().cos();
+        let mut n = 0;
+        let mut last = f64::NEG_INFINITY;
+        let mut merged = [false; MAX_TRACKED];
+        let new = now.then_some(self.mono);
+        let old = self.lamps.onsets.iter();
+        for t in old
+            .filter(|(_, d)| dot(dir, *d) >= near)
+            .map(|(t, _)| *t)
+            .chain(new)
+        {
+            if t != last {
+                n += 1;
+                last = t;
+                for (m, s) in merged.iter_mut().zip(&self.strobe_onsets) {
+                    *m |= (t - s).abs() <= SPOT_MERGE_S;
+                }
+            }
+        }
+        let strobes = self.strobe_onsets.len().min(MAX_TRACKED);
+        n + merged[..strobes].iter().filter(|&&m| !m).count()
+    }
+
+    /// Room for one more strobe onset at every spot that had a lamp onset lately. (Always true without
+    /// hand-overs, because then every lamp onset is in the shared window too.)
+    fn spots_open(&self) -> bool {
+        let near = SPOT_DEG.to_radians().cos();
+        let max = self.max_onsets();
+        self.lamps.onsets.iter().all(|&(_, d)| {
+            self.spot_onsets(d, false) < max
+                || self
+                    .lamps
+                    .onsets
+                    .iter()
+                    .any(|(t, o)| self.mono - t <= SPOT_MERGE_S && dot(d, *o) >= near)
+        })
+    }
+
+    /// For each of `dirs`: may the lamp there have an onset now, keeping `reserve` onsets free? Looks at
+    /// its neighbours' spots as well, because its onset counts at each of them.
+    fn spot_room(&self, dirs: &[[f32; 3]], reserve: usize) -> Vec<bool> {
+        let near = SPOT_DEG.to_radians().cos();
+        let max = self.max_onsets().saturating_sub(reserve);
+        let open: Vec<bool> = dirs
+            .iter()
+            .map(|&d| self.spot_onsets(d, true) <= max)
+            .collect();
+        dirs.iter()
+            .map(|&d| {
+                dirs.iter()
+                    .zip(&open)
+                    .all(|(&o, &ok)| ok || dot(d, o) < near)
+            })
+            .collect()
+    }
+
+    /// Phase 15B: which lamps a hand-over may step onto now (call after [`FlashLimiter::step`]).
+    pub fn chase_room(&self, runtime: bool, dirs: &[[f32; 3]]) -> Vec<bool> {
+        if !self.enabled(runtime) {
+            return vec![false; dirs.len()];
+        }
+        self.spot_room(dirs, 1)
+    }
+
+    /// Phase 15B: whether an all-lamp hit may land now without using the last onset at a lamp's spot. If
+    /// not, it is better to wait a moment: the strobe of the same drop may still be coming (it would be
+    /// refused), and once it has flashed the two count as one.
+    pub fn impact_ready(&self, runtime: bool, dirs: &[[f32; 3]]) -> bool {
+        let with_strobe = self
+            .strobe_onsets
+            .iter()
+            .any(|s| self.mono - s <= SPOT_MERGE_S);
+        self.enabled(runtime)
+            && self
+                .spot_room(dirs, usize::from(!with_strobe))
+                .iter()
+                .all(|r| *r)
+    }
+
+    /// Phase 15B: the last word on the blinders' light, every frame, after [`FlashLimiter::step`] and any
+    /// permit. Lowers whatever breaks guarantees 1, 3 and 6–8 (module docs). Returns `false` if a lamp
+    /// that wanted to come up was refused.
+    pub fn limit_lamps(&mut self, runtime: bool, lamps: &mut [Lamp]) -> bool {
+        let grant = self.blinder_grant.take();
+        let granted = grant.is_some();
+        if !self.enabled(runtime) {
+            lamps.iter_mut().for_each(|l| l.level = 0.0);
+            self.lamps.trough.iter_mut().for_each(|t| *t = 0.0);
+            self.lamps.total = 0.0;
+            self.lamps.total_trough = 0.0;
+            return true;
+        }
+        let ceiling = self.blinder_ceiling();
+        for l in lamps.iter_mut() {
+            l.level = if l.level.is_finite() {
+                l.level.clamp(0.0, ceiling)
+            } else {
+                0.0
+            };
+            // Unknown colour: count it as white.
+            l.luma = if l.luma.is_finite() {
+                l.luma.max(0.05)
+            } else {
+                1.0
+            };
+        }
+        // A lamp that moved (the rig was rebuilt) is a new, dark lamp.
+        let h = &mut self.lamps;
+        h.trough.resize(lamps.len(), 0.0);
+        h.dirs.resize(lamps.len(), [0.0; 3]);
+        for ((d, t), l) in h.dirs.iter_mut().zip(&mut h.trough).zip(lamps.iter()) {
+            if *d != l.dir {
+                (*d, *t) = (l.dir, 0.0);
+            }
+        }
+        let rise = |level: f32, trough: f32| level > trough * (1.0 + HANDOVER_TOL) + DARK;
+        let sum = |lamps: &[Lamp]| lamps.iter().map(|l| l.level * l.luma).sum::<f32>();
+
+        // Lamps coming up: an onset at their spot, with a permit or as a hand-over.
+        let up: Vec<bool> = lamps
+            .iter()
+            .zip(&self.lamps.trough)
+            .map(|(l, &t)| rise(l.level, t))
+            .collect();
+        let mut ok = true;
+        let mut started = false;
+        if up.contains(&true) {
+            // A hand-over a touch too bright for guarantee 6 is dimmed to fit; more needs an onset.
+            let cap = self.lamps.total_trough * (1.0 + HANDOVER_TOL);
+            let mut wanted = sum(lamps);
+            if !granted && wanted > cap && wanted <= cap * (1.0 + HANDOVER_TOL) {
+                let k = cap / wanted;
+                lamps.iter_mut().for_each(|l| l.level *= k);
+                wanted = sum(lamps);
+            }
+            let steady = (wanted - self.lamps.total).abs() <= HANDOVER_TOL * self.lamps.total
+                && wanted <= cap * (1.0 + 1e-5);
+            let room = self.spot_room(&self.lamps.dirs, grant.unwrap_or(1));
+            // At most one step per frame time (a repeated frame has the same time).
+            let fresh = self.lamps.onsets.back().is_none_or(|o| o.0 < self.mono);
+            // A hand-over is all or nothing: half of one would change the total.
+            let handover = steady && fresh && up.iter().zip(&room).all(|(&u, &r)| !u || r);
+            for (i, l) in lamps.iter_mut().enumerate().filter(|(i, _)| up[*i]) {
+                if (granted && room[i]) || (!granted && handover) {
+                    self.lamps.onsets.push_back((self.mono, l.dir));
+                    self.lamps.trough[i] = l.level;
+                    started = true;
+                } else {
+                    l.level = self.lamps.trough[i];
+                    ok = false;
+                }
+            }
+        }
+        // The total, whatever the reason (hand-over, twinkle, colour).
+        for l in lamps.iter_mut().filter(|l| l.level < DARK) {
+            l.level = 0.0;
+        }
+        let mut total = sum(lamps);
+        let cap = self.lamps.total_trough * (1.0 + HANDOVER_TOL);
+        if !(granted && started) && total > cap {
+            let k = cap / total;
+            lamps.iter_mut().for_each(|l| l.level *= k);
+            total = sum(lamps);
+        }
+        for (l, t) in lamps.iter_mut().zip(&mut self.lamps.trough) {
+            *t = t.min(l.level);
+        }
+        self.lamps.total_trough = if granted && started {
+            total
+        } else {
+            self.lamps.total_trough.min(total)
+        };
+        self.lamps.total = total;
+        ok
     }
 
     /// Phase 14G: the level ceiling for blinder flashes: `max_level` with the brightness limit on, else 1.
@@ -322,6 +581,15 @@ pub fn luma(c: [f32; 3]) -> f32 {
         }
     });
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+/// Relative luminance of a blinder's colour (linear, not clamped: a lamp may be brighter than white).
+pub fn lamp_luma(c: [f32; 3]) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 /// Strictest reading of each safety value: NaN or out-of-range never weakens a limit.
@@ -857,5 +1125,322 @@ mod tests {
         assert!(!lim.permit_blinder(true));
         assert!(!lim.enabled(true));
         assert_eq!(FlashLimiter::new(&cfg(), 0.08).blinder_ceiling(), 0.85);
+    }
+
+    // ------------------------------------------------------------------ Phase 15B: runs and hand-overs
+
+    /// Rises above 1.1 × the lowest value since the last rise (written apart from the limiter's own code).
+    #[derive(Clone, Copy, Default)]
+    struct Riser(f32);
+    impl Riser {
+        fn up(&mut self, x: f32) -> bool {
+            let up = x > self.0 * 1.1001 + 2e-3;
+            self.0 = if up { x } else { self.0.min(x) };
+            up
+        }
+    }
+
+    /// Unit vectors to `n` lamps in a row, `deg` apart.
+    fn row(n: usize, deg: f32) -> Vec<[f32; 3]> {
+        (0..n)
+            .map(|k| {
+                let a = ((k as f32 - (n as f32 - 1.0) / 2.0) * deg).to_radians();
+                [a.sin(), 0.0, a.cos()]
+            })
+            .collect()
+    }
+
+    /// What the lamps ask for.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Foe {
+        /// Every lamp at full, every frame.
+        Full,
+        /// Random levels.
+        Noise,
+        /// A perfect hand-over to the next lamp every frame, asking the limiter for nothing.
+        Chase,
+        /// The same, but only onto lamps the limiter says have room (what the desk does).
+        PoliteChase,
+        /// Every lamp 3 % brighter than it was, forever.
+        Creep,
+        /// Steady levels while the colours change at random.
+        Colour,
+        /// One of the others, changing every now and then.
+        Mixed,
+    }
+
+    /// Run an adversary against the limiter and check the drawn light on every frame. Returns the number
+    /// of lamp onsets and of flash onsets.
+    fn attack(c: &FlashConfig, foe: Foe, n: usize, deg: f32, seed: u64) -> (usize, usize) {
+        let mut rng = Rng(seed);
+        let mut lim = FlashLimiter::new(c, 0.09);
+        let max = c.max_per_second as usize;
+        let mut dirs = row(n, deg);
+        let mut prev = vec![0.0f32; n];
+        let (mut now, mut total, mut strobe) = (0.0f64, Riser::default(), Riser::default());
+        let mut each = vec![Riser::default(); n];
+        let mut flashes: Vec<f64> = Vec::new();
+        let mut ups: Vec<(f64, [f32; 3])> = Vec::new();
+        let mut at = 0usize;
+        let mut mode = foe;
+        let mut dt = 1.0 / 60.0;
+        for i in 0..6000 {
+            if i % 97 == 0 {
+                dt = 1.0 / (30.0 + 210.0 * rng.f());
+                if foe == Foe::Mixed {
+                    let all = [
+                        Foe::Full,
+                        Foe::Noise,
+                        Foe::Chase,
+                        Foe::PoliteChase,
+                        Foe::Creep,
+                        Foe::Colour,
+                    ];
+                    mode = all[(rng.next() % 6) as usize];
+                }
+            }
+            // Sometimes the same frame time again.
+            let step = if rng.f() < 0.01 { 0.0 } else { dt };
+            now += f64::from(step);
+            // Stream time jumps about (seeks); the config is reloaded and the rig rebuilt.
+            let t = if rng.f() < 0.02 {
+                f64::from(rng.f()) * 100.0
+            } else {
+                now
+            };
+            if rng.f() < 0.05 {
+                lim.set_config(c, 0.09);
+            }
+            if n > 1 && rng.f() < 0.003 {
+                dirs = row(n, deg * (0.9 + 0.2 * rng.f()));
+                each.fill(Riser::default());
+            }
+            if rng.f() < 0.1 {
+                lim.request(FlashRequest { at: t, level: 1.0 });
+            }
+            let level = lim.step(t, step, true, 1.0, 1.0);
+            // Permits asked for whether or not they are used.
+            match rng.next() % 4 {
+                0 => _ = lim.permit_blinder(true),
+                1 => _ = lim.permit_blinder_spare(true),
+                _ => {}
+            }
+            let room = lim.chase_room(true, &dirs);
+            let mut luma = 0.8;
+            let mut want: Vec<f32> = match mode {
+                Foe::Full => vec![1.0; n],
+                Foe::Noise => (0..n).map(|_| rng.f()).collect(),
+                Foe::Chase | Foe::PoliteChase => {
+                    let sum: f32 = prev.iter().sum();
+                    let next = (1..=n).map(|k| (at + k) % n);
+                    let next = next.clone().find(|&k| mode == Foe::Chase || room[k]);
+                    match next {
+                        // Dark: a flash to start from (if a permit happens to be there).
+                        _ if sum < 0.05 => (0..n).map(|k| f32::from(u8::from(k == at))).collect(),
+                        Some(k) => {
+                            at = k;
+                            (0..n).map(|j| if j == k { sum } else { 0.0 }).collect()
+                        }
+                        None => prev.clone(),
+                    }
+                }
+                Foe::Creep => prev.iter().map(|p| p * 1.03 + 1e-3).collect(),
+                Foe::Colour => {
+                    luma = 0.2 + rng.f();
+                    prev.iter().map(|p| p.max(0.5)).collect()
+                }
+                Foe::Mixed => unreachable!(),
+            };
+            if rng.f() < 0.01 {
+                want[0] = f32::NAN;
+            }
+            let mut lamps: Vec<Lamp> = want
+                .iter()
+                .zip(&dirs)
+                .map(|(&level, &dir)| Lamp { level, luma, dir })
+                .collect();
+            lim.limit_lamps(true, &mut lamps);
+            prev = lamps.iter().map(|l| l.level).collect();
+
+            // ---- the drawn light
+            let what = format!("{foe:?} ({mode:?}) seed {seed} frame {i}");
+            assert!(
+                prev.iter()
+                    .all(|p| (0.0..=lim.blinder_ceiling()).contains(p))
+            );
+            if total.up(prev.iter().map(|p| p * luma).sum()) {
+                flashes.push(now);
+            }
+            if strobe.up(level) {
+                flashes.push(now);
+            }
+            let recent = flashes.iter().rev().take_while(|&&f| f > now - 1.0 + 1e-9);
+            assert!(recent.count() <= max, "{what}: too many flashes");
+            for k in 0..n {
+                if each[k].up(prev[k]) {
+                    ups.push((now, dirs[k]));
+                }
+            }
+            // Counted when a lamp comes up, at every spot it touches. (Moving the lamps about can put a new
+            // lamp between two old ones that each had their share; it then has to wait.)
+            let near = |a: [f32; 3], b: [f32; 3]| dot(a, b) > 7.99f32.to_radians().cos();
+            for d in &dirs {
+                if !ups
+                    .iter()
+                    .rev()
+                    .take_while(|u| u.0 == now)
+                    .any(|u| near(u.1, *d))
+                {
+                    continue;
+                }
+                let mut mine: Vec<f64> = ups
+                    .iter()
+                    .rev()
+                    .take_while(|u| u.0 > now - 1.0 + 1e-9)
+                    .filter(|u| near(u.1, *d))
+                    .map(|u| u.0)
+                    .collect();
+                mine.dedup();
+                assert!(
+                    mine.len() <= max,
+                    "{what} n {n} max {max}: a spot flashes {} times: {mine:?} {now}",
+                    mine.len()
+                );
+            }
+            if rng.f() < 0.002 {
+                // Strobe off: dark on this very frame.
+                lim.step(t, 0.0, false, 1.0, 1.0);
+                lamps.iter_mut().for_each(|l| l.level = 1.0);
+                lim.limit_lamps(false, &mut lamps);
+                assert!(
+                    lamps.iter().all(|l| l.level == 0.0),
+                    "{what}: lit with strobe off"
+                );
+                prev.fill(0.0);
+                total = Riser::default();
+                strobe = Riser::default();
+                each.fill(Riser::default());
+            }
+        }
+        (ups.len(), flashes.len())
+    }
+
+    #[test]
+    fn no_lamp_request_can_break_the_flash_limits() {
+        for foe in [
+            Foe::Full,
+            Foe::Noise,
+            Foe::Chase,
+            Foe::PoliteChase,
+            Foe::Creep,
+            Foe::Colour,
+            Foe::Mixed,
+        ] {
+            for seed in 1..=6 {
+                for (n, deg) in [(1, 0.0), (4, 17.0), (12, 6.0)] {
+                    for max in [1.0, 2.0, 3.0] {
+                        let c = FlashConfig {
+                            max_per_second: max,
+                            ..cfg()
+                        };
+                        attack(&c, foe, n, deg, seed * 7919);
+                    }
+                }
+            }
+        }
+        // And the attack is not empty.
+        let (ups, flashes) = attack(&cfg(), Foe::PoliteChase, 4, 17.0, 5);
+        assert!(ups > 100 && flashes > 100, "{ups} steps, {flashes} flashes");
+    }
+
+    /// One frame of a limiter with lamps at `levels`.
+    fn frame(lim: &mut FlashLimiter, dt: f32, ask: bool, levels: &[f32]) -> (bool, Vec<f32>) {
+        let t = lim.mono + f64::from(dt);
+        lim.step(t, dt, true, 1.0, 1.0);
+        if ask {
+            assert!(lim.permit_blinder(true));
+        }
+        let mut lamps: Vec<Lamp> = levels
+            .iter()
+            .zip(row(levels.len(), 17.0))
+            .map(|(&level, dir)| Lamp {
+                level,
+                luma: 0.8,
+                dir,
+            })
+            .collect();
+        let ok = lim.limit_lamps(true, &mut lamps);
+        (ok, lamps.iter().map(|l| l.level).collect())
+    }
+
+    #[test]
+    fn a_hand_over_needs_a_steady_total() {
+        let dt = 1.0 / 60.0;
+        let start = || {
+            let mut lim = FlashLimiter::new(&cfg(), 0.09);
+            // No permit, no light.
+            assert_eq!(
+                frame(&mut lim, dt, false, &[0.8, 0.0, 0.0, 0.0]).1,
+                [0.0; 4]
+            );
+            let (ok, l) = frame(&mut lim, dt, true, &[0.8, 0.0, 0.0, 0.0]);
+            assert!(ok && l == [0.8, 0.0, 0.0, 0.0]);
+            lim
+        };
+        // The same light on the next lamp: fine, and no onset is spent.
+        let mut lim = start();
+        let (ok, l) = frame(&mut lim, dt, false, &[0.0, 0.8, 0.0, 0.0]);
+        assert!(ok && l == [0.0, 0.8, 0.0, 0.0]);
+        assert_eq!(lim.onsets_in_window(lim.mono), 1);
+        // 30 % brighter, or 30 % darker: not a hand-over.
+        for to in [[0.0, 0.8, 0.24, 0.0], [0.0, 0.56, 0.0, 0.0]] {
+            let (ok, l) = frame(&mut start(), dt, false, &to);
+            assert!(!ok && l == [0.0; 4], "{to:?}: {l:?}");
+        }
+        // The old lamp still decaying counts: up on the next while it is at 60 % is too much light.
+        let (ok, l) = frame(&mut start(), dt, false, &[0.48, 0.8, 0.0, 0.0]);
+        assert!(!ok && l == [0.48, 0.0, 0.0, 0.0]);
+        // Each lamp has its own window: back and forth between two lamps runs dry.
+        let mut lim = start();
+        let mut steps = 0;
+        for i in 0..50 {
+            let to = if i % 2 == 0 {
+                [0.0, 0.8, 0.0, 0.0]
+            } else {
+                [0.8, 0.0, 0.0, 0.0]
+            };
+            if !frame(&mut lim, dt, false, &to).0 {
+                break;
+            }
+            steps += 1;
+        }
+        // Two onsets each (the first lamp's first is the start): the third is kept for a drop.
+        assert_eq!(steps, 3);
+    }
+
+    #[test]
+    fn a_rebuilt_rig_keeps_each_spots_history_and_a_drop_finds_room() {
+        let dt = 1.0 / 60.0;
+        let mut lim = FlashLimiter::new(&cfg(), 0.09);
+        frame(&mut lim, dt, true, &[0.8, 0.0]);
+        for to in [[0.0, 0.8], [0.8, 0.0], [0.0, 0.8]] {
+            assert!(frame(&mut lim, dt, false, &to).0);
+        }
+        let dirs = row(2, 17.0);
+        lim.step(lim.mono + 0.01, 0.01, true, 1.0, 1.0);
+        assert_eq!(lim.chase_room(true, &dirs), [false, false]);
+        // Other lamps, a reload, back to the same places: still no room.
+        let mut other = [Lamp {
+            level: 0.0,
+            luma: 1.0,
+            dir: [0.0, 1.0, 0.0],
+        }];
+        lim.limit_lamps(true, &mut other);
+        lim.set_config(&cfg(), 0.09);
+        assert_eq!(lim.chase_room(true, &dirs), [false, false]);
+        // After all that one onset is left in the shared window and at each lamp: the drop's.
+        assert!(!lim.permit_blinder_spare(true));
+        let (ok, l) = frame(&mut lim, dt, true, &[0.85, 0.85]);
+        assert!(ok && l == [0.85, 0.85]);
     }
 }

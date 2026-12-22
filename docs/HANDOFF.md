@@ -1,16 +1,16 @@
 # Handoff: read this first
 
-Updated 2026-12-21, after the v0.3.1 release.
+Updated 2026-12-22, for the v0.4.0 release (Phase 15).
 
 ## Where things stand
-- **Latest release:** v0.3.1 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.3.1
+- **Latest release:** v0.4.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.4.0
   - It has a portable zip and an Inno Setup installer, built from the `release` branch.
-  - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets).
-- **`main` is current.** On 2026-12-21 all phase PRs (#3–#18) were merged by fast-forwarding `main`. Start new work from `main`:
+  - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets), v0.3.0 (light show), v0.3.1 (more lights).
+- **Phase 15** (drops, blinders, Oscilliscape) went up as one PR from `phase-15-oscilliscape` to `main`. Check it is merged, then start new work from `main`:
   one branch and one PR (base `main`) per phase.
 - **Licence:** GPL-3.0 (the user's choice). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
-- **Version:** root `Cargo.toml` is at 0.3.1. Bump it for the next release.
+- **Version:** root `Cargo.toml` is at 0.4.0. Bump it for the next release.
 
 ## What the app does now (brief)
 Live WASAPI loopback goes to analysis: tempo/beat PLL, sections, drops, onsets, sweeps, motifs and impacts. The Director turns
@@ -22,13 +22,29 @@ that into an oscilloscope scope plus a 3D light show (Phase 14). That light show
 - volumetric fog.
 
 Around that:
-- **Styles:** Stage (default), Hybrid, Scope and Classic (the old effects).
+- **Styles:** Stage (default), Hybrid, Scope, Classic (the old effects) and Oscilliscape (Phase 15, marked **experimental** in the panel: XY-scope orbs, one per
+  voice of the music, linked by lightning, strands and ribbons).
 - **Control panel** (egui, Win98 × green CRT): Simple, Show, Colours, Advanced and About tabs. Settings are live-reloaded.
 - **Sync-out mode:** delays the audio through VB-Cable so visuals land on the sound.
+- **Twinkly tree** (`[tree]`, off by default; a personal extra): `osc-app/src/tree.rs` streams the show to Twinkly lights over
+  the LAN, and `osc-show/src/tree.rs` maps `SceneParams` to LED colours. Tested against a fake device only.
 
-Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `docs/history/` (PHASE14G.md is the latest).
+Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `docs/history/` (PHASE15.md is the latest).
 
 ## Open issues and ideas (none in progress)
+- **Phase 15 (docs/history/PHASE15.md):**
+  - **Oscilliscape is experimental** (`show::experimental` in osc-panel puts the badge on; remove it there when the user is happy).
+    The user wanted messy, Lissajous-like splats that flash and change size and shape on the beat, not wire balls (15F).
+    They haven't given a verdict on the new look. The knobs are in `osc-scape/src/figure.rs` (`Splat::new`: mess, drift, size).
+  - Beat flashes come every second beat above 100 BPM: every beat would use up the flash budget the drop's strike needs.
+  - Drops: 17 of 22 annotated drops found, 5 false. Missed: Omen (both), Liquor & Cigarettes 88.2 and 165.0, Disconnect 107.0.
+    Thresholds were chosen on these eight tracks; try them on new ones. No drop is reported in a song's first 20 bars.
+    False full flashes went from 57 to 69 over the set, and Disconnect's section accuracy from 43 to 31 %.
+  - Voices: heuristic masks, judged by numbers only. The lead takes too much of the mid range, the vocal too little.
+  - Blinders: some lamp is lit about half the time on dnb. If that is too much, raise `show.desk.blinder_rest_bars`.
+  - Selecta's blinder labels: the end times in the `.toml` are guesses (the user marked only starts).
+  - The Twinkly tree has no rig to follow in Oscilliscape, so it shows only its glow and the strobe.
+- **The user's own settings** have both flash limits switched off, sync-out on and the arena rig: test with that setup too.
 - **Untested on real hardware:**
   - MX450 frame time. The estimate is about 6 ms at Medium, 1080p. If it stutters, use Low quality.
   - Windows-only paths: the edge-mode stage path, quality auto-switching, F1 opening the panel.
@@ -65,7 +81,12 @@ Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `d
   - `gh` GraphQL is blocked: use `gh api repos/FerreroRocket/oscililiser/...` (REST) for PRs and releases.
   - Tag pushes fail through the proxy, so the release workflow tags the release itself.
   - Worktrees `/home/claude/wt-a`, `wt-b` and `wt-c` hold old 14G branches and can be reused (`git checkout -B <new> <base>`).
-- **Laptop:**
+- **On the user's Windows laptop** (Phase 15 was done there; the `/home/claude` paths above are from cloud sessions):
+  - Repo `C:\Users\jonny\OneDrive\Documents\oscililiser`, remote `origin`. `gh` is signed in. GPU: MX450, 2 cores.
+  - Clips go in `target/phase15-clips/` (a 6 s 720p clip renders in about 15 s). Tracks: `testdata/tracks`.
+  - The disk is nearly full: use `CARGO_INCREMENTAL=1` in release, and delete `target/debug` after debug tests.
+  - A running `osc-app.exe` blocks rebuilding it. Ask the user to close it; don't stop it yourself.
+- **Laptop, from a cloud session:**
   - The user's repo is at `C:\Users\jonny\OneDrive\Documents\oscililiser`.
   - The user can `git fetch` and check out branches themselves.
   - The remote-devices bridge is often disconnected. If you deliver by bundle, put it in `target\agent-handoff\`.

@@ -5,10 +5,12 @@
 //! - `import-labels <labels.txt> --bpm <bpm>`: Audacity label export → annotation TOML.
 //! - `direct [<annotation.toml|dir>...] --out <dir>`: drive the Director with scripted MusicState (Phase 6a).
 //! - `show [--audio <dir>]`: the Phase 14B lighting desk over the reference tracks (aliveness metrics).
+//! - `voices <track> [--range a..b] --out dir`: Phase 15's voice split.
 //! - `render <wav|csv> --at <t> --out f.png` / `--clip a..b --out c.mp4`: offline frames and clips.
 
 mod analyze;
 mod annotation;
+mod blinders;
 mod direct;
 mod eval;
 mod eval_character;
@@ -22,6 +24,7 @@ mod plot;
 mod render;
 mod scripted;
 mod show;
+mod voices;
 mod wav;
 
 use anyhow::{Context, Result};
@@ -223,6 +226,33 @@ enum Cmd {
         #[arg(long)]
         only: Option<String>,
     },
+    /// Phase 15B: what the blinders do (runs, all-lamp hits, timing), the annotated blinder moments, and
+    /// the most flash onsets in any second.
+    Blinders {
+        /// Folder with the reference tracks.
+        #[arg(long, default_value = "testdata/tracks")]
+        audio: PathBuf,
+        /// Simulated frame rate. Hz.
+        #[arg(long, default_value_t = 60.0)]
+        fps: f64,
+        /// Only tracks whose file name contains this.
+        #[arg(long)]
+        only: Option<String>,
+        /// List every step.
+        #[arg(long)]
+        steps: bool,
+    },
+    /// Phase 15: split a track into voices: voices.csv, one WAV per voice, shares, presence and CPU.
+    Voices {
+        /// Input WAV or FLAC.
+        track: PathBuf,
+        /// Report and write this time range, e.g. `50..80` (the analyser still runs from the start).
+        #[arg(long, value_parser = parse_range)]
+        range: Option<std::ops::Range<f64>>,
+        /// Output directory.
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Score Phase 4 (sections, drops, jitter/flow/harshness) against the annotations.
     EvalCharacter {
         /// Annotation folder.
@@ -231,6 +261,9 @@ enum Cmd {
         /// Audio folder.
         #[arg(long, default_value = "testdata/tracks")]
         tracks: PathBuf,
+        /// Only tracks whose file name contains this.
+        #[arg(long)]
+        only: Option<String>,
     },
 }
 
@@ -366,6 +399,9 @@ fn import_labels(
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::Voices { track, range, out } => {
+            voices::run(&track, &load_config(cli.config.as_deref())?, range, &out)
+        }
         Cmd::EvalPatterns {
             annotations,
             tracks,
@@ -403,9 +439,10 @@ fn main() -> Result<()> {
         Cmd::EvalCharacter {
             annotations,
             tracks,
+            only,
         } => {
             let config = load_config(cli.config.as_deref())?;
-            eval_character::eval_character(&config, &annotations, &tracks)
+            eval_character::eval_character(&config, &annotations, &tracks, only.as_deref())
         }
         Cmd::Analyze {
             wav,
@@ -496,6 +533,15 @@ fn main() -> Result<()> {
         } => {
             let config = load_config(cli.config.as_deref())?;
             show::run(&config, &audio, &out, fps, only.as_deref())
+        }
+        Cmd::Blinders {
+            audio,
+            fps,
+            only,
+            steps,
+        } => {
+            let config = load_config(cli.config.as_deref())?;
+            blinders::run(&config, &audio, fps, only.as_deref(), steps)
         }
         Cmd::Render(args) => render::render(args, load_config(cli.config.as_deref())?),
     }

@@ -289,6 +289,43 @@ extreme_db = 15.0              # strength 1 and no rate limit from here
 min_gap_bars = 2.0             # at most one impact per 2 bars unless extreme
 song_change_silence_s = 1.5    # Resume after this much silence = new song: normalisers + sections restart
 
+[analysis.impact.drops]        # Phase 15A: drops and hits from the raw low end, also in dense, loud mixes (docs/history/PHASE15.md)
+enabled = true
+window_s = 30.0                # the "usual" loud end of the low end and of the top is taken over this long
+full_level_db = 5.0            # a hit must come within this of the low end's usual loud end
+history_bars = 20.0            # no drops before this many bars of a song (its first groove isn't a drop)
+min_gap_bars = 8.0             # at most one drop per 8 bars
+void_ms = 500.0                # cut and slam: the low end over this long before the hit…
+void_db = 18.0                 # …is at least this far below it…
+min_void_beats = 1.5           # …and stayed away this long (an ordinary one-beat gap doesn't count)…
+rest_db = 7.5                  # …while the top (mid and up) stayed within this of its usual loud end
+min_score = 1.9                # such a cut is a drop when octaves of centroid rise + void / void_scale_db + contrast / contrast_scale_db reach this
+void_scale_db = 40.0           # a void this deep counts as much as one octave of brightening
+contrast_scale_db = 20.0       # so does a hit this far over the last 2 bars
+lift_bars = 8.0                # lift: the low end was thin for most of this many bars…
+lift_absent = 0.78             # …(this share of them)…
+lift_db = 7.0                  # …and the hit tops its loud end by this
+unusual_db = 3.0               # a cut that isn't a drop is a hit (SubReturn) unless the last 4 bars had one deeper by this
+hit_gap_bars = 4.0             # at most one such hit per 4 bars
+out_db = 12.0                  # sections: the low end counts as gone while this far below its usual loud end
+
+[analysis.voices]              # Phase 15: the split into voices for the Oscilliscape (only runs for that style)
+median_time_frames = 11        # steady content: median over this many past frames (10.7 ms each)
+median_freq_bins = 21          # broadband content: median over this many neighbouring bins (23 Hz each)
+kick_top_hz = 150.0            # below this the low end is kick or bass
+bass_top_hz = 250.0            # above this nothing counts as low end
+vocal_low_hz = 180.0           # lowest steady content that can be vocal, lead or pad
+vocal_high_hz = 5000.0         # highest vocal content
+hats_low_hz = 6000.0           # hats and cymbals start here
+drum_gate_ms = 90.0            # a kick / snare onset keeps its mask open this long (decay)
+presence_s = 1.0               # how quickly a voice's presence comes and goes
+presence_offset_db = 0.0       # higher = voices count as present less often
+level_release_ms = 80.0        # release of a voice's level
+onset_decay_ms = 100.0         # decay of a voice's onset flash
+vocal_bias = 1.0               # raise to send more steady mid content to the vocal orb
+lead_bias = 1.0                # the same for the lead orb
+pad_bias = 1.0                 # the same for the pad orb
+
 [director]
 palette = "phosphor_green"     # phosphor_green | amber | prodigy | mono_white
 mood_crossfade_s = 1.5
@@ -426,7 +463,7 @@ preset = ""                    # active custom preset name; "" = the built-in di
 
 # ----------------------------------------------------------------------------------------- show
 [show]                         # Phase 14: the light show (a persistent rig run by a lighting desk)
-style = "stage"                # stage (lights through fog, default) | hybrid | scope (phosphor vectors) | classic (pre-14)
+style = "stage"                # stage (lights through fog, default) | hybrid | scope (phosphor vectors) | classic (pre-14) | oscilliscape (experimental: orbs, one per part of the music)
 layout = "club"                # the preset last applied to the rig below (minimal | club | arena)
 quality = "auto"               # auto | low | medium | high (stage rendering; medium targets an MX450 at 1080p60)
 movement = 1.0                 # how much the lights move, 0..1.5
@@ -500,14 +537,23 @@ color_phrase_bars = 8          # show colours step every this many bars (and on 
 wash_level = 0.55              # wash / uplight level (they light large areas: deep and low), 0..1
 # Phase 14G: blinders (flash lamps facing you). Every flash needs a permit from the FlashLimiter's rules:
 # strobe off = no blinder flashes, and they share the max_per_second budget with the strobe.
-blinder_accent = 0.75          # a snare (or, when busy, a hat / onset / pattern hit) this strong flashes a lamp, 0..1
+blinder_accent = 0.75          # a snare (or, when busy, a hat / onset / pattern hit) this strong flashes a lamp, where no runs or beat patterns play, 0..1
 blinder_level = 0.9            # blinder flash level, 0..1 (impacts: 1; [flash] max_level caps both)
 blinder_decay_ms = 120.0       # a blinder flash fades to black over about this long, ms
 blinder_twinkle = 0.15         # a lit lamp shimmers by up to ± this share (a small sparkle, never a flicker), 0..0.15
 blinder_gap_ms = 450.0         # at least this long between blinder flashes the desk asks for (impacts excepted), ms
 blinder_min_drive = 0.2        # blinders flash only while the show is driven at least this hard, 0..1
-blinder_color = [1.0, 0.8, 0.55]  # blinder colour, warm tungsten white (linear RGB; a preset's Spotlight colour overrides it)
+blinder_color = [1.0, 0.8, 0.55]  # blinder colour, warm tungsten white (linear RGB; a preset's Blinders colour, else its Spotlight colour, overrides it)
 blinder_calm_slow = 5.0        # calm music / quiet sections: the gap between blinder flashes grows by 1 + this × calm (× (1 + this) in intros, breakdowns, outros)
+# Phase 15B: runs and beat patterns. The light moves from lamp to lamp at a steady total, so it isn't a new flash
+# at each step; the FlashLimiter checks every step and keeps each lamp under max_per_second by itself.
+blinder_run_density = 3.6      # lamps run in quick succession when the drums get busier than usual and reach this many hits a second (snare 1, kick / hat 0.5), 1..20; lower = more runs
+blinder_run_bars = 4           # a run lasts at most this many bars (0 = no runs)
+blinder_beat_bass = 0.5        # blinders play along with the drums while the bass is at least this loud, 0..1.5; lower = more often
+blinder_beat_bars = 8          # a beat pattern lasts at most this many bars (0 = none)
+blinder_rest_bars = 8          # bars of rest after a beat pattern (a drop or a returning bassline cuts it short)
+blinder_calm_max = 0.3         # no runs or beat patterns in music calmer than this, 0..1
+blinder_hold_ms = 600.0        # lamps stay lit this long waiting for the next hit of a run or beat pattern, then fade, ms
 head_hold_beats = 1.25         # a lit head move (grooves, builds, drops) holds lit this many beats after it lands, then fades
 head_glow = 0.8                # level of a lit head move, 0..1
 head_lit_share = 0.6           # a lit move lights at most this share of the density budget (at least a pair), 0..1
@@ -535,6 +581,14 @@ heads = [[1.0, 1.0, 1.0], [0.7, 0.82, 1.0]]
 washes = [[0.15, 0.3, 1.0], [0.55, 0.65, 1.0]]
 
 # --------------------------------------------------------------------------------------- render
+[show.scape]                   # Phase 15: the Oscilliscape style, experimental (XY-scope orbs, one per part of the music)
+brightness = 1.0               # overall brightness, 0..1.5
+orb_size = 1.0                 # orb size, 0..1.5
+motion = 1.0                   # how much the orbs travel and dance, 0..1.5
+lightning = 1.0                # lightning between orbs on harsh and heavy moments, 0..1.5 (0 = none)
+softness = 1.0                 # soft links, motes and floating on gentle moments, 0..1.5 (0 = none)
+landscape = 1.0                # the phosphor ground the orbs float over, 0..1.5 (0 = none)
+
 [render]
 beam_width_px = 1.6            # Gaussian 1σ at 1080p
 beam_k = 2.0                   # brightness of a beam at the scope's sweep speed; >1 overdrives the core to white
@@ -589,6 +643,19 @@ thickness_px = 24
 edges = ["top", "bottom", "left", "right"]
 intensity_cap = 0.6
 pause_when_fullscreen_app = true
+
+# --------------------------------------------------------------------------------------- tree
+[tree]                         # Twinkly Christmas tree on your network that follows the light show
+enabled = false                # send the show to the tree
+host = ""                      # the tree's IP address (Twinkly app, device details); empty = find it automatically
+brightness = 1.0               # overall brightness, 0..1
+saturation = 0.8               # richer colours: how much white to take out, 0..1
+fps = 30.0                     # frames per second to send, 1..60; lower it if the tree stutters
+glow = 0.03                    # faint always-on glow in the scope colour, 0..1
+bass = 0.7                     # bass swelling up from the base, 0..2
+beams = 1.0                    # spotlights and lasers crossing the tree, 0..2
+sparkle = 1.0                  # sparkles from the blinders, 0..2
+burst = 0.8                    # rings bursting out on the beat during drops, 0..2
 
 # --------------------------------------------------------------------------------------- hotkeys
 [hotkeys]

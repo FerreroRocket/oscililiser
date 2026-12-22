@@ -41,6 +41,54 @@ pub struct Config {
     pub display: DisplayConfig,
     /// Global hotkeys (osc-app).
     pub hotkeys: HotkeyConfig,
+    /// A Twinkly Christmas tree that plays along (osc-app).
+    #[serde(default)]
+    pub tree: TreeConfig,
+}
+
+// ------------------------------------------------------------------------------------------ tree
+
+/// `[tree]`: Twinkly lights on the local network, following the light show.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TreeConfig {
+    /// Send the show to the tree.
+    pub enabled: bool,
+    /// The tree's IP address. Empty = find it on the network.
+    pub host: String,
+    /// Overall brightness. 0..1.
+    pub brightness: f32,
+    /// How much of the colours' white part to remove (LEDs look paler than a screen). 0..1.
+    pub saturation: f32,
+    /// Frames per second to send. 1..60.
+    pub fps: f32,
+    /// Faint always-on glow in the scope colour. 0..1.
+    pub glow: f32,
+    /// Bass swelling up from the base. 0..2.
+    pub bass: f32,
+    /// Spotlights and lasers crossing the tree. 0..2.
+    pub beams: f32,
+    /// Sparkles from the blinders. 0..2.
+    pub sparkle: f32,
+    /// Rings bursting out on the beat during drops. 0..2.
+    pub burst: f32,
+}
+
+impl Default for TreeConfig {
+    fn default() -> Self {
+        TreeConfig {
+            enabled: false,
+            host: String::new(),
+            brightness: 1.0,
+            saturation: 0.8,
+            fps: 30.0,
+            glow: 0.03,
+            bass: 0.7,
+            beams: 1.0,
+            sparkle: 1.0,
+            burst: 0.8,
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------ audio
@@ -135,6 +183,67 @@ pub struct AnalysisConfig {
     /// song-change handling. Optional in user configs (defaults apply).
     #[serde(default)]
     pub impact: ImpactConfig,
+    /// Phase 15: the split into voices for the Oscilliscape. Optional in user configs.
+    #[serde(default)]
+    pub voices: VoicesConfig,
+}
+
+/// `[analysis.voices]` (Phase 15). Only used while the Oscilliscape style is showing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct VoicesConfig {
+    /// Frames of the median that finds steady (harmonic) content; 3..31.
+    pub median_time_frames: usize,
+    /// Bins of the median that finds broadband (percussive) content; 3..63.
+    pub median_freq_bins: usize,
+    /// Below this the low end is kick or bass. Hz.
+    pub kick_top_hz: f32,
+    /// Above this nothing is treated as low end. Hz.
+    pub bass_top_hz: f32,
+    /// Lowest steady content that can be vocal, lead or pad. Hz.
+    pub vocal_low_hz: f32,
+    /// Highest vocal content. Hz.
+    pub vocal_high_hz: f32,
+    /// Where hats and cymbals begin. Hz.
+    pub hats_low_hz: f32,
+    /// How long a kick or snare onset keeps its mask open. Milliseconds.
+    pub drum_gate_ms: f32,
+    /// How quickly a voice's presence comes and goes. Seconds.
+    pub presence_s: f32,
+    /// Added to every voice's presence threshold (higher = voices count as present less often). dB.
+    pub presence_offset_db: f32,
+    /// Release of a voice's level. Milliseconds.
+    pub level_release_ms: f32,
+    /// Decay of a voice's onset. Milliseconds.
+    pub onset_decay_ms: f32,
+    /// Weight of the vocal in the split of steady mid content.
+    pub vocal_bias: f32,
+    /// Weight of the lead in the same split.
+    pub lead_bias: f32,
+    /// Weight of the pad in the same split.
+    pub pad_bias: f32,
+}
+
+impl Default for VoicesConfig {
+    fn default() -> Self {
+        VoicesConfig {
+            median_time_frames: 11,
+            median_freq_bins: 21,
+            kick_top_hz: 150.0,
+            bass_top_hz: 250.0,
+            vocal_low_hz: 180.0,
+            vocal_high_hz: 5000.0,
+            hats_low_hz: 6000.0,
+            drum_gate_ms: 90.0,
+            presence_s: 1.0,
+            presence_offset_db: 0.0,
+            level_release_ms: 80.0,
+            onset_decay_ms: 100.0,
+            vocal_bias: 1.0,
+            lead_bias: 1.0,
+            pad_bias: 1.0,
+        }
+    }
 }
 
 /// `[analysis.impact]` (Phase 10E). All contrasts are relative dB of the raw (gain-compensated) band
@@ -168,6 +277,8 @@ pub struct ImpactConfig {
     /// A `Resume` after at least this much silence is treated as a new song: the adaptive normalisers,
     /// the section state and the impact history start afresh. Seconds (0 = never).
     pub song_change_silence_s: f32,
+    /// Phase 15A: drops and hits from the raw low end.
+    pub drops: DropConfig,
 }
 
 impl Default for ImpactConfig {
@@ -184,6 +295,75 @@ impl Default for ImpactConfig {
             extreme_db: 15.0,
             min_gap_bars: 2.0,
             song_change_silence_s: 1.5,
+            drops: DropConfig::default(),
+        }
+    }
+}
+
+/// `[analysis.impact.drops]` (Phase 15A): the low end slamming back in, on raw relative levels, so that drops
+/// are found in dense mixes whose loudness never moves.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct DropConfig {
+    /// Detect drops and hits from the raw low end at all (off: only a long sub absence makes a drop).
+    pub enabled: bool,
+    /// Span over which the usual loud end (90th percentile) of the low end and of the top is taken. Seconds.
+    pub window_s: f32,
+    /// A hit must reach the usual loud end of the low end minus this. dB.
+    pub full_level_db: f32,
+    /// Bars of music needed before anything counts as a drop (a groove's first entrance is not one).
+    pub history_bars: f32,
+    /// Least distance between two drops. Bars.
+    pub min_gap_bars: f32,
+    /// Cut: the low end is averaged over this long before the hit. Milliseconds.
+    pub void_ms: f32,
+    /// Cut: that average must be this far below the hit. dB.
+    pub void_db: f32,
+    /// Cut: the low end must have been gone this long. Beats.
+    pub min_void_beats: f32,
+    /// Cut: the top (mid and up) stayed within this of its usual loud end over the last bar. dB.
+    pub rest_db: f32,
+    /// Evidence needed for a cut to be a drop: octaves of centroid rise + void / `void_scale_db` + contrast / `contrast_scale_db`.
+    pub min_score: f32,
+    /// Void depth worth one point of evidence. dB.
+    pub void_scale_db: f32,
+    /// Hit over the last 2 bars worth one point of evidence. dB.
+    pub contrast_scale_db: f32,
+    /// Lift: the stretch of thin low end before the hit. Bars.
+    pub lift_bars: f32,
+    /// Lift: share of that stretch in which the low end was well below the hit. 0..1.
+    pub lift_absent: f32,
+    /// Lift: the hit over the loud end of that stretch. dB.
+    pub lift_db: f32,
+    /// A cut that isn't a drop is reported as `SubReturn` unless the last 4 bars had one deeper by this. dB.
+    pub unusual_db: f32,
+    /// Least distance between such hits (and after a drop). Bars.
+    pub hit_gap_bars: f32,
+    /// Sections: the low end counts as gone while this far below its usual loud end. dB.
+    pub out_db: f32,
+}
+
+impl Default for DropConfig {
+    fn default() -> Self {
+        DropConfig {
+            enabled: true,
+            window_s: 30.0,
+            full_level_db: 5.0,
+            history_bars: 20.0,
+            min_gap_bars: 8.0,
+            void_ms: 500.0,
+            void_db: 18.0,
+            min_void_beats: 1.5,
+            rest_db: 7.5,
+            min_score: 1.9,
+            void_scale_db: 40.0,
+            contrast_scale_db: 20.0,
+            lift_bars: 8.0,
+            lift_absent: 0.78,
+            lift_db: 7.0,
+            unusual_db: 3.0,
+            hit_gap_bars: 4.0,
+            out_db: 12.0,
         }
     }
 }
@@ -1324,6 +1504,39 @@ pub struct ShowConfig {
     pub desk: DeskConfig,
     /// Phase 14E: each built-in palette's show colours (`[show.colors.<palette>]`).
     pub colors: ShowPalettes,
+    /// Phase 15: the Oscilliscape style (`[show.scape]`).
+    pub scape: ScapeConfig,
+}
+
+/// `[show.scape]`: Phase 15, the Oscilliscape style. All 0..1.5 with 1 = default, unless noted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScapeConfig {
+    /// Overall brightness.
+    pub brightness: f32,
+    /// Orb size.
+    pub orb_size: f32,
+    /// How much the orbs travel and dance.
+    pub motion: f32,
+    /// Lightning between orbs on harsh and heavy moments (0 = none).
+    pub lightning: f32,
+    /// Soft links, motes and floating on gentle moments (0 = none).
+    pub softness: f32,
+    /// The phosphor ground the orbs float over (0 = none).
+    pub landscape: f32,
+}
+
+impl Default for ScapeConfig {
+    fn default() -> Self {
+        ScapeConfig {
+            brightness: 1.0,
+            orb_size: 1.0,
+            motion: 1.0,
+            lightning: 1.0,
+            softness: 1.0,
+            landscape: 1.0,
+        }
+    }
 }
 
 /// Phase 14E: the light show's colours for one built-in palette: per fixture group, 1–4 saturated colours
@@ -1518,7 +1731,7 @@ pub struct DeskConfig {
     /// Wash and uplight level (washes light large areas: keep them deep and low), 0..1.
     pub wash_level: f32,
     /// Phase 14G: blinders: a snare (or hat / onset / pattern hit in a busy passage) at least this strong
-    /// flashes a lamp, 0..1.
+    /// flashes a lamp, where no runs or beat patterns play (calm or quiet music), 0..1.
     pub blinder_accent: f32,
     /// Phase 14G: blinder flash level, 0..1 (impacts flash at 1; the FlashLimiter's `max_level` caps both).
     pub blinder_level: f32,
@@ -1531,12 +1744,27 @@ pub struct DeskConfig {
     pub blinder_gap_ms: f32,
     /// Phase 14G: blinders flash only while the show's drive is at least this, 0..1 (impacts excepted).
     pub blinder_min_drive: f32,
-    /// Phase 14G: blinder colour (linear RGB; warm tungsten white). A custom preset's Spotlight colour
-    /// overrides it.
+    /// Phase 14G: blinder colour (linear RGB; warm tungsten white). A custom preset's Blinders
+    /// colour, else its Spotlight colour, overrides it.
     pub blinder_color: [f32; 3],
     /// Phase 14G-1b: blinders ask less often in calm music and quiet sections: the gap between asks is
     /// multiplied by 1 + this × calm (and by 1 + this in intros, breakdowns and outros). ≥ 0.
     pub blinder_calm_slow: f32,
+    /// Phase 15B: runs (lamps lit in quick succession) start when the drums get busier than usual and
+    /// reach this many weighted hits a second (a snare counts 1, a kick or hat half). Lower = more runs.
+    pub blinder_run_density: f32,
+    /// Phase 15B: a run lasts at most this many bars. 0 = no runs.
+    pub blinder_run_bars: u32,
+    /// Phase 15B: blinders play along with the drums while the bass level is at least this, 0..1.
+    pub blinder_beat_bass: f32,
+    /// Phase 15B: a beat pattern lasts at most this many bars. 0 = no beat patterns.
+    pub blinder_beat_bars: u32,
+    /// Phase 15B: bars of rest after a beat pattern (a drop or a returning bassline cuts it short).
+    pub blinder_rest_bars: u32,
+    /// Phase 15B: no runs or beat patterns in music calmer than this (1 = calmest), 0..1.
+    pub blinder_calm_max: f32,
+    /// Phase 15B: a run or beat pattern holds its lamps lit this long for the next hit, then they fade. ms.
+    pub blinder_hold_ms: f32,
     /// Phase 14G-1b: a lit head move holds lit this many beats after it lands, then fades.
     pub head_hold_beats: f32,
     /// Phase 14G-1b: level of a lit head move, 0..1.
@@ -1605,6 +1833,13 @@ impl Default for DeskConfig {
             blinder_min_drive: 0.2,
             blinder_color: [1.0, 0.8, 0.55],
             blinder_calm_slow: 5.0,
+            blinder_run_density: 3.6,
+            blinder_run_bars: 4,
+            blinder_beat_bass: 0.5,
+            blinder_beat_bars: 8,
+            blinder_rest_bars: 8,
+            blinder_calm_max: 0.3,
+            blinder_hold_ms: 600.0,
             head_hold_beats: 1.25,
             head_glow: 0.8,
             head_lit_share: 0.6,
@@ -1625,6 +1860,7 @@ impl Default for ShowConfig {
             edge_intensity: 0.45,
             desk: DeskConfig::default(),
             colors: ShowPalettes::default(),
+            scape: ScapeConfig::default(),
         }
     }
 }
@@ -1655,6 +1891,48 @@ impl Config {
         if a.bass_fft_every == 0 {
             errs.push("analysis.bass_fft_every must be ≥ 1".into());
         }
+        let v = &a.voices;
+        for (name, x, lo, hi) in [
+            ("median_time_frames", v.median_time_frames as f32, 3.0, 31.0),
+            ("median_freq_bins", v.median_freq_bins as f32, 3.0, 63.0),
+            ("kick_top_hz", v.kick_top_hz, 60.0, 250.0),
+            ("bass_top_hz", v.bass_top_hz, 100.0, 500.0),
+            ("vocal_low_hz", v.vocal_low_hz, 80.0, 400.0),
+            ("vocal_high_hz", v.vocal_high_hz, 1000.0, 9000.0),
+            ("hats_low_hz", v.hats_low_hz, 3000.0, 9000.0),
+            ("drum_gate_ms", v.drum_gate_ms, 10.0, 500.0),
+            ("presence_s", v.presence_s, 0.1, 5.0),
+            ("presence_offset_db", v.presence_offset_db, -20.0, 20.0),
+            ("level_release_ms", v.level_release_ms, 10.0, 1000.0),
+            ("onset_decay_ms", v.onset_decay_ms, 10.0, 1000.0),
+            ("vocal_bias", v.vocal_bias, 0.0, 4.0),
+            ("lead_bias", v.lead_bias, 0.0, 4.0),
+            ("pad_bias", v.pad_bias, 0.0, 4.0),
+        ] {
+            if !(lo..=hi).contains(&x) {
+                errs.push(format!(
+                    "analysis.voices.{name} must be in {lo}..{hi}, is {x}"
+                ));
+            }
+        }
+        if v.kick_top_hz >= v.bass_top_hz {
+            errs.push("analysis.voices: need kick_top_hz < bass_top_hz".into());
+        }
+        let t = &self.tree;
+        for (name, v, lo, hi) in [
+            ("brightness", t.brightness, 0.0, 1.0),
+            ("saturation", t.saturation, 0.0, 1.0),
+            ("fps", t.fps, 1.0, 60.0),
+            ("glow", t.glow, 0.0, 1.0),
+            ("bass", t.bass, 0.0, 2.0),
+            ("beams", t.beams, 0.0, 2.0),
+            ("sparkle", t.sparkle, 0.0, 2.0),
+            ("burst", t.burst, 0.0, 2.0),
+        ] {
+            if !(lo..=hi).contains(&v) {
+                errs.push(format!("tree.{name} must be in {lo}..{hi}, is {v}"));
+            }
+        }
         let n = &a.normalisation;
         if !(0.0..1.0).contains(&n.low_percentile)
             || !(n.low_percentile < n.high_percentile && n.high_percentile <= 1.0)
@@ -1678,6 +1956,35 @@ impl Config {
         }
         if a.tempo.update_every_s <= 0.0 || a.tempo.octave_hold_updates == 0 {
             errs.push("analysis.tempo: need update_every_s > 0 and octave_hold_updates ≥ 1".into());
+        }
+        let dr = &a.impact.drops;
+        if !(5.0..=120.0).contains(&dr.window_s)
+            || !(100.0..=2000.0).contains(&dr.void_ms)
+            || !(1.0..=16.0).contains(&dr.lift_bars)
+            || !(0.0..=1.0).contains(&dr.lift_absent)
+            || [
+                dr.void_scale_db,
+                dr.contrast_scale_db,
+                dr.void_db,
+                dr.out_db,
+                dr.min_gap_bars,
+            ]
+            .iter()
+            .any(|x| x.is_nan() || *x <= 0.0)
+            || [
+                dr.full_level_db,
+                dr.history_bars,
+                dr.min_void_beats,
+                dr.rest_db,
+                dr.min_score,
+                dr.lift_db,
+                dr.unusual_db,
+                dr.hit_gap_bars,
+            ]
+            .iter()
+            .any(|x| x.is_nan() || *x < 0.0)
+        {
+            errs.push("analysis.impact.drops: need window_s 5..120, void_ms 100..2000, lift_bars 1..16, lift_absent 0..1, positive scales, void_db, out_db and min_gap_bars, and nothing negative".into());
         }
         let p = &a.patterns;
         if p.learn_bars <= 0.0
@@ -1929,6 +2236,18 @@ impl Config {
                 errs.push(format!("show.{name} must be in {lo}..={hi}"));
             }
         }
+        for (name, x) in [
+            ("brightness", sh.scape.brightness),
+            ("orb_size", sh.scape.orb_size),
+            ("motion", sh.scape.motion),
+            ("lightning", sh.scape.lightning),
+            ("softness", sh.scape.softness),
+            ("landscape", sh.scape.landscape),
+        ] {
+            if !(0.0..=1.5).contains(&x) {
+                errs.push(format!("show.scape.{name} must be in 0..=1.5"));
+            }
+        }
         for (slot, r) in [
             ("top", &sh.rig.top),
             ("front", &sh.rig.front),
@@ -1993,6 +2312,13 @@ impl Config {
             ("blinder_gap_ms", d.blinder_gap_ms, 0.0, 10000.0),
             ("blinder_min_drive", d.blinder_min_drive, 0.0, 1.0),
             ("blinder_calm_slow", d.blinder_calm_slow, 0.0, 20.0),
+            ("blinder_run_density", d.blinder_run_density, 1.0, 20.0),
+            ("blinder_run_bars", d.blinder_run_bars as f32, 0.0, 64.0),
+            ("blinder_beat_bass", d.blinder_beat_bass, 0.0, 1.5),
+            ("blinder_beat_bars", d.blinder_beat_bars as f32, 0.0, 64.0),
+            ("blinder_rest_bars", d.blinder_rest_bars as f32, 0.0, 256.0),
+            ("blinder_calm_max", d.blinder_calm_max, 0.0, 1.0),
+            ("blinder_hold_ms", d.blinder_hold_ms, 50.0, 2000.0),
             ("head_hold_beats", d.head_hold_beats, 0.0, 8.0),
             ("head_glow", d.head_glow, 0.0, 1.0),
             ("head_lit_share", d.head_lit_share, 0.0, 1.0),
@@ -2168,6 +2494,14 @@ mod tests {
     fn unknown_keys_are_rejected() {
         let bad = DEFAULT_TOML.replace("hop_size = 256", "hop_size = 256\nhop_szie = 128");
         assert!(toml::from_str::<Config>(&bad).is_err());
+    }
+
+    #[test]
+    fn validate_catches_bad_drop_settings() {
+        let mut c: Config = toml::from_str(DEFAULT_TOML).unwrap();
+        assert_eq!(c.analysis.impact.drops, DropConfig::default());
+        c.analysis.impact.drops.void_scale_db = 0.0;
+        assert!(c.validate().unwrap_err().contains("analysis.impact.drops"));
     }
 
     #[test]

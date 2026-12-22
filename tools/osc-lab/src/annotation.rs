@@ -37,9 +37,37 @@ pub struct Annotation {
     /// Sections with subjective character ratings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<SectionAnnotation>,
+    /// Phase 15: moments the blinders should play (the user's labels).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blinders: Vec<BlinderAnnotation>,
     /// Exact ground truth (synthetic fixtures; optional and usually absent for real tracks).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truth: Option<TruthAnnotation>,
+}
+
+/// How the blinders should play at a moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlinderCueKind {
+    /// Every blinder together, once.
+    All,
+    /// Quick individual flashes in succession, on the beats.
+    Run,
+    /// Blinders playing along with a bassy beat.
+    Beat,
+}
+
+/// Phase 15: a moment (or range) where the user wants blinders.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlinderAnnotation {
+    /// Start. Seconds.
+    pub start_s: f64,
+    /// End, for `run` and `beat`. Seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_s: Option<f64>,
+    /// What they should do.
+    pub kind: BlinderCueKind,
 }
 
 /// A time range. Seconds.
@@ -164,6 +192,7 @@ impl Annotation {
                     end_s: s.end,
                 })
                 .collect(),
+            blinders: Vec::new(),
             sections: t
                 .sections
                 .iter()

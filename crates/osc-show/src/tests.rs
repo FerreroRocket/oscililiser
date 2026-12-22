@@ -711,6 +711,50 @@ fn custom_preset_slots_override_the_show_colours() {
 }
 
 #[test]
+fn blinders_take_their_own_colour_then_the_spotlights() {
+    let seen = |blinders: Option<[f32; 3]>, spotlight: Option<[f32; 3]>| {
+        let mut c = cfg();
+        let preset = osc_core::ColorPreset {
+            elements: osc_core::color::ElementColors {
+                blinders: blinders.map(osc_core::Color::Linear),
+                spotlight: spotlight.map(osc_core::Color::Linear),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        c.color.presets.insert("p".into(), preset);
+        c.color.preset = "p".into();
+        let mut d = Desk::new(&c, 16.0 / 9.0);
+        let mut sc = colors();
+        for (slot, v) in [
+            (ElementSlot::Blinders, blinders),
+            (ElementSlot::Spotlight, spotlight),
+        ] {
+            if let Some(v) = v {
+                sc.elements[slot as usize] = v;
+            }
+        }
+        let mut r = RigState::default();
+        for i in 0..60u64 {
+            let t = i as f64 / FPS;
+            r = d.update(t, &state(t, 0.5, 0.5, Section::Groove), &[], &sc, false);
+        }
+        let f = r.fixtures[..usize::from(r.count)]
+            .iter()
+            .find(|f| f.kind == FixtureKind::Blinder)
+            .expect("a blinder");
+        f.color
+    };
+    let (red, blue) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let both = seen(Some(red), Some(blue));
+    assert!(both[0] > 0.5 && both[2] < 0.05, "{both:?}");
+    let spot = seen(None, Some(blue));
+    assert!(spot[2] > 0.5 && spot[0] < 0.05, "{spot:?}");
+    let none = seen(None, None);
+    assert!(none[0] > none[2] && none[2] > 0.2, "tungsten: {none:?}");
+}
+
+#[test]
 fn calm_music_gets_fewer_and_slower_lights_than_busy_music() {
     let c = cfg();
     // Halcyon-like: high flow, low harshness, little jitter, 130 BPM, no onset streams.

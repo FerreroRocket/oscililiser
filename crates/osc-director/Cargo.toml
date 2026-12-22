@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 osc-core.workspace = true
 osc-show.workspace = true
+osc-scape.workspace = true
 
 [dev-dependencies]
 toml.workspace = true

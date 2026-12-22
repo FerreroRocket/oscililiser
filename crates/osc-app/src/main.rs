@@ -59,10 +59,11 @@ mod edge;
 mod host;
 mod reload;
 mod sync;
+mod tree;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use osc_analysis::Analyzer;
 use osc_audio::sync_out::{self, CaptureSide, StateDelay, SyncParams};
-use osc_core::{Config, Event, MusicState, Waveform};
+use osc_core::{Config, Event, MusicState, VoiceFrame, Waveform};
 use osc_director::Director;
 use osc_render::Renderer;
 use std::sync::Arc;
@@ -81,6 +82,8 @@ use winit::window::{Fullscreen, Window, WindowId};
 struct Snapshot {
     state: MusicState,
     wave: Waveform,
+    /// Phase 15: voices for the Oscilliscape (`valid = false` in other styles).
+    voices: VoiceFrame,
     /// When it was published (to extrapolate stream time to the frame).
     at: Instant,
 }
@@ -90,6 +93,7 @@ impl Default for Snapshot {
         Snapshot {
             state: MusicState::default(),
             wave: Waveform::default(),
+            voices: VoiceFrame::default(),
             at: Instant::now(),
         }
     }
@@ -193,6 +197,7 @@ fn start_audio(
     stop: Arc<AtomicBool>,
     sync_devs: Option<sync::Devices>,
     reconfigure: mpsc::Receiver<Config>,
+    voices_wanted: Arc<AtomicBool>,
 ) -> Result<Audio> {
     let epoch = Instant::now();
     let failed = Arc::new(AtomicBool::new(false));
@@ -333,6 +338,7 @@ fn start_audio(
                     base_frames = fed_frames;
                     base_hops = last_hops;
                 }
+                analyzer.set_voices_enabled(voices_wanted.load(Ordering::Relaxed));
                 if let Some((hist, ctl)) = &mut held {
                     let delay = ctl.handle.heard_delay_s(ctl.fallback_latency_s);
                     if let Some((snap, t, heard_at)) = hist.pick(wall(Instant::now()), delay)
@@ -421,6 +427,7 @@ fn start_audio(
                 let snap = Snapshot {
                     state,
                     wave: analyzer.waveform().clone(),
+                    voices: analyzer.voices().clone(),
                     at,
                 };
                 match &mut held {
@@ -513,10 +520,14 @@ pub(crate) struct Live {
     settings: Option<mpsc::Receiver<Config>>,
     /// Rebuild the analyser with a new config.
     reconfigure: mpsc::Sender<Config>,
+    /// Phase 15: whether the analysis thread should split voices (the Oscilliscape style).
+    voices_wanted: Arc<AtomicBool>,
     /// Restart-only keys whose saved value differs from the running one (printed once per change).
     pending_restart: Vec<String>,
     /// Phase 14D: `show.quality` / `render.stage` changed; the renderer picks it up (`take_stage_update`).
     stage_update: bool,
+    /// The Twinkly tree, if `tree.enabled`.
+    tree: Option<tree::Tree>,
 }
 
 /// Phase 14D: the renderer's stage-light luminance report, for the Director's rule-6 cap.
@@ -549,6 +560,11 @@ pub(crate) fn stage_frame(
         .set_stage_luminance(stage_report(renderer.stage_luminance()));
 }
 
+/// Only the Oscilliscape needs the voice split.
+fn wants_voices(c: &Config) -> bool {
+    c.show.style == osc_core::ShowStyle::Oscilliscape
+}
+
 impl Live {
     /// This frame's scene and the waveform to draw it with.
     pub fn next(&mut self) -> (osc_core::SceneParams, &Waveform) {
@@ -568,7 +584,11 @@ impl Live {
         let ahead = snap.at.elapsed().as_secs_f64().min(0.25);
         let time = (snap.state.time + ahead - self.latency_offset_s).max(self.last_time);
         self.last_time = time;
+        self.director.set_voices(&snap.voices);
         let scene = self.director.direct(&snap.state, &self.events, time, dt);
+        if let Some(tree) = &mut self.tree {
+            tree.show(&scene, &self.config.tree);
+        }
         (scene, &snap.wave)
     }
 
@@ -622,6 +642,11 @@ impl Live {
                 .set_delay_s(f64::from(new.audio.sync_out.delay_ms.clamp(20.0, 1000.0)) / 1000.0);
             ctl.print();
         }
+        if has("tree.enabled") || has("tree.host") {
+            self.tree = tree::Tree::start(&new.tree);
+        }
+        self.voices_wanted
+            .store(wants_voices(&new), Ordering::Relaxed);
         let analysis = reload::analysis_changed(&changed);
         if analysis {
             let _ = self.reconfigure.send(new.clone());
@@ -1099,7 +1124,14 @@ fn main() -> Result<()> {
     let settings_rx = reload::watch(store, overrides);
     let stop = Arc::new(AtomicBool::new(false));
     let (reconfigure_tx, reconfigure_rx) = mpsc::channel();
-    let audio = start_audio(&config, stop.clone(), sync_devs, reconfigure_rx)?;
+    let voices_wanted = Arc::new(AtomicBool::new(wants_voices(&config)));
+    let audio = start_audio(
+        &config,
+        stop.clone(),
+        sync_devs,
+        reconfigure_rx,
+        voices_wanted.clone(),
+    )?;
     let _streams = audio.streams;
     if let Some(ctl) = &audio.sync {
         ctl.spawn_console_keys();
@@ -1118,8 +1150,10 @@ fn main() -> Result<()> {
         config: config.clone(),
         settings: settings_rx,
         reconfigure: reconfigure_tx,
+        voices_wanted,
         pending_restart: Vec::new(),
         stage_update: false,
+        tree: tree::Tree::start(&config.tree),
     };
     if !config.flash.strobe_enabled {
         let mut c = live.director.controls();

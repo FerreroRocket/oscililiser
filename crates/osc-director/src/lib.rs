@@ -32,8 +32,10 @@ pub mod spring;
 mod stage_guard;
 mod sweeps;
 
+use osc_core::VoiceFrame;
 use osc_core::config::{DirectorConfig, FlashConfig, Palettes, RenderConfig};
-use osc_core::rig::{RigState, ShowStyle};
+use osc_core::rig::{FixtureKind, RigState, ShowStyle};
+use osc_core::scape::{ScapeGate, ScapeState};
 use osc_core::scene::{
     BassBody, Beam, Echo, Harsh, Lasers, Lissajous, MoodWeights, Phosphor, Post, Scope, Spawn,
     SpawnKind, Spotlights, Strobe, Zigzag,
@@ -41,6 +43,7 @@ use osc_core::scene::{
 use osc_core::{
     Band, Config, Event, EventKind, MusicState, Palette, PaletteColors, SceneParams, Section,
 };
+use osc_scape::Scape;
 
 use accents::{Accents, SeedTag, gap_s, pattern_seed};
 pub use flash::{FlashLimiter, FlashRequest, FlashSource};
@@ -74,6 +77,8 @@ pub struct Director {
     beats_per_bar: u32,
     sub_min_conf: f32,
     edge_cap: f32,
+    /// `show.edge_intensity`, for the Oscilliscape (the desk has its own copy).
+    edge_level: f32,
     controls: Controls,
     limiter: FlashLimiter,
     /// Current mood weights: flow, jitter, harsh, calm, drop.
@@ -124,6 +129,9 @@ pub struct Director {
     /// Phase 14D: the lighting desk, and a fresh one for `reset` (kept in step with config and aspect).
     desk: Desk,
     desk_fresh: Desk,
+    /// Phase 15: the Oscilliscape, and the latest voices for it.
+    scape: Scape,
+    voices: Box<VoiceFrame>,
     /// `show.style`.
     style: ShowStyle,
     /// Output width / height.
@@ -185,6 +193,7 @@ impl Director {
             beats_per_bar: config.analysis.pll.beats_per_bar.max(1),
             sub_min_conf: config.analysis.sub_pitch.min_conf,
             edge_cap: config.display.edge.intensity_cap,
+            edge_level: config.show.edge_intensity,
             controls,
             limiter: FlashLimiter::new(&config.flash, config.director.flash_decay_s),
             moods: [1.0, 0.0, 0.0, 0.0, 0.0],
@@ -218,6 +227,8 @@ impl Director {
             color_state: colors::ColorState::new(&config.color),
             desk: Desk::new(config, DEFAULT_ASPECT),
             desk_fresh: Desk::new(config, DEFAULT_ASPECT),
+            scape: Scape::new(&config.show.scape, DEFAULT_ASPECT),
+            voices: Box::default(),
             style: config.show.style,
             aspect: DEFAULT_ASPECT,
             stage_guard: StageGuard::default(),
@@ -233,11 +244,13 @@ impl Director {
         self.beats_per_bar = config.analysis.pll.beats_per_bar.max(1);
         self.sub_min_conf = config.analysis.sub_pitch.min_conf;
         self.edge_cap = config.display.edge.intensity_cap;
+        self.edge_level = config.show.edge_intensity;
         self.limiter
             .set_config(&config.flash, config.director.flash_decay_s);
         self.color_state.set_config(&config.color);
         self.desk.set_config(config);
         self.desk_fresh = Desk::new(config, self.aspect);
+        self.scape.set_config(&config.show.scape);
         self.style = config.show.style;
     }
 
@@ -250,6 +263,7 @@ impl Director {
             self.aspect = aspect;
             self.desk.set_aspect(aspect);
             self.desk_fresh.set_aspect(aspect);
+            self.scape.set_aspect(aspect);
         }
         self.controls.edge_mode = edge_mode;
     }
@@ -258,6 +272,14 @@ impl Director {
     /// 1–3 frames old). Call it before each [`Director::direct`]; it caps `rig.master` (rule 6).
     pub fn set_stage_luminance(&mut self, report: StageReport) {
         self.stage_guard.set_report(report);
+    }
+
+    /// Phase 15: the latest voices (`Analyzer::voices()`), for the Oscilliscape. Call it before each
+    /// [`Director::direct`] in that style; other styles ignore it.
+    pub fn set_voices(&mut self, voices: &VoiceFrame) {
+        if self.style == ShowStyle::Oscilliscape {
+            *self.voices = voices.clone();
+        }
     }
 
     /// Phase 14D: what the lighting desk is doing (diagnostics, `osc-lab show`).
@@ -331,6 +353,7 @@ impl Director {
             beats_per_bar: self.beats_per_bar,
             sub_min_conf: self.sub_min_conf,
             edge_cap: self.edge_cap,
+            edge_level: self.edge_level,
             controls,
             // The limiter survives a reset: a seek must never reopen its rate window.
             limiter: self.limiter.clone(),
@@ -365,6 +388,11 @@ impl Director {
             color_state: self.color_state.fresh(),
             desk: self.desk_fresh.clone(),
             desk_fresh: self.desk_fresh.clone(),
+            scape: {
+                self.scape.reset();
+                self.scape.clone()
+            },
+            voices: self.voices.clone(),
             style: self.style,
             aspect: self.aspect,
             // Like the limiter, the guard's onset window survives a reset.
@@ -1072,7 +1100,7 @@ impl Director {
         } else {
             0.0
         };
-        let scope = Scope {
+        let mut scope = Scope {
             intensity: b
                 .go(
                     (0.55 + 0.3 * flow_w + 0.15 * drop_w - 0.15 * jitter_w).clamp(0.2, 1.0),
@@ -1095,7 +1123,7 @@ impl Director {
             },
         };
 
-        let lissajous = Lissajous {
+        let mut lissajous = Lissajous {
             intensity: b
                 .go(0.15 + 0.6 * flow_w + 0.3 * calm_w, sp.trace)
                 .clamp(0.0, 1.0),
@@ -1104,7 +1132,7 @@ impl Director {
                 + b.go(0.15 * (s.stereo_width.slow - 0.5), sp.glow),
         };
 
-        let zigzag = Zigzag {
+        let mut zigzag = Zigzag {
             intensity: b
                 .hit(
                     0.2 + jitter_w + 0.3 * drop_w + 0.3 * self.snare_impulse,
@@ -1122,7 +1150,7 @@ impl Director {
 
         let presence = s.band(Band::Presence).fast.max(s.band(Band::Air).fast);
         let presence_slow = s.band(Band::Presence).slow.clamp(0.0, 1.0);
-        let lasers = Lasers {
+        let mut lasers = Lasers {
             intensity: b
                 .hit(
                     0.15 + 0.5 * presence + 0.4 * self.hat_impulse + 0.3 * drop_w + 0.4 * shimmer,
@@ -1176,7 +1204,7 @@ impl Director {
         };
 
         let rep = s.repetition.slow.clamp(0.0, 1.0);
-        let echo = Echo {
+        let mut echo = Echo {
             intensity: b
                 .go(0.5 * rep * (1.0 - 0.6 * calm_w), sp.glow)
                 .clamp(0.0, 1.0),
@@ -1284,9 +1312,9 @@ impl Director {
         };
 
         // ------------------------------------------------------------------ light show (Phase 14D)
-        let rig = if self.style == ShowStyle::Classic {
+        let rig = if matches!(self.style, ShowStyle::Classic | ShowStyle::Oscilliscape) {
             RigState {
-                style: ShowStyle::Classic,
+                style: self.style,
                 count: 0,
                 ..RigState::default()
             }
@@ -1298,6 +1326,12 @@ impl Director {
                 ..sweeps
             };
             sweeps = sweeps_off;
+            // Phase 15B: which lamps a run may step onto this frame.
+            let runtime = self.controls.strobe_enabled;
+            let dirs: Vec<[f32; 3]> = self.desk.blinder_dirs();
+            let room = self.limiter.chase_room(runtime, &dirs);
+            let ready = self.limiter.impact_ready(runtime, &dirs);
+            self.desk.set_chase_room(&room, ready);
             // Phase 14E: the show colours follow the active palette (or the preset's base).
             self.desk
                 .set_palette(self.color_state.base_palette(self.controls.palette));
@@ -1306,8 +1340,14 @@ impl Director {
                     .update(time, &s, &self.due, &scene_colors, self.controls.edge_mode);
             // Phase 14G: a blinder flash is a flash (rule 6): each onset needs a permit from the
             // FlashLimiter, sharing the strobe's rate budget; strobe off darkens every blinder.
-            let granted = self.desk.blinder_request().is_some()
-                && self.limiter.permit_blinder(self.controls.strobe_enabled);
+            // Phase 15B: accents and run starts leave room for an all-lamp hit.
+            let granted = self.desk.blinder_request().is_some_and(|r| {
+                if r.impact {
+                    self.limiter.permit_blinder(runtime)
+                } else {
+                    self.limiter.permit_blinder_spare(runtime)
+                }
+            });
             self.desk.resolve_blinders(
                 &mut rig,
                 osc_show::BlinderGate {
@@ -1316,6 +1356,26 @@ impl Director {
                     ceiling: self.limiter.blinder_ceiling(),
                 },
             );
+            // Phase 15B: the limiter has the last word on every lamp, every frame.
+            let lit = |f: &&mut osc_core::rig::Fixture| f.kind == FixtureKind::Blinder;
+            let mut lamps: Vec<flash::Lamp> = rig
+                .fixtures
+                .iter_mut()
+                .filter(lit)
+                .zip(&dirs)
+                .map(|(f, &dir)| flash::Lamp {
+                    level: f.intensity,
+                    luma: flash::lamp_luma(f.color),
+                    dir,
+                })
+                .collect();
+            let ok = self.limiter.limit_lamps(runtime, &mut lamps);
+            // A lamp the limiter didn't see (there should be none) stays dark.
+            let shown = lamps.iter().map(|l| l.level).chain(std::iter::repeat(0.0));
+            for (f, level) in rig.fixtures.iter_mut().filter(lit).zip(shown) {
+                f.intensity = level;
+            }
+            self.desk.blinders_shown(&rig, ok);
             rig.style = self.style;
             rig
         };
@@ -1327,6 +1387,55 @@ impl Director {
             ..rig
         };
 
+        // ------------------------------------------------------------------ Oscilliscape (Phase 15)
+        let mut scape = ScapeState::default();
+        let (mut phosphor, mut beam, mut post) = (phosphor, beam, post);
+        if self.style == ShowStyle::Oscilliscape {
+            // The orbs replace every other element. The strobe stays (through the FlashLimiter).
+            spawns.clear();
+            scope.intensity = 0.0;
+            lissajous.intensity = 0.0;
+            zigzag.intensity = 0.0;
+            lasers.intensity = 0.0;
+            sweeps.intensity = 0.0;
+            echo.intensity = 0.0;
+            self.scape.set_edge(self.controls.edge_mode);
+            scape = self.scape.update(&osc_scape::ScapeInput {
+                time,
+                dt,
+                state: &s,
+                events: &self.due,
+                voices: &self.voices,
+                colors: &scene_colors,
+                master,
+            });
+            // A lightning strike or the orbs flashing on the beat is a flash (rule 6): its onset needs a
+            // permit, like a blinder's.
+            let granted = self.scape.strike_request().is_some()
+                && self.limiter.permit_blinder(self.controls.strobe_enabled);
+            self.scape.resolve(
+                &mut scape,
+                ScapeGate {
+                    enabled: self.limiter.enabled(self.controls.strobe_enabled),
+                    granted,
+                    ceiling: self.limiter.blinder_ceiling(),
+                },
+            );
+            if self.controls.edge_mode {
+                scape.master *= self.edge_level.clamp(0.0, 1.0);
+            }
+            // Crisp lines with a short afterglow when it is harsh, long trails when it floats. The beam and
+            // the bloom hold still: a kick moves its orb, it does not pump the picture.
+            let soft = self.scape.softness();
+            phosphor.tau_slow = lerp(0.08, 0.60, soft).max(phosphor.tau_fast);
+            phosphor.slow_mix = lerp(0.32, 0.55, soft);
+            beam.width_px = (self.render.beam_width_px * 0.85).max(0.1);
+            beam.jitter = 0.0;
+            post.bloom = (self.render.post.bloom * lerp(0.75, 1.05, soft)).max(0.0);
+            post.haze = 0.0;
+            post.halation = self.render.post.halation.max(0.0) * 0.4;
+        }
+
         self.started = true;
         SceneParams {
             time,
@@ -1337,6 +1446,7 @@ impl Director {
             colors,
             scene_colors,
             rig,
+            scape,
             beat,
             phosphor,
             beam,

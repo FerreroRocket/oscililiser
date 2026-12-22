@@ -343,6 +343,7 @@ pub fn element_label(slot: ElementSlot) -> &'static str {
         ElementSlot::SplitLaser => "Split lasers",
         ElementSlot::Spotlight => "Spotlights",
         ElementSlot::SpotBeam => "Spot beams",
+        ElementSlot::Blinders => "Blinders",
         ElementSlot::Sweeps => "Sweeping beams",
         ElementSlot::Flares => "Flares",
         ElementSlot::Ghosts => "Ghost traces",
@@ -363,6 +364,7 @@ pub fn element_mut(e: &mut ElementColors, slot: ElementSlot) -> &mut Option<Colo
         ElementSlot::SplitLaser => &mut e.split_laser,
         ElementSlot::Spotlight => &mut e.spotlight,
         ElementSlot::SpotBeam => &mut e.spot_beam,
+        ElementSlot::Blinders => &mut e.blinders,
         ElementSlot::Sweeps => &mut e.sweeps,
         ElementSlot::Flares => &mut e.flares,
         ElementSlot::Ghosts => &mut e.ghosts,
@@ -393,8 +395,20 @@ pub fn palette_colors(s: &dyn Settings, p: Palette) -> PaletteColors {
     }
 }
 
-/// The colour `slot` gets from the preset's base palette (the "from base" swatch).
+/// The colour `slot` has when it isn't set (the "from base" swatch): the preset's base palette, except
+/// blinders, which follow the preset's Spotlight colour, else `show.desk.blinder_color` (as the desk does).
 pub fn base_color(s: &dyn Settings, preset: &ColorPreset, slot: ElementSlot) -> Rgb {
+    if slot == ElementSlot::Blinders {
+        if let Some(c) = &preset.elements.spotlight {
+            return linear(c);
+        }
+        if let Some(toml::Value::Array(a)) = s.get("show.desk.blinder_color") {
+            if let [r, g, b] = a.as_slice() {
+                let c = |v: &toml::Value| v.as_float().unwrap_or(0.0) as f32;
+                return [c(r), c(g), c(b)];
+            }
+        }
+    }
     SceneColors::from_palette(&palette_colors(s, preset.base)).elements[slot as usize]
 }
 
@@ -1032,6 +1046,12 @@ mod tests {
         assert_eq!(base_color(&s, &p, ElementSlot::Scope), pc.beam);
         assert_eq!(base_color(&s, &p, ElementSlot::Lasers), pc.accent);
         assert_eq!(base_color(&s, &p, ElementSlot::Background), pc.background);
+        // Blinders: the desk's lamp colour, or the preset's spotlights when those are set.
+        let lamp = osc_core::config::DeskConfig::default().blinder_color;
+        assert_eq!(base_color(&s, &p, ElementSlot::Blinders), lamp);
+        let mut q = p.clone();
+        q.elements.spotlight = Some(Color::Hex("#00ff00".into()));
+        assert_eq!(base_color(&s, &q, ElementSlot::Blinders), [0.0, 1.0, 0.0]);
         *element_mut(&mut p.elements, ElementSlot::Lasers) = Some(Color::Hex("#ff40c0".into()));
         assert_eq!(
             element_color(&s, &p, ElementSlot::Lasers),
