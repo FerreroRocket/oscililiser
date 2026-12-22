@@ -154,7 +154,11 @@ impl Tour {
         w[self.shot] = 0.0;
         w[self.last] *= 0.3;
         self.n = self.n.wrapping_add(1);
-        let h = self.n.wrapping_mul(0x9E37_79B1).rotate_left(13).wrapping_mul(0x85EB_CA6B);
+        let h = self
+            .n
+            .wrapping_mul(0x9E37_79B1)
+            .rotate_left(13)
+            .wrapping_mul(0x85EB_CA6B);
         let mut left = (h >> 8) as f32 / (1u32 << 24) as f32 * w.iter().sum::<f32>();
         let mut next = CRANE;
         for (i, &x) in w.iter().enumerate() {
@@ -181,22 +185,36 @@ impl Tour {
         let t = x - i as f32;
         (spline(p.map(|v| v.0), t), spline(p.map(|v| v.1), t))
     }
+}
 
-    #[cfg(test)]
-    pub(crate) fn shots() -> impl Iterator<Item = (bool, Tour)> {
-        (0..SHOTS.len()).map(|shot| {
-            (
-                shot == WIDE,
-                Tour {
-                    shot,
-                    ..Tour::default()
-                },
-            )
-        })
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan;
 
-    #[cfg(test)]
-    pub(crate) fn set_u(&mut self, u: f32) {
-        self.u = u;
+    #[test]
+    fn indoor_shots_stay_between_the_piers() {
+        for shot in (0..SHOTS.len()).filter(|&s| s != WIDE) {
+            let mut tour = Tour {
+                shot,
+                ..Tour::default()
+            };
+            for i in 0..=400 {
+                tour.u = i as f32 / 400.0;
+                let (p, look) = tour.pose();
+                // Inside the nave, choir or apse, a metre or more clear of the pier line.
+                assert!(p[0].abs() < plan::NAVE_HALF - 1.4, "{shot}: {p:?}");
+                assert!(p[1] > 1.4 && p[1] < plan::CROWN - 4.0, "{shot}: {p:?}");
+                assert!(p[2] < -1.0, "{shot}: {p:?}");
+                if p[2] < plan::APSE_Z {
+                    let r = p[0].hypot(p[2] - plan::APSE_Z);
+                    assert!(r < plan::APSE_R - 1.2, "{shot}: {p:?}");
+                }
+                // Clear of the altar's canopy.
+                assert!(p[0].hypot(p[2] - plan::ALTAR_Z) > 2.5, "{shot}: {p:?}");
+                let d: f32 = (0..3).map(|k| (look[k] - p[k]).powi(2)).sum();
+                assert!(d > 16.0, "{shot} has nothing to look at: {p:?}");
+            }
+        }
     }
 }

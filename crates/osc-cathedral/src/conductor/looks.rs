@@ -4,9 +4,9 @@ use super::anim::{Ease, Tween, approach, hash, mix, pick};
 use super::ear::Ear;
 use super::theme::{Colors, THEMES, mood};
 use super::tune::PHRASE_BARS;
+use osc_core::Section;
 use osc_core::cathedral::{Skin, SkinMix, World, WorldState};
 use osc_core::config::{CathedralConfig, CathedralTheme};
-use osc_core::Section;
 
 /// A way of lighting the church.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -104,7 +104,13 @@ impl Looks {
         // Choosing again within a beat (a section starting on a phrase) replaces the choice, so the
         // show doesn't depend on which the frame saw first.
         if ear.t - self.chosen_at < ear.beats_s(1.0) {
-            (self.n, self.look, self.previous, self.skin_want, self.skin_past) = self.before;
+            (
+                self.n,
+                self.look,
+                self.previous,
+                self.skin_want,
+                self.skin_past,
+            ) = self.before;
         }
         self.before = (
             self.n,
@@ -260,7 +266,12 @@ impl Looks {
         }
         let w = &self.weights;
         let level = 0.12 * w[0] + 0.12 * w[1] + 0.22 * w[2] + 1.05 * w[3] + 0.18 * w[4];
-        approach(&mut k.level, if ear.silent { 0.08 } else { level }, 0.3, ear.dt);
+        approach(
+            &mut k.level,
+            if ear.silent { 0.08 } else { level },
+            0.3,
+            ear.dt,
+        );
         k.phase = (ear.beat_pos % 1024.0) as f32;
     }
 

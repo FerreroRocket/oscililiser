@@ -19,23 +19,38 @@ pub const NEON: u32 = 3;
 
 // Zone order: nave vault, walls L R, aisles L R, piers, crossing, apse, altar, west, floor, furniture.
 type Amounts = [f32; NUM_ZONES];
-const EXPLODE_OUT: Amounts = [0.9, 0.85, 0.85, 0.75, 0.75, 0.3, 0.7, 0.55, 0.12, 0.8, 0.08, 0.9];
+const EXPLODE_OUT: Amounts = [
+    0.9, 0.85, 0.85, 0.75, 0.75, 0.3, 0.7, 0.55, 0.12, 0.8, 0.08, 0.9,
+];
 const EXPLODE_FLOAT: Amounts = [0.4, 0.5, 0.5, 0.5, 0.5, 0.35, 0.5, 0.4, 0.2, 0.4, 0.3, 0.6];
 const WALLS_OUT: Amounts = [0.55, 0.4, 0.4, 0.4, 0.4, 0.0, 0.2, 0.2, 0.0, 0.4, 0.0, 0.2];
-const WALLS_FALLS: Amounts = [0.0, 0.8, 0.8, 0.9, 0.9, 0.0, 0.25, 0.35, 0.0, 0.85, 0.0, 0.4];
-const WALLS_FLOAT: Amounts = [0.3, 0.25, 0.25, 0.2, 0.2, 0.1, 0.25, 0.15, 0.05, 0.2, 0.0, 0.5];
-const VAULT_OUT: Amounts = [0.9, 0.75, 0.75, 0.65, 0.65, 0.15, 0.6, 0.5, 0.1, 0.65, 0.05, 0.7];
+const WALLS_FALLS: Amounts = [
+    0.0, 0.8, 0.8, 0.9, 0.9, 0.0, 0.25, 0.35, 0.0, 0.85, 0.0, 0.4,
+];
+const WALLS_FLOAT: Amounts = [
+    0.3, 0.25, 0.25, 0.2, 0.2, 0.1, 0.25, 0.15, 0.05, 0.2, 0.0, 0.5,
+];
+const VAULT_OUT: Amounts = [
+    0.9, 0.75, 0.75, 0.65, 0.65, 0.15, 0.6, 0.5, 0.1, 0.65, 0.05, 0.7,
+];
 /// Beats after the burst at which each zone goes, when the vault goes first.
-const VAULT_DELAY: Amounts = [0.0, 4.0, 6.0, 8.0, 10.0, 12.0, 4.0, 12.0, 14.0, 8.0, 0.0, 2.0];
+const VAULT_DELAY: Amounts = [
+    0.0, 4.0, 6.0, 8.0, 10.0, 12.0, 4.0, 12.0, 14.0, 8.0, 0.0, 2.0,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Phase {
     Closed,
     Open,
     /// Stones flying home, to land at `land`; `again` = burst once more a bar later.
-    Returning { land: f64, again: bool },
+    Returning {
+        land: f64,
+        again: bool,
+    },
     /// Whole for a bar between two bursts.
-    Held { until: f64 },
+    Held {
+        until: f64,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -200,10 +215,7 @@ impl Breakup {
                 let land = ear.t + ear.to_downbeat(3.0);
                 self.call_home(ear.t, land, again, Ease::In);
             }
-            Phase::Returning {
-                land,
-                again: true,
-            } if !again => {
+            Phase::Returning { land, again: true } if !again => {
                 self.phase = Phase::Returning { land, again: false };
             }
             Phase::Held { .. } if !again => self.phase = Phase::Closed,
@@ -224,7 +236,6 @@ impl Breakup {
                 self.phase = Phase::Returning { land, again: false };
             }
         }
-        self.build_float = self.build_float.min(0.3);
     }
 
     /// Each downbeat while open: change what the loose stones do, and call them home in time.
@@ -264,7 +275,10 @@ impl Breakup {
     }
 
     fn loose_gather(&self, t: f64) -> f32 {
-        self.zones.iter().map(|z| z[GATHER].value(t)).fold(0.0, f32::max)
+        self.zones
+            .iter()
+            .map(|z| z[GATHER].value(t))
+            .fold(0.0, f32::max)
     }
 
     /// The loose stones form a shape around the nave.

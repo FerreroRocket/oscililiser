@@ -213,8 +213,12 @@ impl Ear {
         };
         self.melody_hit = rise(melody, self.melody_prev);
         self.melody_prev = melody;
-        self.bass_hit = rise(bass_on, self.bass_prev);
-        self.bass_prev = bass_on;
+        // Without voices a bass note is the low end jumping.
+        let low = c(s.bands[Band::Sub as usize].delta).max(c(s.bands[Band::Bass as usize].delta));
+        let note = if v.valid { bass_on } else { low * 2.0 };
+        let note = note.min(1.0);
+        self.bass_hit = rise(note, self.bass_prev);
+        self.bass_prev = note;
 
         self.clock(s);
         self.events(input.events);
@@ -292,10 +296,7 @@ impl Ear {
 
     fn events(&mut self, new: &[Event]) {
         for e in new {
-            if e.time.is_finite()
-                && e.time < self.t + EARLY_S
-                && self.pending.len() < MAX_PENDING
-            {
+            if e.time.is_finite() && e.time < self.t + EARLY_S && self.pending.len() < MAX_PENDING {
                 let mut e = *e;
                 e.strength = clean(e.strength, 0.0, 1.0);
                 self.pending.push(e);

@@ -77,11 +77,9 @@ impl Veins {
         if p.level <= 0.01 {
             return;
         }
-        let spent = |q: &Launch| p.born > q.born && q.brightness((p.born - q.born) as f32, false) == 0.0;
-        let free = self
-            .slots
-            .iter()
-            .position(|s| s.as_ref().is_none_or(spent));
+        let spent =
+            |q: &Launch| p.born > q.born && q.brightness((p.born - q.born) as f32, false) == 0.0;
+        let free = self.slots.iter().position(|s| s.as_ref().is_none_or(spent));
         let i = free.unwrap_or_else(|| {
             let born = |i: usize| self.slots[i].map_or(f64::MIN, |q| q.born);
             (1..NUM_PULSES).fold(0, |a, b| if born(b) < born(a) { b } else { a })

@@ -53,10 +53,11 @@ impl Slot {
     }
 
     fn each(&mut self) -> impl Iterator<Item = &mut Tween> {
-        self.pos
-            .iter_mut()
-            .chain(self.target.iter_mut())
-            .chain([&mut self.cone, &mut self.power, &mut self.gain])
+        self.pos.iter_mut().chain(self.target.iter_mut()).chain([
+            &mut self.cone,
+            &mut self.power,
+            &mut self.gain,
+        ])
     }
 }
 
@@ -201,7 +202,13 @@ impl Organ {
         self.envs = [Env::default(); NUM_ALCOVES];
     }
 
-    fn play(&mut self, s: Stroke, tau_beats: f32, gain: f32, list: impl IntoIterator<Item = usize>) {
+    fn play(
+        &mut self,
+        s: Stroke,
+        tau_beats: f32,
+        gain: f32,
+        list: impl IntoIterator<Item = usize>,
+    ) {
         for i in list {
             self.envs[i].hit(s.at, s.strength * gain, s.attack, tau_beats * s.period);
         }

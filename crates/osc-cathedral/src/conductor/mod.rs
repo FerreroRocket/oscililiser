@@ -162,6 +162,10 @@ impl Conductor {
     /// Apply changed settings without restarting the show.
     pub fn set_config(&mut self, config: &Config) {
         let k = &config.cathedral;
+        // Only a changed theme setting picks new colours.
+        if k.theme != self.cfg.theme {
+            self.theme_set = false;
+        }
         let fix = |x: f32, lo: f32, hi: f32, or: f32| {
             if x.is_finite() { x.clamp(lo, hi) } else { or }
         };
@@ -181,7 +185,6 @@ impl Conductor {
         });
         self.flash = config.flash.clone();
         self.limiter.set_config(&config.flash, FLASH_DECAY_S);
-        self.theme_set = false;
     }
 
     /// Current overrides.
@@ -284,7 +287,11 @@ impl Conductor {
         p.width = 5.0;
         if self.bar % 4 >= 2 {
             p.lag = 0.45;
-            p.origin_z = if self.bar % 8 >= 4 { 0.0 } else { plan::ALTAR_Z };
+            p.origin_z = if self.bar % 8 >= 4 {
+                0.0
+            } else {
+                plan::ALTAR_Z
+            };
         }
         self.veins.launch(p);
     }
@@ -327,7 +334,9 @@ impl Conductor {
         let attack = self.attack();
         let period = self.ear.period;
         self.hits.snare.hit(at, strength, attack, 0.3 * period);
-        self.hits.lines.hit(at, 0.7 * strength, attack, 0.4 * period);
+        self.hits
+            .lines
+            .hit(at, 0.7 * strength, attack, 0.4 * period);
         self.hits.skin.hit(at, strength, attack, 0.35 * period);
         self.outside.strike();
         let s = self.stroke(at, strength);
@@ -388,7 +397,9 @@ impl Conductor {
         self.veins.launch(along);
         let attack = self.attack();
         self.hits.shake.hit(at, strength, 0.012, 0.3);
-        self.hits.lines.hit(at, strength, attack, 2.0 * self.ear.period);
+        self.hits
+            .lines
+            .hit(at, strength, attack, 2.0 * self.ear.period);
         self.hits.kick.hit(at, strength, attack, self.ear.period);
     }
 
@@ -426,8 +437,13 @@ impl Conductor {
             }
         }
         let held = self.controls.whole == Some(false);
-        self.breakup
-            .downbeat(&self.ear, self.bar, calm(&self.ear), self.cfg.skeleton, held);
+        self.breakup.downbeat(
+            &self.ear,
+            self.bar,
+            calm(&self.ear),
+            self.cfg.skeleton,
+            held,
+        );
         // A few more flashes as the drop rides.
         let ride = self.bar.saturating_sub(self.section_bar);
         if self.section == Section::Drop && (1..4).contains(&ride) && !self.ear.silent {
@@ -452,7 +468,9 @@ impl Conductor {
             self.looks.look = Look::Majesty;
         }
         self.organ.pattern = self.looks.n;
-        let dur = self.ear.beats_s(if was == self.section { 1.0 } else { 6.0 });
+        let dur = self
+            .ear
+            .beats_s(if was == self.section { 1.0 } else { 6.0 });
         self.looks.choose_theme(&self.ear, &self.cfg, dur);
         if calm(&self.ear) {
             self.breakup.end(&self.ear, false);
@@ -541,6 +559,11 @@ impl Conductor {
         }
         let beats = std::mem::take(&mut self.ear.beats);
         for b in &beats {
+            // Builds: the triforium chases on every beat, harder as the tension rises.
+            if self.build > 0.4 && self.section == Section::BuildUp {
+                let s = self.stroke(b.at, self.build);
+                self.organ.hat(s);
+            }
             if b.in_bar == 0 {
                 self.downbeat(b.at);
             }
@@ -597,7 +620,9 @@ impl Conductor {
         let quiet = calm(&self.ear);
         approach(&mut self.quiet, f32::from(u8::from(quiet)), 0.4, dt);
         // Every fourth bar of a build ends with the stones snapping home.
-        let snap = blackout || (building && ride % 4 == 3 && beat_of_bar >= 3.0);
+        let snap = blackout
+            || self.controls.whole == Some(true)
+            || (building && ride % 4 == 3 && beat_of_bar >= 3.0);
         let float = if snap { 0.0 } else { self.build };
         self.breakup
             .update(&self.ear, self.bar, float, self.cfg.destruction, input.eye);
@@ -680,7 +705,11 @@ impl Conductor {
 
         // ------------------------------------------------------------ keys
         let warm = mix([1.0, 0.82, 0.62], colors[0], 0.3);
-        let tint = mix(warm, mix(colors[1], colors[0], 0.5), 1.0 - self.looks.weights[0]);
+        let tint = mix(
+            warm,
+            mix(colors[1], colors[0], 0.5),
+            1.0 - self.looks.weights[0],
+        );
         let tint = mix(tint, warm, 0.45 * open);
         let level = self.blend([1.0, 0.4, 0.3, 0.45, 0.2]) * (1.0 - open) + 0.85 * open;
         let level = level * (1.0 + 0.12 * kick * pulse) * (1.0 - 0.55 * hush);
@@ -689,10 +718,7 @@ impl Conductor {
         // ------------------------------------------------------------ alcoves
         let (drop, quiet) = (self.drop_w, self.quiet);
         // In a drop the alcoves play hard whatever the look.
-        let gain = self
-            .blend([0.25, 1.15, 0.45, 0.45, 0.55])
-            .max(0.8 * drop)
-            * pulse;
+        let gain = self.blend([0.25, 1.15, 0.45, 0.45, 0.55]).max(0.8 * drop) * pulse;
         let rainbow = self.looks.rainbow();
         let slow = (t % 1000.0) as f32;
         let mut alcoves = [AlcoveLight::default(); NUM_ALCOVES];
@@ -746,7 +772,12 @@ impl Conductor {
             * (0.95 + 0.1 * drop * loud)
             * (1.0 - 0.3 * hush)
             * (1.0 - 0.6 * self.dark);
-        approach(&mut self.state.exposure, exposure.clamp(0.05, 1.6), 0.08, dt);
+        approach(
+            &mut self.state.exposure,
+            exposure.clamp(0.05, 1.6),
+            0.08,
+            dt,
+        );
 
         // ------------------------------------------------------------ flash and shake
         let strobe_color = mix(white, colors[3], 0.4);

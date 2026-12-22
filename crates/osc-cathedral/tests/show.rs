@@ -85,7 +85,12 @@ fn all_values(s: &CathedralState) -> Vec<f32> {
         s.skin.hit,
     ];
     v.extend(s.camera.pos);
-    v.extend([s.camera.yaw, s.camera.pitch, s.camera.roll, s.camera.fov_deg]);
+    v.extend([
+        s.camera.yaw,
+        s.camera.pitch,
+        s.camera.roll,
+        s.camera.fov_deg,
+    ]);
     v.extend(s.colors.iter().flatten());
     v.extend(s.ambient);
     v.extend(s.strobe_color);
@@ -215,7 +220,10 @@ fn the_show_holds_together() {
         // Every drop bursts the building at once.
         for &d in &song.drops {
             let f = frames.iter().find(|f| f.t >= d + 0.030).unwrap();
-            assert!(f.state.broken.zones[Zone::NaveVault as usize].out > 0.0, "{d}");
+            assert!(
+                f.state.broken.zones[Zone::NaveVault as usize].out > 0.0,
+                "{d}"
+            );
         }
         // The show is not one thing.
         let mut looks: Vec<&str> = frames.iter().map(|f| f.look).collect();
@@ -248,7 +256,11 @@ fn frame_rate_hardly_matters() {
         for (x, y) in a.state.broken.zones.iter().zip(&b.state.broken.zones) {
             assert!((x.out - y.out).abs() < 0.12, "{} {} {}", x.out, y.out, a.t);
         }
-        assert!((a.state.skeleton - b.state.skeleton).abs() < 0.12, "{}", a.t);
+        assert!(
+            (a.state.skeleton - b.state.skeleton).abs() < 0.12,
+            "{}",
+            a.t
+        );
         let level = |s: &CathedralState| s.alcoves.iter().map(|a| a.level).sum::<f32>() / 36.0;
         diff += (level(&a.state) - level(&b.state)).abs();
         n += 1;
@@ -344,7 +356,11 @@ fn destruction_zero_keeps_it_standing() {
     cfg.cathedral.skeleton = 0.0;
     let song = song(174.0, &ARRANGEMENT);
     let frames = play(&song, &mut Conductor::new(&cfg), 30.0, |_, _| {});
-    assert!(frames.iter().all(|f| whole(&f.state) && f.state.skeleton == 0.0));
+    assert!(
+        frames
+            .iter()
+            .all(|f| whole(&f.state) && f.state.skeleton == 0.0)
+    );
 }
 
 #[test]

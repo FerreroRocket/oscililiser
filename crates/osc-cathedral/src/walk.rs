@@ -149,10 +149,7 @@ fn resolve(mut p: [f32; 2], colliders: &[Collider]) -> [f32; 2] {
                         continue;
                     }
                     if len > 1e-5 {
-                        p = [
-                            near[0] + d[0] / len * RADIUS,
-                            near[1] + d[1] / len * RADIUS,
-                        ];
+                        p = [near[0] + d[0] / len * RADIUS, near[1] + d[1] / len * RADIUS];
                     } else {
                         // Inside: out through the nearest face.
                         let ways = [
@@ -294,7 +291,11 @@ impl Walker {
         }
         let speed = self.speed * if input.run { RUN } else { 1.0 };
         let (sin, cos) = self.yaw.sin_cos();
-        let want = [(cos * r - sin * f) * speed, 0.0, (-sin * r - cos * f) * speed];
+        let want = [
+            (cos * r - sin * f) * speed,
+            0.0,
+            (-sin * r - cos * f) * speed,
+        ];
         let step = self.push(want, ACCEL_S, dt);
         let start = [self.pos[0], self.pos[2]];
         let n = ((step[0].hypot(step[2]) / SUBSTEP).ceil() as usize).clamp(1, 256);

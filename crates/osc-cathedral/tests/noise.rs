@@ -88,14 +88,21 @@ fn survives_nonsense() {
         }
         let s = conductor.update(&Input {
             time: if rand() < 0.01 { f64::NAN } else { time },
-            dt: if rand() < 0.02 { f32::NAN } else { rand() / 20.0 },
+            dt: if rand() < 0.02 {
+                f32::NAN
+            } else {
+                rand() / 20.0
+            },
             state: &state,
             events: &events,
             voices: &voices,
             eye: [f32::NAN, 1.7, rand() * -60.0],
         });
         let text = format!("{s:?}");
-        assert!(!text.contains("NaN") && !text.contains("inf"), "{i}: {text}");
+        assert!(
+            !text.contains("NaN") && !text.contains("inf"),
+            "{i}: {text}"
+        );
         assert!(s.alcoves.iter().all(|a| (0.0..=1.5).contains(&a.level)));
         assert!((0.0..=1.0).contains(&s.skeleton) && (0.0..=1.0).contains(&s.strobe));
         assert!(s.broken.zones.iter().all(|z| (0.0..=1.0).contains(&z.out)));
