@@ -10,6 +10,7 @@
 mod anim;
 mod arc;
 mod breakup;
+mod drift;
 mod ear;
 mod lamps;
 mod looks;
@@ -21,6 +22,7 @@ use crate::plan::{self, Alcove};
 use anim::{Ease, Env, Tween, approach, clean, hash, mix, scale, wave};
 use arc::Cue;
 use breakup::Breakup;
+use drift::{Drift, Gentle};
 use ear::Ear;
 use lamps::{Keys, Organ, Stroke};
 use looks::{Look, Looks, Outside, calm};
@@ -112,6 +114,12 @@ pub struct Conductor {
     outside: Outside,
     hits: Hits,
     skeleton: Tween,
+    /// The gentle openings of music that doesn't drop.
+    drift: Drift,
+    /// One of them shows the neon skeleton, since `drift_since`; `drift_bars` is its dissolve.
+    drift_neon: bool,
+    drift_since: f64,
+    drift_bars: u32,
     /// The running drop.
     score: Option<Drop>,
     drops: u32,
@@ -158,6 +166,10 @@ impl Conductor {
             outside: Outside::default(),
             hits: Hits::default(),
             skeleton: Tween::at(0.0),
+            drift: Drift::default(),
+            drift_neon: false,
+            drift_since: 0.0,
+            drift_bars: 0,
             score: None,
             drops: 0,
             tron: false,
@@ -333,6 +345,10 @@ impl Conductor {
             &[Zone::NaveWallR, Zone::AisleR, Zone::Crossing, Zone::Altar]
         });
         self.veins.launch(p);
+        // Hovering stones move with the melody.
+        if self.drift.active() {
+            self.breakup.kick(at, strength, self.ear.period);
+        }
         let note = self.stroke(at, strength * 0.7);
         self.organ.note(note);
     }
@@ -550,10 +566,72 @@ impl Conductor {
                 held,
             );
         }
+        self.drift_downbeat(at, eye);
         // A few more flashes as the drop rides.
         let ride = self.bar.saturating_sub(self.section_bar);
         if self.section == Section::Drop && (1..4).contains(&ride) && !self.ear.silent {
             self.flash(at, FLASH_BAR);
+        }
+    }
+
+    /// May the gentle score run? Only for music that stays on its feet, with nothing bigger going on.
+    fn gentle_music(&self) -> bool {
+        matches!(
+            self.section,
+            Section::Intro | Section::Groove | Section::Breakdown | Section::Outro
+        ) && !self.ear.silent
+            && self.score.is_none()
+            && !self.breakup.is_blasted()
+            && self.controls.whole.is_none()
+            && self.controls.skeleton.is_none()
+    }
+
+    /// Something bigger takes over: the gentle opening gives way at once.
+    fn check_drift(&mut self) {
+        if self.gentle_music() {
+            return;
+        }
+        let t = self.ear.t;
+        if self.drift.interrupt(self.bar, t) {
+            (self.drift_neon, self.drift_bars) = (false, 0);
+            self.breakup.drift_home(t, t + self.ear.beats_s(BAR));
+        }
+    }
+
+    fn drift_downbeat(&mut self, at: f64, eye: [f32; 3]) {
+        if !self.gentle_music() {
+            return;
+        }
+        let phrase = self.bar.saturating_sub(self.section_bar) % PHRASE_BARS == 0;
+        let open = self.cfg.destruction.min(1.0);
+        let cue = self.drift.downbeat(
+            self.bar,
+            self.ear.t,
+            phrase,
+            self.ear.locked,
+            open,
+            self.cfg.skeleton,
+            self.cfg.majesty,
+        );
+        let bars = |ear: &Ear, n: u32| ear.beats_s(BAR * f64::from(n));
+        match cue {
+            Some(Gentle::Open { bars: n }) => {
+                let secs = bars(&self.ear, n);
+                self.breakup.hover(at, secs, open, eye);
+            }
+            Some(Gentle::Shape) => self.breakup.drift_shape(&self.ear, self.bar),
+            Some(Gentle::Close { bars: n }) => {
+                let t = self.ear.t;
+                let land = t + self.ear.to_downbeat(3.0) + bars(&self.ear, n - 1);
+                self.breakup.drift_home(t, land);
+            }
+            Some(Gentle::NeonOn { bars: n }) => {
+                (self.drift_neon, self.drift_since, self.drift_bars) = (true, at, n);
+            }
+            Some(Gentle::NeonOff { bars: n }) => {
+                (self.drift_neon, self.drift_since, self.drift_bars) = (false, at, n);
+            }
+            None => {}
         }
     }
 
@@ -624,7 +702,7 @@ impl Conductor {
                 if s > 0.7 && at - self.last_drop > REBURST_GAP_S && !self.ear.drop_within(0.5) {
                     let amount = 0.6 * s * self.cfg.destruction;
                     if amount > 0.0
-                        && !self.breakup.is_open()
+                        && !self.breakup.is_blasted()
                         && self.controls.whole != Some(true)
                         && self.ear.energy > 0.45
                     {
@@ -661,6 +739,8 @@ impl Conductor {
             self.last_drop = f64::NEG_INFINITY;
             self.score = None;
             self.tron = false;
+            self.drift.interrupt(self.bar, t);
+            (self.drift_neon, self.drift_bars) = (false, 0);
         }
         if !self.theme_set {
             self.theme_set = true;
@@ -717,6 +797,7 @@ impl Conductor {
         if self.ear.silent {
             self.breakup.end(&self.ear, false);
         }
+        self.check_drift();
 
         // ------------------------------------------------------------ build-up
         let building = self.section == Section::BuildUp && !self.ear.silent;
@@ -771,6 +852,8 @@ impl Conductor {
         // In a drop the score says when; elsewhere the skeleton is a look like any other.
         let (tron, since) = if self.score.is_some() {
             (self.tron && !self.ear.silent, self.tron_at)
+        } else if self.drift_bars > 0 && (self.drift_neon || self.skeleton.to > 0.0) {
+            (self.drift_neon, self.drift_since)
         } else {
             (look == Look::Skeleton && self.cfg.skeleton > 0.0, t)
         };
@@ -788,6 +871,13 @@ impl Conductor {
             } else if self.score.is_some() {
                 // On in two beats, the stone back over a bar.
                 self.ear.beats_s(if want > 0.0 { 2.0 } else { BAR })
+            } else if self.drift_bars > 0 {
+                // A gentle dissolve takes its bars, both ways.
+                let dur = self.ear.beats_s(BAR * f64::from(self.drift_bars));
+                if !self.drift_neon {
+                    self.drift_bars = 0;
+                }
+                dur
             } else if want > 0.0 {
                 // Quiet music dissolves slowly.
                 let bars = if calm(&self.ear) {

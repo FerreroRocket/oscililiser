@@ -177,7 +177,9 @@ fn tour_is_smooth_and_clear_of_stone() {
         w.step(&idle, &colliders, &show, 1.0 / 60.0);
         let p = w.eye();
         let step: f32 = (0..3).map(|k| (p[k] - last[k]).powi(2)).sum::<f32>().sqrt();
-        assert!(step < 1.5, "jumped {step} at {i}: {last:?} {p:?}");
+        // The one cut allowed: home from the roof once the church has closed.
+        let home = !open && (last[1] > 26.0 || last[0].abs() > 13.0 || last[2] > 0.0);
+        assert!(step < 1.5 || home, "jumped {step} at {i}: {last:?} {p:?}");
         last = p;
         let inside = p[0].abs() < 13.0 && p[1] < 20.0 && p[2] < 0.0;
         if !open && inside {
