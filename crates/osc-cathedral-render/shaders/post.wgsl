@@ -25,6 +25,13 @@ fn a(uv: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(a_tex, samp, uv, 0.0).rgb;
 }
 
+// One bad pixel (infinity, not-a-number) must not reach the bloom, which would spread it over the picture.
+// Tested on the bits: compilers may assume such numbers away in ordinary comparisons.
+fn sane(c: vec3<f32>) -> vec3<f32> {
+    let ok = (bitcast<vec3<u32>>(c) & vec3<u32>(0x7f800000u)) != vec3<u32>(0x7f800000u);
+    return select(vec3<f32>(0.0), clamp(c, vec3<f32>(0.0), vec3<f32>(1000.0)), ok);
+}
+
 // 13 taps in overlapping boxes: steady, no flicker from single bright pixels.
 fn down(uv: vec2<f32>) -> vec3<f32> {
     let t = 1.0 / vec2<f32>(textureDimensions(a_tex));
@@ -35,7 +42,7 @@ fn down(uv: vec2<f32>) -> vec3<f32> {
 }
 @fragment
 fn fs_first(i: Uv) -> @location(0) vec4<f32> {
-    let c = down(i.uv);
+    let c = sane(down(i.uv));
     // Dim surfaces shouldn't blur the picture: only what shines blooms fully.
     let m = max(c.r, max(c.g, c.b));
     return vec4<f32>(c * smoothstep(0.05, 0.9, m), 1.0);
@@ -70,8 +77,7 @@ fn tone(c: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_tone(i: Uv) -> @location(0) vec4<f32> {
     let px = vec2<i32>(i.clip.xy);
-    var c = textureLoad(a_tex, px, 0).rgb;
-    c = max(c, vec3<f32>(0.0));
+    var c = sane(textureLoad(a_tex, px, 0).rgb);
 
     // Depth-aware upsampling: weigh the four nearest haze texels by how alike their distances are.
     let hs = vec2<f32>(textureDimensions(b_tex));
@@ -87,7 +93,7 @@ fn fs_tone(i: Uv) -> @location(0) vec4<f32> {
     let dd = abs(vec4<f32>(h00.a, h10.a, h01.a, h11.a) - here) / (here * 0.06 + 0.1);
     var w = vec4<f32>((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y) + 0.02;
     w /= 1.0 + dd * dd;
-    let haze = (h00.rgb * w.x + h10.rgb * w.y + h01.rgb * w.z + h11.rgb * w.w) / (w.x + w.y + w.z + w.w);
+    let haze = sane((h00.rgb * w.x + h10.rgb * w.y + h01.rgb * w.z + h11.rgb * w.w) / (w.x + w.y + w.z + w.w));
     c = c * exp(-here * 0.0035 * F.clock.w) + haze;
 
     // The worlds outside get more punch: deeper darks, brighter lights.

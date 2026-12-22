@@ -448,6 +448,22 @@ fn start_audio(
     })
 }
 
+/// One app at a time: wait for `other` (the lock file of the other app, which the panel may just have
+/// stopped) to be let go. `false`, with a message, when it keeps running.
+pub(crate) fn alone(settings: &std::path::Path, other: &str, name: &str) -> bool {
+    let lock = host::beside(settings, other);
+    for _ in 0..20 {
+        if host::InstanceLock::holder(&lock).is_none() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    outln!(
+        "{name} is running: close it first (or start this one from the control panel, which does so)"
+    );
+    false
+}
+
 /// Phase 10A: low-latency presentation. Picks the present mode from `display.present_mode` and what the
 /// surface supports, sets `desired_maximum_frame_latency`, and returns the frame period the app must
 /// pace itself at when the mode doesn't wait for vsync (mailbox / immediate), else `None`.
@@ -705,7 +721,8 @@ impl Live {
             self.apply(&r);
         }
         let (time, dt) = self.feed.tick();
-        let snap = self.feed.snaps.read();
+        // The snapshot `tick` took the time from, not a newer one.
+        let snap = self.feed.snaps.output_buffer();
         self.director.set_voices(&snap.voices);
         let scene = self
             .director
@@ -1197,6 +1214,9 @@ fn main() -> Result<()> {
                 return Ok(());
             }
         };
+    if !alone(&settings_path, "cathedral.lock", "the cathedral") {
+        return Ok(());
+    }
     let overrides = args.overrides();
     let config = overrides.apply(store.config());
     photosensitivity_warning(

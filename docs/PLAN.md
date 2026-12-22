@@ -297,6 +297,17 @@ Detail and results are in `docs/history/PHASE15.md`. Contract additions:
   blinder, every frame: a run may move light from lamp to lamp only while the total stays within ±10 %, and no spot gets more
   than `max_per_second` onsets.
 
+### Phase 16: the Cathedral
+A separate app in the same binary (`--cathedral`): a procedural Gothic church to walk around in, lit, broken open and
+turned to neon by the same analysis. Detail and results: `docs/history/PHASE16.md`.
+- **Contract:** `osc-core/src/cathedral.rs`. `CathedralState` is one frame of the show: camera, key lights, 36 alcove lamps,
+  veins, stone skins, skeleton, how each zone is broken, and the world outside. The renderer keeps no show state of its own.
+- **`osc-cathedral`** (pure): plan and model of the church, `Conductor` (music → `CathedralState`), `Walker` (camera).
+- **`osc-cathedral-render`**: draws a `CathedralState`. `strobe` comes from the `FlashLimiter`; all other brightening passes
+  the renderer's guard, which limits how fast the picture can get brighter.
+- **Tunables:** `[cathedral]` in `config/default.toml`.
+- The panel runs the visualiser or the Cathedral, never both.
+
 ### Twinkly tree (`[tree]`)
 `TreeConfig` is an additive `Config` section. The render thread hands `SceneParams` to a `tree` thread with `try_send` (never
 waits); `osc_show::tree` (pure) maps it to LED colours. Its only full-tree flash is `strobe.level`, after the FlashLimiter.

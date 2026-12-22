@@ -223,7 +223,7 @@ struct Lit {
 fn shade(l: Lit, p: vec3<f32>) -> vec3<f32> {
     let v = normalize(F.eye.xyz - p);
     let facing = max(dot(l.n, v), 0.0);
-    let fresnel = pow(1.0 - facing, 4.0);
+    let fresnel = falloff(facing, 4.0);
     let red = vec3<f32>(1.0, 0.07, 0.13);
     // Moon behind, neon below, violet air above.
     let moon = max(dot(l.n, MOON), 0.0);
@@ -471,7 +471,7 @@ fn fin_light(v: Skin) -> vec4<f32> {
     let sides = smoothstep(0.0, 0.015, q) * smoothstep(1.0, 0.985, q);
     let view = normalize(F.eye.xyz - v.p);
     let n = normalize(v.n);
-    let grazing = pow(1.0 - abs(dot(n, view)), 2.0);
+    let grazing = falloff(abs(dot(n, view)), 2.0);
     let run = pow(0.5001 + 0.5 * sin(t * 5.0 - phase() * 3.2 + q * 3.0), 4.0);
     let hue = mix(neon_a(), neon_b(), smoothstep(0.15, 0.95, t + 0.25 * sin(q * 5.0)));
     let back = pow(max(dot(-view, MOON), 0.0), 3.0);

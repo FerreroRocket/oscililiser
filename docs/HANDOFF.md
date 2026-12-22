@@ -1,6 +1,6 @@
 # Handoff: read this first
 
-Updated 2026-12-22, for the v0.4.0 release (Phase 15).
+Updated 2026-12-22: v0.4.0 is released (Phase 15); Phase 16 (the Cathedral) is on its branch.
 
 ## Where things stand
 - **Latest release:** v0.4.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.4.0
@@ -8,6 +8,9 @@ Updated 2026-12-22, for the v0.4.0 release (Phase 15).
   - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets), v0.3.0 (light show), v0.3.1 (more lights).
 - **Phase 15** (drops, blinders, Oscilliscape) went up as one PR from `phase-15-oscilliscape` to `main`. Check it is merged, then start new work from `main`:
   one branch and one PR (base `main`) per phase.
+- **Phase 16** (the Cathedral: a walk-in church that plays the music, `osc-app --cathedral` or the panel's Cathedral tab) is on
+  `claude/dazzling-mayer-8ji8k0`, without a PR or a release so far. The user hasn't tried it yet. It targets their
+  RTX 4060 Ti; see "Not checked yet" and "Known weak spots" in `docs/history/PHASE16.md` first.
 - **Licence:** GPL-3.0 (the user's choice). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
 - **Version:** root `Cargo.toml` is at 0.4.0. Bump it for the next release.
@@ -29,7 +32,7 @@ Around that:
 - **Twinkly tree** (`[tree]`, off by default; a personal extra): `osc-app/src/tree.rs` streams the show to Twinkly lights over
   the LAN, and `osc-show/src/tree.rs` maps `SceneParams` to LED colours. Tested against a fake device only.
 
-Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `docs/history/` (PHASE15.md is the latest).
+Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `docs/history/` (PHASE16.md is the latest).
 
 ## Open issues and ideas (none in progress)
 - **Phase 15 (docs/history/PHASE15.md):**

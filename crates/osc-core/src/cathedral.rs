@@ -174,7 +174,7 @@ pub struct SkinMix {
     pub mix: f32,
     /// Brightness of the projection. 0..1.5.
     pub level: f32,
-    /// Animation phase, runs with the music. Any value, continuous (wraps at 1024).
+    /// Animation phase, runs with the music. Any value, continuous (wraps at 65536).
     pub phase: f32,
     /// Punch on hits (the pattern swells or brightens). 0..1.
     pub hit: f32,

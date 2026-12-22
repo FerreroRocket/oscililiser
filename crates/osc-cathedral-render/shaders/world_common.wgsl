@@ -82,12 +82,14 @@ fn around(d: vec3<f32>) -> vec4<f32> {
 }
 // The sky behind a pixel, softly upsampled.
 fn sky_at(px: vec2<f32>) -> vec4<f32> {
-    let uv = px * F.size.zw;
     if mirrored() {
-        let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+        let at = px * F.size.zw;
+        let ndc = vec2<f32>(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0);
         return around(view_ray(ndc));
     }
     let o = 0.5 / vec2<f32>(textureDimensions(sky_t));
+    // The sampler repeats sideways (for the panorama): keep the four taps inside the picture.
+    let uv = clamp(px * F.size.zw, 2.0 * o, 1.0 - 2.0 * o);
     return 0.25 * (textureSampleLevel(sky_t, around_s, uv + vec2<f32>(o.x, o.y), 0.0)
         + textureSampleLevel(sky_t, around_s, uv + vec2<f32>(-o.x, o.y), 0.0)
         + textureSampleLevel(sky_t, around_s, uv + vec2<f32>(o.x, -o.y), 0.0)

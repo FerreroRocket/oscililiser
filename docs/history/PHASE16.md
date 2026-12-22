@@ -27,3 +27,31 @@ with `shaders/frame.wgsl` (uniform), `[cathedral]` in `config/default.toml`.
 ## Budget (RTX 4060 Ti, 1440p, 60 fps or better)
 ≤ 2.5 M triangles full, ≤ 0.7 M simplified, ≤ 6000 stones; ≤ 12 ms a frame at High. Resolution scales down by itself to hold
 `cathedral.target_fps`.
+
+## How the show works
+- `osc-cathedral/src/conductor/`: `arc` holds the score of a 32-bar drop (explosion, gathered shapes, neon skeleton, three
+  worlds, home); `breakup` flies the stones; `drift` opens the building gently in songs that never drop; `lamps`, `looks`
+  and `tune` do the lamps, key light, skins, worlds and colours; `veins` sends light along the stone; `ear` smooths the music.
+- Only a real `DropStart` may open the church in the first 45 s of a song.
+- `walk.rs` is the visitor (walk, fly, collisions), `walk/tour.rs` the camera that takes over after `cathedral.tour_after_s`.
+- Worlds: nebula with orbs, cyber koi, aurora plain, undercity, armada, night landscape (`shaders/world_*.wgsl`).
+
+## Checked
+- All unit and integration tests, clippy with `-D warnings`, a Windows cross-check of `osc-app`.
+- Eight annotated songs and the synthesised demo song through the conductor: each one with drops shows 18–45 s of skeleton and
+  four or more worlds; Halcyon (no drops) opens gently, without strobes.
+- Frames and clips rendered in software and looked at.
+- A code review for faults that only show on real GPUs. Fixed: powers of slightly negative numbers (NaN on some GPUs, spread by
+  the bloom), jumps when animation clocks started over, the resolution governor chasing a frame rate the display can't
+  show, the window freezing while loading, both apps running at once.
+
+## Not checked yet
+- **Frame rate on a real GPU.** Everything here ran on a software renderer. If it is slow: `cathedral.quality`,
+  then `cathedral.target_fps`. Press `I` for a debug line; resolution changes are printed.
+- **Windows:** mouse capture, loopback audio and DX12 in this app.
+- **Real recordings.** The songs were played from their annotations; only the demo song went through the analysis as audio.
+
+## Known weak spots
+- The choir walls are plain, and the statues are simple.
+- Low quality has no reflections in the floor.
+- The church is at its budget (5,982 stones, 2.5 M triangles): new detail has to replace something.

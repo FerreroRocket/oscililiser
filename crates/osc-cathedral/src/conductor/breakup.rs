@@ -539,8 +539,18 @@ impl Breakup {
         approach(&mut self.crack, crack * s, 0.4, ear.dt);
 
         let rate = 0.3 + 1.6 * ear.energy;
-        self.drift = (self.drift + ear.dt * rate) % 3600.0;
-        self.turn = (self.turn + ear.dt * 0.03 / ear.period * (0.5 + ear.energy)) % 1024.0;
+        self.drift += ear.dt * rate;
+        self.turn += ear.dt * 0.03 / ear.period * (0.5 + ear.energy);
+        // Start over now and then to stay precise, but only while nothing hovers (it is a jump), and
+        // rather in a pause than during the music: the light in the cracks follows this clock too.
+        if self.whole(t) && self.build_float < 1e-3 {
+            if self.drift > if ear.silent { 1000.0 } else { 16384.0 } {
+                self.drift = 0.0;
+            }
+            if self.turn > 1000.0 {
+                self.turn = 0.0;
+            }
+        }
     }
 
     pub fn state(&self, t: f64) -> Break {

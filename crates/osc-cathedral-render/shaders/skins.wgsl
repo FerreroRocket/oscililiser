@@ -189,7 +189,7 @@ fn skin_circuit(s: Spot, t: f32, hit: f32) -> vec3<f32> {
     let a = traces(q, t, aa, 1.0);
     let b = traces(q * 0.5 + 7.7, t * 0.7, aa * 0.5, 5.0);
     let fade = 1.0 / (1.0 + aa * 2.0);
-    let sweep = pow(0.5 + 0.5 * sin(s.uv.x * 0.18 + s.uv.y * 0.07 - t * 0.8), 3.0);
+    let sweep = pow(unit(sin(s.uv.x * 0.18 + s.uv.y * 0.07 - t * 0.8)), 3.0);
     var c = F.colors[2].rgb * 0.10;
     c += F.colors[0].rgb * a.x * (0.3 + 0.9 * sweep + 1.0 * hit) * fade;
     c += F.colors[1].rgb * b.x * (0.25 + 0.8 * hit) * fade;

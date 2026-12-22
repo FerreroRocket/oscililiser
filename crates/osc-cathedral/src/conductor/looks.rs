@@ -272,7 +272,7 @@ impl Looks {
             0.3,
             ear.dt,
         );
-        k.phase = (ear.beat_pos % 1024.0) as f32;
+        k.phase = (ear.beat_pos % 65536.0) as f32;
     }
 
     pub fn skin(&self, hit: f32) -> SkinMix {
@@ -356,7 +356,10 @@ impl Outside {
         approach(&mut s.energy, energy, 0.6, ear.dt);
         let level = (0.45 + 0.25 * s.energy + 0.35 * s.reveal).min(1.0);
         approach(&mut s.level, level, 0.3, ear.dt);
-        s.phase = (s.phase + ear.dt * (0.35 + 1.4 * s.energy)) % 3600.0;
+        s.phase += ear.dt * (0.35 + 1.4 * s.energy);
+        if hidden && s.phase > 3600.0 {
+            s.phase %= 3600.0; // keeps f32 precise; the jump isn't seen
+        }
         s.bass = ear.bass;
         s.treble = ear.treble;
     }

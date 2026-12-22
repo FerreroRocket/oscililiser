@@ -234,7 +234,7 @@ fn fs_ships(v: ShipV) -> @location(0) vec4<f32> {
     var c = metal * (vec3<f32>(1.0, 0.50, 0.26) * max(dot(n, sun), 0.0) * 2.4
         + vec3<f32>(0.75, 0.34, 0.30) * max(-n.y * 0.6 + 0.2, 0.0) * 0.6
         + vec3<f32>(0.14, 0.26, 0.60) * (0.5 + 0.5 * n.y));
-    let fresnel = pow(1.0 - max(dot(n, view), 0.0), 4.0);
+    let fresnel = falloff(max(dot(n, view), 0.0), 4.0);
     c += around(reflect(-view, n)).rgb / max(shown(ARMADA), 0.02) * (0.10 + 0.6 * fresnel) * select(1.0, 1.8, part == 5.0);
     let half = normalize(sun + view);
     c += vec3<f32>(1.0, 0.62, 0.36) * pow(max(dot(n, half), 0.0), 40.0) * 1.3;
@@ -313,7 +313,7 @@ fn vs_lances(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> 
     let end = a + normalize(aim * vec3<f32>(1.0, 0.8, 1.0) + normalize(CHURCH + vec3<f32>(0.0, 260.0, 0.0) - a) * 1.1) * 5200.0;
     // The front of the beam shoots out at once, its tail follows.
     let k = f32(v / 6u) / 10.0;
-    let t0 = pow(1.0 - snare, 2.0) * 0.8;
+    let t0 = falloff(snare, 2.0) * 0.8;
     let p0 = mix(a, end, t0 + (1.0 - t0) * k);
     let p1 = mix(a, end, t0 + (1.0 - t0) * (k + 0.1));
     let bm = beam(p0, p1, 0.7, 0.75, v);

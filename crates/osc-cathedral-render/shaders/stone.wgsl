@@ -164,7 +164,7 @@ fn glass_color(i: VsOut) -> vec3<f32> {
     let h2 = hash11(f32(i.ids.y % 4096u) * 1.7 + 11.1);
     // Jewel tones, most of them near the theme.
     let a = h * TAU;
-    let pure = pow(vec3<f32>(0.5) + 0.5 * cos(vec3<f32>(a, a - 2.09, a + 2.09)), vec3<f32>(1.8));
+    let pure = pow(max(vec3<f32>(0.5) + 0.5 * cos(vec3<f32>(a, a - 2.09, a + 2.09)), vec3<f32>(0.0)), vec3<f32>(1.8));
     var theme = F.colors[0].rgb;
     if h2 > 0.45 { theme = F.colors[1].rgb; }
     if h2 > 0.7 { theme = F.colors[2].rgb * 1.8; }
@@ -296,7 +296,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     light += keys.diffuse * (0.35 + 0.65 * smoothstep(0.0, 0.6, ao_raw)) + lamps.diffuse;
     // The world shines in where the walls are gone; loose stones hang right in it.
     let open = max(S.world_light.w * 0.35, loose);
-    let rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+    let rim = falloff(max(dot(n, v), 0.0), 3.0);
     let sky = S.world_light.rgb * (0.3 + 0.7 * max(dot(n, normalize(vec3<f32>(0.35, 0.5, -0.8))), 0.0)) * (0.4 + 0.6 * ao);
     light += sky * open * 0.9;
     if loose > 0.0 {
@@ -390,7 +390,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     // ---- floor
     if reflect_k > 0.0 {
         let nv = max(dot(flat_n, v), 0.02);
-        let fres = 0.05 + 0.95 * pow(1.0 - nv, 4.0);
+        let fres = 0.05 + 0.95 * falloff(nv, 4.0);
         if S.eye.w > 0.5 && !MIRROR && p.y < 0.35 {
             // The mirrored view shares our screen coordinates. A breath of waviness, more blur far off.
             let wave = (g1.xy + g2.yz - 1.0) * vec2<f32>(0.010, 0.030) / (1.0 + dist * 0.10);
@@ -412,7 +412,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
             let gone = smoothstep(0.0, 0.06, sk - dissolve_at(rest) * 0.98);
             let cell = abs(fract(rest.xz / 1.75 + 0.5) - 0.5) * 1.75;
             let line = max(1.0 - smoothstep(0.012, 0.022 + px * 1.3, cell.x), 1.0 - smoothstep(0.012, 0.022 + px * 2.2 / max(nv, 0.12) * 0.35, cell.y));
-            let wave = 0.35 + 0.65 * pow(0.5 + 0.5 * cos(rest.z * 0.16 + F.stone.w * 0.9), 4.0) + F.world3.y;
+            let wave = 0.35 + 0.65 * pow(unit(cos(rest.z * 0.16 + F.stone.w * 0.9)), 4.0) + F.world3.y;
             let fadeout = 1.0 / (1.0 + px * 45.0);
             color = mix(color, color * 0.55 + F.colors[2].rgb * 0.01, gone);
             color += gone * theme * line * wave * fadeout * (0.35 + 0.5 * F.skin2.w);
@@ -455,7 +455,7 @@ fn fs_glass(i: VsOut, @builtin(front_facing) front: bool) -> StoneOut {
 fn fs_ghost(i: VsOut) -> StoneOut {
     let v = normalize(F.eye.xyz - i.now.xyz);
     let n = quat_rotate(poses[i.ids.x].quat, normalize(i.normal.xyz));
-    let rim = pow(1.0 - abs(dot(n, v)), 4.0);
+    let rim = falloff(abs(dot(n, v)), 4.0);
     let theme = mix(F.colors[2].rgb, F.colors[0].rgb, 0.3);
     let on = smoothstep(0.9, 1.0, F.skin2.z);
     return StoneOut(vec4<f32>(theme * rim * 0.028 * on, 0.0));

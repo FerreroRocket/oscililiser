@@ -49,7 +49,7 @@ fn fs_moon(v: MoonV) -> @location(0) vec4<f32> {
     var col = vec3<f32>(0.0);
     var clear = sky_at(v.pos.xy).a;
     if red {
-        let rim = pow(1.0 - n.z, 2.2);
+        let rim = falloff(n.z, 2.2);
         let face = (0.66 + 0.9 * (b.r - 0.5) + relief * 1.5) * (1.0 - 0.55 * sea);
         col = mix(vec3<f32>(0.80, 0.006, 0.030), vec3<f32>(1.0, 0.050, 0.085), clamp(face, 0.0, 1.0)) * (0.25 + 0.85 * face);
         col += vec3<f32>(1.0, 0.10, 0.16) * rim * 0.7;

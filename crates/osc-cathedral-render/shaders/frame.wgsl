@@ -108,3 +108,13 @@ fn fullscreen(i: u32) -> vec4<f32> {
 fn view_ray(ndc: vec2<f32>) -> vec3<f32> {
     return normalize(F.cam_fwd.xyz + F.cam_right.xyz * F.cam_right.w * ndc.x + F.cam_up.xyz * F.cam_up.w * ndc.y);
 }
+
+// (1 - x)^k for a falloff such as a rim light. `x` is often a dot product that rounding took just past 1,
+// and the power of a negative number is undefined (NaN on some GPUs).
+fn falloff(x: f32, k: f32) -> f32 {
+    return pow(clamp(1.0 - x, 0.0, 1.0), k);
+}
+// 0..1 wave, safe as the base of a power for the same reason.
+fn unit(x: f32) -> f32 {
+    return clamp(0.5 + 0.5 * x, 0.0, 1.0);
+}

@@ -14,6 +14,7 @@ use anyhow::{Context, Result};
 use osc_cathedral::{Conductor, Controls, Input, Model, WalkInput, WalkMode, Walker};
 use osc_cathedral_render::CathedralRenderer;
 use osc_core::cathedral::{CathedralState, World};
+use osc_core::config::{PresentPreference, ShowQuality};
 use osc_core::{Config, MusicState};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -79,6 +80,31 @@ fn is_movement(code: KeyCode) -> bool {
             | ShiftLeft
             | ShiftRight
     )
+}
+
+fn refresh_hz(window: &Window) -> Option<f64> {
+    window
+        .current_monitor()
+        .and_then(|m| m.refresh_rate_millihertz())
+        .map(|mhz| f64::from(mhz) / 1000.0)
+}
+
+/// What the loop can show at most: its own pace, else the display's refresh rate (0 = unknown).
+fn cap_fps(pace: Option<Duration>, refresh_hz: Option<f64>) -> f32 {
+    match pace {
+        Some(p) => (1.0 / p.as_secs_f64()) as f32,
+        None => refresh_hz.filter(|h| *h >= 24.0).unwrap_or(0.0) as f32,
+    }
+}
+
+/// The frame rate to hold: a target the display can't show would read as "too slow" for ever, and shrink
+/// the picture for nothing.
+fn reachable(target_fps: f32, cap_fps: f32) -> f32 {
+    if cap_fps > 0.0 {
+        target_fps.min(cap_fps)
+    } else {
+        target_fps
+    }
 }
 
 /// The movement the held keys ask for (no mouse).
@@ -257,9 +283,33 @@ struct Gpu {
     adapter: wgpu::AdapterInfo,
     /// Frame period when the present mode doesn't pace the loop.
     pace: Option<Duration>,
+    /// The most frames per second the loop can show (display or pace), 0 = unknown.
+    cap_fps: f32,
     last_draw: Instant,
     /// `None` until the church is built.
     scene: Option<(Model, CathedralRenderer)>,
+}
+
+/// Build the church and everything the GPU needs for it on a thread of its own: it takes seconds (shaders
+/// too), and the window must keep answering.
+fn build_scene(
+    gpu: &Gpu,
+    quality: ShowQuality,
+) -> Result<mpsc::Receiver<Result<(Model, CathedralRenderer)>>> {
+    let (tx, rx) = mpsc::channel();
+    let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
+    let (format, adapter) = (gpu.config.format, gpu.adapter.clone());
+    std::thread::Builder::new()
+        .name("cathedral-build".into())
+        .spawn(move || {
+            let model = osc_cathedral::build();
+            let renderer =
+                CathedralRenderer::new(&device, &queue, format, &model, quality, &adapter)
+                    .map_err(|e| anyhow::anyhow!(e));
+            let _ = tx.send(renderer.map(|r| (model, r)));
+        })
+        .context("spawning the builder thread")?;
+    Ok(rx)
 }
 
 /// Without audio: snapshots of silence, so stream time still runs.
@@ -291,7 +341,7 @@ struct App {
     walker: Walker,
     /// The last frame's show (the tour follows the music through it).
     show: CathedralState,
-    model: mpsc::Receiver<Model>,
+    scene: Option<mpsc::Receiver<Result<(Model, CathedralRenderer)>>>,
     gpu: Option<Gpu>,
     held: HashSet<KeyCode>,
     look: [f32; 2],
@@ -339,16 +389,20 @@ impl App {
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .context("surface not supported by the adapter")?;
-        let refresh_hz = window
-            .current_monitor()
-            .and_then(|m| m.refresh_rate_millihertz())
-            .map(|mhz| f64::from(mhz) / 1000.0);
+        // Smooth motion matters most here: every frame gets one refresh of the display. A frame limit in the
+        // settings keeps the visualiser's way (unpaced present, own timer).
+        let mut present = self.config.clone();
+        if present.display.max_fps <= 0.0 {
+            present.display.present_mode = PresentPreference::Vsync;
+        }
+        let refresh_hz = refresh_hz(&window);
         let pace = low_latency_present(
-            &self.config,
+            &present,
             &surface.get_capabilities(&adapter),
             &mut config,
             refresh_hz,
         );
+        let cap_fps = cap_fps(pace, refresh_hz);
         surface.configure(&device, &config);
         Ok(Gpu {
             window,
@@ -358,6 +412,7 @@ impl App {
             config,
             adapter: info,
             pace,
+            cap_fps,
             last_draw: Instant::now(),
             scene: None,
         })
@@ -475,7 +530,7 @@ impl App {
         self.config = r.config;
     }
 
-    /// The church has arrived: build its renderer.
+    /// Take the church and its renderer once they are built.
     fn load(&mut self) -> Result<()> {
         let Some(gpu) = &mut self.gpu else {
             return Ok(());
@@ -483,20 +538,16 @@ impl App {
         if gpu.scene.is_some() {
             return Ok(());
         }
-        let model = match self.model.try_recv() {
-            Ok(m) => m,
+        let Some(coming) = &self.scene else {
+            return Ok(());
+        };
+        let (model, mut renderer) = match coming.try_recv() {
+            Ok(r) => r?,
             Err(mpsc::TryRecvError::Empty) => return Ok(()),
             Err(mpsc::TryRecvError::Disconnected) => anyhow::bail!("building the church failed"),
         };
-        let mut renderer = CathedralRenderer::new(
-            &gpu.device,
-            &gpu.queue,
-            gpu.config.format,
-            &model,
-            self.config.cathedral.quality,
-            &gpu.adapter,
-        )
-        .map_err(|e| anyhow::anyhow!(e))?;
+        // The settings may have changed meanwhile.
+        renderer.set_quality(self.config.cathedral.quality);
         renderer.resize(&gpu.device, gpu.config.width, gpu.config.height);
         let (full, _) = model.triangles();
         outln!(
@@ -564,7 +615,8 @@ impl App {
                     walk = WalkInput::default();
                 }
                 self.walker.step(&walk, &model.colliders, &self.show, dt);
-                let snap = self.feed.snaps.read();
+                // The snapshot `tick` took the time from, not a newer one.
+                let snap = self.feed.snaps.output_buffer();
                 self.show = self.conductor.update(&Input {
                     time,
                     dt,
@@ -606,8 +658,10 @@ impl App {
         // A long gap (loading, minimised, dragged) says nothing about the GPU.
         if frame_s < 0.5
             && let Some((_, renderer)) = &mut gpu.scene
-            && let Some(line) =
-                renderer.report_frame_time(frame_s, self.config.cathedral.target_fps)
+            && let Some(line) = renderer.report_frame_time(
+                frame_s,
+                reachable(self.config.cathedral.target_fps, gpu.cap_fps),
+            )
         {
             outln!("{line}");
         }
@@ -620,7 +674,13 @@ impl ApplicationHandler for App {
             return;
         }
         match self.create_gpu(event_loop) {
-            Ok(g) => self.gpu = Some(g),
+            Ok(g) => match build_scene(&g, self.config.cathedral.quality) {
+                Ok(rx) => {
+                    self.scene = Some(rx);
+                    self.gpu = Some(g);
+                }
+                Err(e) => self.fail(event_loop, e),
+            },
             Err(e) => self.fail(event_loop, e.context("can't start the renderer")),
         }
     }
@@ -683,6 +743,7 @@ impl ApplicationHandler for App {
                     && size.width > 0
                     && size.height > 0
                 {
+                    gpu.cap_fps = cap_fps(gpu.pace, refresh_hz(&gpu.window));
                     gpu.config.width = size.width;
                     gpu.config.height = size.height;
                     gpu.surface.configure(&gpu.device, &gpu.config);
@@ -693,6 +754,12 @@ impl ApplicationHandler for App {
                     if self.captured {
                         self.capture(true);
                     }
+                }
+            }
+            // Perhaps onto another display.
+            WindowEvent::Moved(_) => {
+                if let Some(gpu) = &mut self.gpu {
+                    gpu.cap_fps = cap_fps(gpu.pace, refresh_hz(&gpu.window));
                 }
             }
             WindowEvent::RedrawRequested => self.draw(event_loop),
@@ -752,6 +819,9 @@ pub(crate) fn run(args: &Args) -> Result<()> {
                 return Ok(());
             }
         };
+    if !crate::alone(&settings_path, "visualiser.lock", "the visualiser") {
+        return Ok(());
+    }
     let overrides = args.overrides();
     let mut config = overrides.apply(store.config());
     if args.fullscreen {
@@ -765,14 +835,6 @@ pub(crate) fn run(args: &Args) -> Result<()> {
         "Press L to turn strobes off, or turn the strobe off in the control panel (F1).",
     );
     outln!("{KEYS}\n");
-
-    let (model_tx, model_rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("cathedral-build".into())
-        .spawn(move || {
-            let _ = model_tx.send(osc_cathedral::build());
-        })
-        .context("spawning the builder thread")?;
 
     let settings_rx = reload::watch(store, overrides);
     let stop = Arc::new(AtomicBool::new(false));
@@ -834,7 +896,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
         conductor: Conductor::new(&config),
         walker: Walker::new(&config.cathedral),
         show: CathedralState::default(),
-        model: model_rx,
+        scene: None,
         gpu: None,
         held: HashSet::new(),
         look: [0.0; 2],
@@ -866,6 +928,17 @@ mod tests {
 
     fn ch(c: &str) -> Key {
         Key::Character(c.into())
+    }
+
+    #[test]
+    fn the_frame_rate_to_hold_is_one_the_display_can_show() {
+        assert_eq!(reachable(90.0, cap_fps(None, Some(60.0))), 60.0);
+        assert_eq!(reachable(60.0, cap_fps(None, Some(144.0))), 60.0);
+        assert_eq!(reachable(90.0, cap_fps(None, None)), 90.0);
+        let pace = Some(Duration::from_millis(20));
+        assert!((reachable(90.0, cap_fps(pace, Some(144.0))) - 50.0).abs() < 0.01);
+        // 0 = the picture always at full size.
+        assert_eq!(reachable(0.0, 60.0), 0.0);
     }
 
     #[test]

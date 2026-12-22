@@ -113,7 +113,7 @@ fn land(p: vec2<f32>) -> f32 {
 fn dance(p: vec2<f32>) -> vec2<f32> {
     let d = distance(p, CHURCH.xz);
     let kick = F.world3.y;
-    let front = 24.0 + 150.0 * pow(1.0 - kick, 1.15);
+    let front = 24.0 + 150.0 * falloff(kick, 1.15);
     let ring = kick * exp(-sq((d - front) / mix(16.0, 6.0, kick)));
     let swell = (0.5 + 0.5 * sin(d * 0.085 - phase() * 2.2)) * F.world2.w;
     return vec2<f32>(ring, swell);
