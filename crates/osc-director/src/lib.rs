@@ -77,6 +77,8 @@ pub struct Director {
     beats_per_bar: u32,
     sub_min_conf: f32,
     edge_cap: f32,
+    /// `show.edge_intensity`, for the Oscilliscape (the desk has its own copy).
+    edge_level: f32,
     controls: Controls,
     limiter: FlashLimiter,
     /// Current mood weights: flow, jitter, harsh, calm, drop.
@@ -191,6 +193,7 @@ impl Director {
             beats_per_bar: config.analysis.pll.beats_per_bar.max(1),
             sub_min_conf: config.analysis.sub_pitch.min_conf,
             edge_cap: config.display.edge.intensity_cap,
+            edge_level: config.show.edge_intensity,
             controls,
             limiter: FlashLimiter::new(&config.flash, config.director.flash_decay_s),
             moods: [1.0, 0.0, 0.0, 0.0, 0.0],
@@ -241,6 +244,7 @@ impl Director {
         self.beats_per_bar = config.analysis.pll.beats_per_bar.max(1);
         self.sub_min_conf = config.analysis.sub_pitch.min_conf;
         self.edge_cap = config.display.edge.intensity_cap;
+        self.edge_level = config.show.edge_intensity;
         self.limiter
             .set_config(&config.flash, config.director.flash_decay_s);
         self.color_state.set_config(&config.color);
@@ -349,6 +353,7 @@ impl Director {
             beats_per_bar: self.beats_per_bar,
             sub_min_conf: self.sub_min_conf,
             edge_cap: self.edge_cap,
+            edge_level: self.edge_level,
             controls,
             // The limiter survives a reset: a seek must never reopen its rate window.
             limiter: self.limiter.clone(),
@@ -1362,6 +1367,7 @@ impl Director {
             lasers.intensity = 0.0;
             sweeps.intensity = 0.0;
             echo.intensity = 0.0;
+            self.scape.set_edge(self.controls.edge_mode);
             scape = self.scape.update(&osc_scape::ScapeInput {
                 time,
                 dt,
@@ -1382,6 +1388,9 @@ impl Director {
                     ceiling: self.limiter.blinder_ceiling(),
                 },
             );
+            if self.controls.edge_mode {
+                scape.master *= self.edge_level.clamp(0.0, 1.0);
+            }
             // Crisp lines with a short afterglow when it is harsh, long trails when it floats. The beam and
             // the bloom hold still: a kick moves its orb, it does not pump the picture.
             let soft = self.scape.softness();

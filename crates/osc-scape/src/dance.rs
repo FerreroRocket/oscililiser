@@ -97,9 +97,10 @@ impl Formation {
                 };
                 let out = row.abs();
                 [
-                    2.85 * row,
-                    -0.12 + 1.15 * out + 0.10 * up * step,
-                    0.6 + 1.5 * out,
+                    3.15 * row,
+                    // Every other one higher: room for seven in a row.
+                    0.02 + 0.75 * out + (0.46 + 0.08 * step) * up,
+                    0.7 + 1.5 * out,
                 ]
             }
             Helix => {
@@ -136,7 +137,7 @@ pub fn settle(
 ) {
     let tan = (cam.fov_deg.to_radians() * 0.5).tan();
     let depth = |z: f32| (z - cam.position[2]).max(1.0);
-    for _ in 0..6 {
+    for _ in 0..16 {
         for i in 0..NUM_VOICES {
             for j in i + 1..NUM_VOICES {
                 let (di, dj) = (depth(p[i][2]), depth(p[j][2]));

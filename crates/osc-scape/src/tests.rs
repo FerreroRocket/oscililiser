@@ -212,78 +212,87 @@ fn hostile_input_stays_finite() {
 /// Rule 6: without a permit the lightning's light never jumps, whatever the music does.
 #[test]
 fn no_sudden_lightning_without_a_permit() {
-    let mut s = Scape::new(&ScapeConfig::default(), 16.0 / 9.0);
-    let mut before = [0.0f32; ARCS];
-    let mut most = 0.0f32;
-    run(&mut s, 12.0, 60.0, true, refused, |t, s, _| {
-        assert_eq!(s.strike.level, 0.0, "a strike without a permit at {t}");
-        for (a, b) in s.arcs.iter().zip(&mut before) {
-            // From dark to full takes at least 250 ms.
-            assert!(a.level - *b <= 1.0 / 60.0 / 0.25 + 1e-4, "jump at {t}");
-            *b = a.level;
-            most = most.max(a.level);
-        }
-    });
-    assert!(most > 0.3, "the arcs do crawl ({most})");
+    for edge in [false, true] {
+        let mut s = Scape::new(&ScapeConfig::default(), 16.0 / 9.0);
+        s.set_edge(edge);
+        let mut before = [0.0f32; ARCS];
+        let mut most = 0.0f32;
+        run(&mut s, 12.0, 60.0, true, refused, |t, s, _| {
+            assert_eq!(s.strike.level, 0.0, "a strike without a permit at {t}");
+            for (a, b) in s.arcs.iter().zip(&mut before) {
+                // From dark to full takes at least 250 ms.
+                assert!(a.level - *b <= 1.0 / 60.0 / 0.25 + 1e-4, "jump at {t}");
+                *b = a.level;
+                most = most.max(a.level);
+            }
+        });
+        assert!(most > 0.3, "the arcs do crawl ({most})");
+    }
 }
 
 /// A strike comes up only in a granted frame, and only ever fades after it.
 #[test]
 fn strikes_need_a_grant_and_then_only_fade() {
-    let mut s = Scape::new(&ScapeConfig::default(), 16.0 / 9.0);
-    let granted = std::cell::Cell::new(false);
-    let last = std::cell::Cell::new(-9.0);
-    let gate = |t: f64, wants: bool| {
-        let ok = wants && t - last.get() > 0.5;
-        if ok {
-            last.set(t);
-        }
-        granted.set(ok);
-        ScapeGate {
-            enabled: true,
-            granted: ok,
-            ceiling: 0.6,
-        }
-    };
-    let mut before = 0.0;
-    let (mut strikes, mut brightest, mut crawl) = (0, 0.0f32, 0.0f32);
-    run(&mut s, 12.0, 60.0, true, gate, |_, s, out| {
-        if granted.get() {
-            strikes += 1;
-        } else {
-            assert!(s.strike.level <= before, "rose without a grant");
-        }
-        assert!(s.strike.level <= 0.6, "over the ceiling");
-        before = s.strike.level;
-        let l = lightning_light(s, out);
-        if s.strike.level > 0.3 {
-            brightest = brightest.max(l);
-        } else if s.strike.level == 0.0 {
-            crawl = crawl.max(l);
-        }
-    });
-    assert!(strikes >= 4, "{strikes} strikes");
-    assert!(
-        brightest > 2.0 * crawl,
-        "a strike shows: {brightest} vs {crawl}"
-    );
+    for edge in [false, true] {
+        let mut s = Scape::new(&ScapeConfig::default(), 16.0 / 9.0);
+        s.set_edge(edge);
+        let granted = std::cell::Cell::new(false);
+        let last = std::cell::Cell::new(-9.0);
+        let gate = |t: f64, wants: bool| {
+            let ok = wants && t - last.get() > 0.5;
+            if ok {
+                last.set(t);
+            }
+            granted.set(ok);
+            ScapeGate {
+                enabled: true,
+                granted: ok,
+                ceiling: 0.6,
+            }
+        };
+        let mut before = 0.0;
+        let (mut strikes, mut brightest, mut crawl) = (0, 0.0f32, 0.0f32);
+        run(&mut s, 12.0, 60.0, true, gate, |_, s, out| {
+            if granted.get() {
+                strikes += 1;
+            } else {
+                assert!(s.strike.level <= before, "rose without a grant");
+            }
+            assert!(s.strike.level <= 0.6, "over the ceiling");
+            before = s.strike.level;
+            let l = lightning_light(s, out);
+            if s.strike.level > 0.3 {
+                brightest = brightest.max(l);
+            } else if s.strike.level == 0.0 {
+                crawl = crawl.max(l);
+            }
+        });
+        assert!(strikes >= 4, "{strikes} strikes");
+        assert!(
+            brightest > 2.0 * crawl,
+            "a strike shows: {brightest} vs {crawl}"
+        );
+    }
 }
 
 /// Strobe off: a strike under way goes dark at once.
 #[test]
 fn strobe_off_kills_strikes_at_once() {
-    let mut s = Scape::new(&ScapeConfig::default(), 16.0 / 9.0);
-    let gate = |t: f64, wants: bool| ScapeGate {
-        enabled: t < 3.05,
-        granted: wants && t < 3.05,
-        ceiling: 0.85,
-    };
-    let mut struck = false;
-    run(&mut s, 5.0, 60.0, true, gate, |t, s, _| {
-        struck |= t < 3.05 && s.strike.level > 0.3;
-        assert!(t < 3.05 || s.strike.level == 0.0);
-    });
-    assert!(struck);
+    for edge in [false, true] {
+        let mut s = Scape::new(&ScapeConfig::default(), 16.0 / 9.0);
+        s.set_edge(edge);
+        let gate = |t: f64, wants: bool| ScapeGate {
+            enabled: t < 3.05,
+            granted: wants && t < 3.05,
+            ceiling: 0.85,
+        };
+        let mut struck = false;
+        run(&mut s, 5.0, 60.0, true, gate, |t, s, _| {
+            struck |= t < 3.05 && s.strike.level > 0.3;
+            assert!(t < 3.05 || s.strike.level == 0.0);
+        });
+        assert!(struck);
+    }
 }
 
 /// The dance is the same at any frame rate.
@@ -447,4 +456,76 @@ fn frame_cost() {
             t0.elapsed().as_secs_f64() * 1000.0 / 600.0
         );
     }
+}
+
+/// The tightest pair on screen: distance between two orbs / the sum of their sizes.
+fn tightest(s: &Scape) -> f32 {
+    let cam = dance::camera(fract(s.time * 0.02), 1.0, s.aspect);
+    let seen = |o: &Orb| {
+        let p = o.at();
+        let d = p[2] - cam.position[2];
+        [p[0] / d, (p[1] - 0.4) / d, o.radius / d]
+    };
+    let mut least = f32::MAX;
+    for (i, a) in s.orbs.iter().enumerate() {
+        for b in &s.orbs[i + 1..] {
+            let (a, b) = (seen(a), seen(b));
+            least = least.min((a[0] - b[0]).hypot(a[1] - b[1]) / (a[2] + b[2]));
+        }
+    }
+    least
+}
+
+#[test]
+fn settled_orbs_do_not_cover_each_other() {
+    for harsh in [true, false] {
+        let mut s = Scape::new(&ScapeConfig::default(), 16.0 / 9.0);
+        let (mut frames, mut covered, mut least) = (0, 0, f32::MAX);
+        run(&mut s, 60.0, 60.0, harsh, open, |t, s, _| {
+            if t > 2.0 && s.gather < 0.05 && s.burst < 0.05 && s.formation_age > 1.5 {
+                let k = tightest(s);
+                frames += 1;
+                covered += usize::from(k < 0.95);
+                least = least.min(k);
+            }
+        });
+        println!("harsh {harsh}: {covered} of {frames} frames, tightest {least:.2}");
+        assert!(frames > 600 && covered * 50 < frames);
+        assert!(least > 0.8);
+    }
+}
+
+#[test]
+fn edge_mode_stays_in_the_band() {
+    for aspect in [16.0 / 9.0, 21.0 / 9.0, 9.0 / 16.0] {
+        for harsh in [true, false] {
+            let mut s = Scape::new(&ScapeConfig::default(), aspect);
+            s.set_edge(true);
+            let half = 0.5 * osc_core::rig::SCREEN_HEIGHT;
+            run(&mut s, 12.0, 60.0, harsh, open, |t, _, out| {
+                check(out);
+                let points = out.strokes.iter().flat_map(|k| &k.points);
+                for p in points.chain(out.glows.iter().map(|g| &g.position)) {
+                    let e = (p[0].abs() / (half * aspect)).max(p[1].abs() / half);
+                    assert!((0.82..1.06).contains(&e), "{e} at {t}");
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn edge_mode_can_be_left_again() {
+    let config = ScapeConfig::default();
+    let (mut a, mut b) = (Scape::new(&config, 1.6), Scape::new(&config, 1.6));
+    let (mut x, mut y) = (Vec::new(), Vec::new());
+    run(&mut a, 2.0, 60.0, true, open, |_, _, out| {
+        x.push(out.clone())
+    });
+    b.set_edge(true);
+    b.set_edge(false);
+    run(&mut b, 2.0, 60.0, true, open, |_, _, out| {
+        y.push(out.clone())
+    });
+    assert!(x == y);
 }

@@ -48,6 +48,24 @@ impl<'a> Light<'a> {
         });
     }
 
+    /// Where the next stroke and glow will go.
+    pub fn mark(&self) -> (usize, usize) {
+        (self.state.strokes.len(), self.state.glows.len())
+    }
+
+    /// Move every point drawn since `mark`.
+    pub fn bend(&mut self, mark: (usize, usize), f: impl Fn(Vec3) -> Vec3) {
+        for p in self.state.strokes[mark.0..]
+            .iter_mut()
+            .flat_map(|s| &mut s.points)
+        {
+            *p = f(*p);
+        }
+        for g in &mut self.state.glows[mark.1..] {
+            g.position = f(g.position);
+        }
+    }
+
     /// A curve whose light varies along it: `light(k)` is the colour at point `k`.
     pub fn shaded(
         &mut self,
