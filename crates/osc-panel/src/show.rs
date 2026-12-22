@@ -881,7 +881,7 @@ fn look(panel: &mut Panel, ui: &mut Ui, style: &str) {
         ui.add_space(2.0);
         crt_wrapped(
             ui,
-            "Movement, energy, fog and edge intensity are not used by Oscilliscape.",
+            "The light show's energy, fog and edge settings are not used by Oscilliscape.",
             AMBER,
             16.0,
         );
