@@ -142,7 +142,8 @@ fn lamp_light(piece: u32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, gloss: f32, 
         let front = smoothstep(-0.75, 0.25, dot(-l, F.alcove_facing[i].xyz)) * 0.8 + 0.2;
         let fall = win * win / (0.07 + d2 * 0.105) * front;
         // Hot near the lamp, deep colour farther out.
-        let c = lamp.rgb + vec3<f32>(0.10, 0.09, 0.08) * (lamp.w / (0.5 + d2));
+        let pure = lamp.rgb / max(max(lamp.r, max(lamp.g, lamp.b)), 1e-4);
+        let c = lamp.rgb * mix(vec3<f32>(1.0), pure, min(d * 0.2, 1.2)) + vec3<f32>(0.14, 0.12, 0.10) * (lamp.w / (0.4 + d2));
         let nl = dot(n, l);
         let wrap = max((nl + 0.18) / 1.18, 0.0);
         o.diffuse += c * fall * (wrap * wrap * 1.7 + 0.16 * ao);
@@ -331,7 +332,10 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
             let breath = 0.65 + 0.35 * sin(flow * 0.7 - F.stone.w * 1.3 + rest.z * 0.23);
             let v2 = vein * vein;
             glow += theme * (F.stone.x * breath * v2 * 0.75);
-            glow += pulses * (v2 * 2.6);
+            // Light runs in filaments inside the vein, not as flat paint.
+            let streak = textureSampleLevel(grain_tex, repeat_samp, vec3<f32>(rest.x * 0.9, flow * 0.16 - F.stone.w * 0.10, rest.z * 0.9), 0.0).a;
+            let threads = 0.35 + 1.5 * streak * streak + 0.6 * edge;
+            glow += pulses * (v2 * 2.4 * threads);
             let strength = max(pulses.r, max(pulses.g, pulses.b));
             glow += F.colors[3].rgb * (strength * strength * v2 * v2 * 0.35);
         }

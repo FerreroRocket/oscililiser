@@ -218,7 +218,8 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
         dir[1] = 0.05 + 0.3 * r(9);
     }
     let dir = unit_or(dir, axis);
-    let far = 22.0 + 46.0 * r(10);
+    // Farther ahead means farther aside, or the end of the nave would stay in the middle of the view.
+    let far = 22.0 + 46.0 * r(10) + 0.7 * (p.pos[2] - eye[2]).abs();
     let eased = 1.0 - (1.0 - out).powf(2.6);
     let mut pos = add(p.pos, dir, far * eased);
 
@@ -261,7 +262,7 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
 
     // At the very end of an explosion half of it is only dust, and the view is free.
     let dust = if r(31) < 0.5 { 1.0 } else { 0.35 };
-    let mut shrink = smooth(1.0, 0.93, fall) * (1.0 - dust * smooth(0.6, 1.0, out));
+    let mut shrink = smooth(1.0, 0.93, fall) * (1.0 - dust * smooth(0.25, 0.9, out));
     if gather > 0.0 {
         let (mut at, small) = slot(b, p.seed, i, radius);
         let centre = [0.0, 16.0, at[2]];

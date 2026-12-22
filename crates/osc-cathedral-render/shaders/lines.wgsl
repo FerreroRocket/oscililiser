@@ -1,9 +1,10 @@
-// The neon skeleton: every segment a camera-facing quad with a hot core, added to the scene.
+// The neon skeleton: every segment a camera-facing quad with a hot core, laid over the scene (the brighter wins).
 
 struct LineOut {
     @builtin(position) clip: vec4<f32>,
-    @location(0) @interpolate(linear) across: f32, // px from the centre line
-    @location(1) @interpolate(flat) half: f32,     // half-width of the core, px
+    // Linear on the screen, whatever clipping does: px from the centre line x w, half-width of the core
+    // (px) x w, w.
+    @location(0) screen: vec3<f32>,
     @location(2) color: vec3<f32>,
     @location(3) flow_z: vec2<f32>,
     @location(4) @interpolate(flat) zone: u32,
@@ -48,13 +49,12 @@ fn vs_line(@builtin(vertex_index) vi: u32, @location(5) piece: u32) -> LineOut {
     let px_per_m = half_px.y / F.cam_up.w / c.w;
     let want = WORLD_HALF * px_per_m;
     let half = clamp(want, 0.6, 14.0);
-    let thin = clamp(want / 0.6, 0.16, 1.0);
+    let thin = clamp(want / 0.6, 0.12, 1.0);
     let reach = half * 1.0 + 1.2;
     let off = (nrm * side + dir * (end * 2.0 - 1.0) * 0.3) * reach;
     c = vec4<f32>(c.xy + off / half_px * c.w, c.z * 1.012, c.w);
     o.clip = c;
-    o.across = side * reach;
-    o.half = half;
+    o.screen = vec3<f32>(side * reach, half, 1.0) * c.w;
     let p = pieces[piece];
     let flow = p.scale.w + p.flow_scale * mix(seg.a.w, seg.b.w, t);
     let rest = mix(pa.rest, pb.rest, t);
@@ -92,9 +92,11 @@ fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
     level *= 0.72 + 0.7 * pow(run, 6.0);
     let pulses = pulse_light(i.flow_z.x, i.flow_z.y, i.zone, 0.4);
     let glow = i.color * level * 1.5 + pulses * (0.25 + min(level, 1.0)) * 2.2 * (0.3 + 0.7 * min(length(i.color), 1.0));
-    let x = abs(i.across);
-    let core = 1.0 - smoothstep(i.half - 0.5, i.half + 0.7, x);
-    let hot = exp(-x * x / (i.half * i.half * 0.22 + 0.05));
+    let w = max(i.screen.z, 1e-4);
+    let x = abs(i.screen.x) / w;
+    let half = max(i.screen.y / w, 0.1);
+    let core = 1.0 - smoothstep(half - 0.5, half + 0.7, x);
+    let hot = exp(-x * x / (half * half * 0.22 + 0.05));
     let strength = max(glow.r, max(glow.g, glow.b));
     let white = F.colors[3].rgb * min(strength, 2.0) * hot * hot * 0.22;
     return vec4<f32>(min((glow * core + white * core) * 1.1, vec3<f32>(24.0)), 0.0);

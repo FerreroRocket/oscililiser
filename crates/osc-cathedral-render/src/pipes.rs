@@ -75,6 +75,15 @@ const ADD: wgpu::BlendState = wgpu::BlendState {
     },
     alpha: wgpu::BlendComponent::REPLACE,
 };
+/// The brighter of the two: crossing and bunched lines don't pile up to white.
+const MAX: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Max,
+    },
+    alpha: wgpu::BlendComponent::REPLACE,
+};
 /// colour + alpha × behind.
 const THROUGH: wgpu::BlendState = wgpu::BlendState {
     color: wgpu::BlendComponent {
@@ -239,7 +248,7 @@ impl Builder {
             module: &self.lines,
             vs: "vs_line",
             fs: Some("fs_line"),
-            target: hdr(Some(ADD), wgpu::ColorWrites::ALL),
+            target: hdr(Some(MAX), wgpu::ColorWrites::ALL),
             write_depth: false,
             compare: wgpu::CompareFunction::GreaterEqual,
             samples,
