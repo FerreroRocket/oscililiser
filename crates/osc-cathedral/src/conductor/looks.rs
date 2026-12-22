@@ -291,9 +291,16 @@ pub struct Outside {
     index: usize,
     seen: bool,
     started: bool,
+    /// Move to the next world even though it may be in view (by cross-fade).
+    due: bool,
+    quick: bool,
 }
 
 impl Outside {
+    pub fn advance(&mut self) {
+        self.due = true;
+    }
+
     pub fn update(
         &mut self,
         ear: &Ear,
@@ -318,7 +325,9 @@ impl Outside {
         if s.mix == 0.0 {
             let want = match forced {
                 Some(w) => Some(w),
-                None if hidden && self.seen => {
+                None if self.due || hidden && self.seen => {
+                    self.quick = self.due;
+                    self.due = false;
                     self.seen = false;
                     self.index = self.index.wrapping_add(1);
                     Some(listed(self.index))
@@ -331,7 +340,11 @@ impl Outside {
             }
         }
         if s.next != s.kind {
-            let dur = if forced.is_some() { 0.45 } else { 1.5 };
+            let dur = if forced.is_some() || self.quick {
+                0.45
+            } else {
+                1.5
+            };
             s.mix += ear.dt / dur;
             if s.mix >= 1.0 {
                 s.kind = s.next;

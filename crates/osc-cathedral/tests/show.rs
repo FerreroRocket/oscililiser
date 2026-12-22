@@ -17,14 +17,14 @@ fn show_plot() {
         let frames = play(&song, &mut Conductor::new(&config()), 60.0, |_, _| {});
         println!("== {bpm} BPM");
         println!(
-            "bar section   look     theme   skin     out  fall flt  gat  skel world     keys        alc  veins str"
+            "bar section   look     theme   skin     out  fall flt  gat  skel skmax world     keys        alc  veins str (out..world: at bar start; max over the bar)"
         );
         let mut bar = 0;
         while (bar as f64 + 1.0) * song.bar() < song.length {
             let (a, b) = (bar as f64 * song.bar(), (bar + 1) as f64 * song.bar());
             let fs: Vec<&Frame> = frames.iter().filter(|f| f.t >= a && f.t < b).collect();
             let mid = &fs[fs.len() / 2];
-            let s = &mid.state;
+            let s = &fs[0].state;
             let peak = |g: &dyn Fn(&CathedralState) -> f32| {
                 fs.iter().map(|f| g(&f.state)).fold(0.0, f32::max)
             };
@@ -35,7 +35,7 @@ fn show_plot() {
                 .max_by(|a, b| a.color[0].total_cmp(&b.color[0]))
                 .unwrap();
             println!(
-                "{bar:3} {:9} {:8} {:7} {:8} {:4.2} {:4.2} {:4.2} {:4.2} {:4.2} {:9} {:3.0},{:3.0},{:3.0} {:4.2} {:4.2} {:4.2}",
+                "{bar:3} {:9} {:8} {:7} {:8} {:4.2} {:4.2} {:4.2} {:4.2} {:4.2} {:5.2} {:9} {:3.0},{:3.0},{:3.0} {:4.2} {:4.2} {:4.2}",
                 song.section_at(&ARRANGEMENT, a + 0.01).0.name(),
                 mid.look,
                 mid.theme,
@@ -45,6 +45,7 @@ fn show_plot() {
                 most(s, |z| z.float),
                 most(s, |z| z.gather),
                 s.skeleton,
+                peak(&|s| s.skeleton),
                 format!("{:?}", s.world.kind),
                 key.pos[0],
                 key.pos[1],

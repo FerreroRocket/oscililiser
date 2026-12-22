@@ -137,8 +137,22 @@ impl Breakup {
 
     /// The drop: burst at `at` with `amount` (strength × destruction, > 0).
     pub fn burst(&mut self, at: f64, ear: &Ear, eye: [f32; 3], amount: f32, neon: f32, bar: u32) {
+        let variant = self.next_variant(neon);
+        self.burst_as(variant, at, ear, eye, amount, bar);
+    }
+
+    /// [`Breakup::burst`] in a chosen way.
+    pub fn burst_as(
+        &mut self,
+        variant: u32,
+        at: f64,
+        ear: &Ear,
+        eye: [f32; 3],
+        amount: f32,
+        bar: u32,
+    ) {
         let fresh = !self.is_open();
-        self.variant = self.next_variant(neon);
+        self.variant = variant;
         self.bursts = self.bursts.wrapping_add(1);
         self.amount = amount;
         self.burst_at = at;
@@ -220,6 +234,31 @@ impl Breakup {
             }
             Phase::Held { .. } if !again => self.phase = Phase::Closed,
             _ => {}
+        }
+    }
+
+    /// Home over `bars` bars, landing on a downbeat (a drop's score calls this).
+    pub fn fly_home(&mut self, ear: &Ear, bars: u32) {
+        if self.phase == Phase::Open {
+            let land = ear.t + ear.to_downbeat(3.0) + ear.beats_s(BAR * f64::from(bars - 1));
+            self.call_home(ear.t, land, false, Ease::In);
+        }
+    }
+
+    /// A second shock through stones that are already loose.
+    pub fn surge(&mut self, at: f64, ear: &Ear) {
+        if self.phase == Phase::Open {
+            self.variant = EXPLODE;
+            self.bursts = self.bursts.wrapping_add(1);
+            self.jolt.hit(at, 1.0, 0.012, ear.beats_s(1.0) as f32);
+            self.settle_to(at, ear, EXPLODE);
+        }
+    }
+
+    /// Let the loose stones form a shape.
+    pub fn form(&mut self, ear: &Ear) {
+        if self.phase == Phase::Open && self.loose_gather(ear.t) == 0.0 {
+            self.gather(ear, hash(self.bursts, 53));
         }
     }
 

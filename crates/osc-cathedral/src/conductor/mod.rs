@@ -8,6 +8,7 @@
 //! - `tune`: every tunable number.
 
 mod anim;
+mod arc;
 mod breakup;
 mod ear;
 mod lamps;
@@ -17,7 +18,8 @@ mod tune;
 mod veins;
 
 use crate::plan::{self, Alcove};
-use anim::{Ease, Env, Tween, approach, clean, mix, scale, wave};
+use anim::{Ease, Env, Tween, approach, clean, hash, mix, scale, wave};
+use arc::Cue;
 use breakup::Breakup;
 use ear::Ear;
 use lamps::{Keys, Organ, Stroke};
@@ -72,6 +74,17 @@ impl Default for Controls {
     }
 }
 
+/// Where a drop's score has got to.
+#[derive(Debug, Clone, Copy)]
+struct Drop {
+    /// The bar it landed on.
+    bar: u32,
+    /// How big: hit strength × destruction.
+    amount: f32,
+    /// This drop shows the neon skeleton.
+    tron: bool,
+}
+
 /// Short hit envelopes shared by several parts of the picture.
 #[derive(Default)]
 struct Hits {
@@ -99,6 +112,12 @@ pub struct Conductor {
     outside: Outside,
     hits: Hits,
     skeleton: Tween,
+    /// The running drop.
+    score: Option<Drop>,
+    drops: u32,
+    /// The score wants the neon skeleton, since this time.
+    tron: bool,
+    tron_at: f64,
     /// Alcove colours, smoothed.
     tints: [Rgb; NUM_ALCOVES],
     bar: u32,
@@ -139,6 +158,10 @@ impl Conductor {
             outside: Outside::default(),
             hits: Hits::default(),
             skeleton: Tween::at(0.0),
+            score: None,
+            drops: 0,
+            tron: false,
+            tron_at: 0.0,
             tints: [[0.0; 3]; NUM_ALCOVES],
             bar: 0,
             section: Section::Intro,
@@ -354,13 +377,88 @@ impl Conductor {
         self.organ.hat(s);
     }
 
+    /// Start the score of a drop landing on the current bar.
+    fn begin_score(&mut self, strength: f32) {
+        self.drops = self.drops.wrapping_add(1);
+        self.tron = false;
+        let share = self.cfg.skeleton;
+        self.score = Some(Drop {
+            bar: self.section_bar,
+            amount: (strength * self.cfg.destruction).min(1.0),
+            tron: share >= 0.8 || hash(self.drops, 61) < share,
+        });
+    }
+
+    /// May the score break the building?
+    fn may_burst(&self) -> Option<f32> {
+        let amount = self.score.map_or(0.0, |d| d.amount);
+        (amount > 0.0 && self.controls.whole != Some(true)).then_some(amount)
+    }
+
+    /// The big moments of a drop, on their downbeats.
+    fn cue(&mut self, cue: Cue, at: f64, eye: [f32; 3]) {
+        match cue {
+            Cue::Gather => self.breakup.form(&self.ear),
+            Cue::Tron => {
+                if self.score.is_some_and(|d| d.tron) {
+                    self.tron = true;
+                    self.tron_at = at;
+                    self.breakup.fly_home(&self.ear, 2);
+                }
+            }
+            Cue::Stone => {
+                if self.tron {
+                    self.tron = false;
+                    self.tron_at = at;
+                }
+                self.outside.advance();
+            }
+            Cue::Slam => {
+                self.breakup.fly_home(&self.ear, 1);
+            }
+            Cue::Burst | Cue::Peak => {
+                if let Some(amount) = self.may_burst() {
+                    let loose = self.breakup.is_open();
+                    let variant = if cue == Cue::Peak {
+                        breakup::EXPLODE
+                    } else {
+                        breakup::WALLS_FALL + self.drops % 2
+                    };
+                    if cue == Cue::Peak {
+                        // Onto another world as it opens.
+                        self.outside.advance();
+                    }
+                    if loose {
+                        self.breakup.surge(at, &self.ear);
+                    } else {
+                        self.breakup
+                            .burst_as(variant, at, &self.ear, eye, amount, self.bar);
+                    }
+                }
+                self.flash(at, FLASH_IMPACT);
+                self.impact(at, 1.0);
+            }
+            Cue::Surge => {
+                if self.may_burst().is_some() {
+                    self.breakup.surge(at, &self.ear);
+                }
+                self.impact(at, 0.8);
+            }
+        }
+    }
+
     fn drop(&mut self, at: f64, strength: f32, eye: [f32; 3]) {
         self.ear.align_downbeat(at);
         self.ear.beats.clear();
         self.bar += 1;
+        // A second hit inside a drop only strikes; the score runs on.
+        let fresh = self.section != Section::Drop || self.score.is_none();
         self.section = Section::Drop;
         self.ear.section = Section::Drop;
         self.section_bar = self.bar;
+        if fresh {
+            self.begin_score(strength);
+        }
         self.looks.choose(&self.ear, &self.cfg, self.bar);
         if matches!(self.looks.look, Look::Majesty | Look::Skeleton) {
             self.looks.look = Look::Alcoves;
@@ -403,7 +501,7 @@ impl Conductor {
         self.hits.kick.hit(at, strength, attack, self.ear.period);
     }
 
-    fn downbeat(&mut self, at: f64) {
+    fn downbeat(&mut self, at: f64, eye: [f32; 3]) {
         self.bar += 1;
         let changed = if self.ear.silent {
             false
@@ -437,13 +535,21 @@ impl Conductor {
             }
         }
         let held = self.controls.whole == Some(false);
-        self.breakup.downbeat(
-            &self.ear,
-            self.bar,
-            calm(&self.ear),
-            self.cfg.skeleton,
-            held,
-        );
+        if let Some(score) = self.score {
+            // Nothing new on the downbeat that already belongs to the next section.
+            let on = self.ear.section == Section::Drop;
+            if let Some(cue) = arc::cue(self.bar.saturating_sub(score.bar)).filter(|_| on) {
+                self.cue(cue, at, eye);
+            }
+        } else {
+            self.breakup.downbeat(
+                &self.ear,
+                self.bar,
+                calm(&self.ear),
+                self.cfg.skeleton,
+                held,
+            );
+        }
         // A few more flashes as the drop rides.
         let ride = self.bar.saturating_sub(self.section_bar);
         if self.section == Section::Drop && (1..4).contains(&ride) && !self.ear.silent {
@@ -451,7 +557,7 @@ impl Conductor {
         }
     }
 
-    fn new_section(&mut self) {
+    fn new_section(&mut self, eye: [f32; 3]) {
         let was = self.section;
         self.section = self.ear.section;
         // A section that starts just before its downbeat is counted belongs to the next bar.
@@ -461,6 +567,18 @@ impl Conductor {
         if self.section == Section::Drop && self.ear.t - self.last_drop < 2.0 {
             self.organ.pattern = self.looks.n;
             return;
+        }
+        if self.section == Section::Drop {
+            // A drop the events didn't announce: the score starts all the same.
+            self.begin_score(0.9);
+            if let Some(amount) = self.may_burst() {
+                let ear = &self.ear;
+                self.breakup
+                    .burst_as(breakup::EXPLODE, ear.t, ear, eye, amount, bar);
+            }
+        } else {
+            self.score = None;
+            self.tron = false;
         }
         self.looks.choose(&self.ear, &self.cfg, self.bar);
         self.looks.count_from(bar);
@@ -541,6 +659,8 @@ impl Conductor {
             self.hits = Hits::default();
             self.last_kick_pulse = f64::NEG_INFINITY;
             self.last_drop = f64::NEG_INFINITY;
+            self.score = None;
+            self.tron = false;
         }
         if !self.theme_set {
             self.theme_set = true;
@@ -565,13 +685,13 @@ impl Conductor {
                 self.organ.hat(s);
             }
             if b.in_bar == 0 {
-                self.downbeat(b.at);
+                self.downbeat(b.at, input.eye);
             }
         }
         self.ear.beats = beats;
         // Just after a drop the analyser's section may not have caught up.
         if self.ear.section != self.section && !self.ear.silent && t - self.last_drop > 0.5 {
-            self.new_section();
+            self.new_section(input.eye);
         }
         if self.ear.melody_hit > 0.0 {
             self.melody(t, self.ear.melody_hit);
@@ -640,36 +760,51 @@ impl Conductor {
         // The skeleton look is for a standing church: in the open the alcoves play instead.
         let look = if self.ear.silent {
             Look::Majesty
-        } else if self.looks.look == Look::Skeleton && self.breakup.is_open() {
+        } else if self.looks.look == Look::Skeleton
+            && (self.breakup.is_open() || self.score.is_some())
+        {
             Look::Alcoves
         } else {
             self.looks.look
         };
         self.looks.update(&self.ear, look);
-        let tron = look == Look::Skeleton && self.cfg.skeleton > 0.0;
+        // In a drop the score says when; elsewhere the skeleton is a look like any other.
+        let (tron, since) = if self.score.is_some() {
+            (self.tron && !self.ear.silent, self.tron_at)
+        } else {
+            (look == Look::Skeleton && self.cfg.skeleton > 0.0, t)
+        };
+        let neon = self.breakup.neon();
         let want = match self.controls.skeleton {
             Some(on) => f32::from(u8::from(on)),
-            None => f32::from(u8::from(tron || self.breakup.neon())),
+            None => f32::from(u8::from(tron || neon)),
         };
         if want != self.skeleton.to {
-            let dur = if self.controls.skeleton.is_some() {
+            let forced = self.controls.skeleton.is_some();
+            let dur = if forced {
                 0.6
-            } else if self.breakup.neon() {
+            } else if neon {
                 0.25
+            } else if self.score.is_some() {
+                // On in two beats, the stone back over a bar.
+                self.ear.beats_s(if want > 0.0 { 2.0 } else { BAR })
             } else if want > 0.0 {
-                self.ear.beats_s(BAR * (1.0 + f64::from(self.looks.n % 3)))
+                // Quiet music dissolves slowly.
+                let bars = if calm(&self.ear) {
+                    4
+                } else {
+                    1 + self.looks.n % 3
+                };
+                self.ear.beats_s(BAR * f64::from(bars))
             } else if self.ear.silent {
                 1.5
             } else {
                 self.ear.beats_s(BAR)
             };
             // A burst starts at once; a dissolve eases.
-            let ease = if self.breakup.neon() {
-                Ease::Out
-            } else {
-                Ease::Smooth
-            };
-            self.skeleton.go(want, t, dur, ease);
+            let ease = if neon { Ease::Out } else { Ease::Smooth };
+            let start = if forced || neon { t } else { since };
+            self.skeleton.go(want, start, dur, ease);
         }
 
         self.compose()
@@ -693,7 +828,7 @@ impl Conductor {
             self.controls.world,
             (reveal * 1.4).min(1.0),
             skeleton,
-            self.breakup.is_open(),
+            self.breakup.is_open() || self.score.is_some(),
         );
 
         let kick = self.hits.kick.value(t);
