@@ -19,6 +19,18 @@ pub enum Look {
     Skeleton,
 }
 
+impl Look {
+    pub fn name(self) -> &'static str {
+        match self {
+            Look::Majesty => "majesty",
+            Look::Alcoves => "alcoves",
+            Look::Veins => "veins",
+            Look::Skins => "skins",
+            Look::Skeleton => "skeleton",
+        }
+    }
+}
+
 /// Every look, in weight order.
 pub const LOOKS: [Look; 5] = [
     Look::Majesty,
@@ -48,10 +60,13 @@ pub struct Looks {
     since: u32,
     /// Changes so far.
     pub n: u32,
+    chosen_at: f64,
+    before: (u32, Look, Look, Skin, Skin),
     skin_want: Skin,
     skin_past: Skin,
     skin: SkinMix,
     theme: usize,
+    drop_theme: usize,
     colors_from: Colors,
     colors_to: Colors,
     color_mix: Tween,
@@ -65,6 +80,8 @@ impl Default for Looks {
             weights: [1.0, 0.0, 0.0, 0.0, 0.0],
             since: 0,
             n: 0,
+            chosen_at: f64::NEG_INFINITY,
+            before: (0, Look::Majesty, Look::Majesty, Skin::Caustics, Skin::None),
             skin_want: Skin::Caustics,
             skin_past: Skin::None,
             skin: SkinMix {
@@ -73,6 +90,7 @@ impl Default for Looks {
                 ..SkinMix::default()
             },
             theme: 0,
+            drop_theme: THEMES.len(),
             colors_from: THEMES[0].1,
             colors_to: THEMES[0].1,
             color_mix: Tween::at(1.0),
@@ -83,6 +101,19 @@ impl Default for Looks {
 impl Looks {
     /// Pick the next look: weighted by the music, not one of the last two.
     pub fn choose(&mut self, ear: &Ear, cfg: &CathedralConfig, bar: u32) {
+        // Choosing again within a beat (a section starting on a phrase) replaces the choice, so the
+        // show doesn't depend on which the frame saw first.
+        if ear.t - self.chosen_at < ear.beats_s(1.0) {
+            (self.n, self.look, self.previous, self.skin_want, self.skin_past) = self.before;
+        }
+        self.before = (
+            self.n,
+            self.look,
+            self.previous,
+            self.skin_want,
+            self.skin_past,
+        );
+        self.chosen_at = ear.t;
         self.n = self.n.wrapping_add(1);
         self.since = bar;
         let (maj, skel) = (cfg.majesty.max(0.0), cfg.skeleton.max(0.0));
@@ -147,6 +178,11 @@ impl Looks {
         self.skin_want = SKINS[pick(&w, hash(self.n, 43))];
     }
 
+    /// Count the phrase from `bar`.
+    pub fn count_from(&mut self, bar: u32) {
+        self.since = bar;
+    }
+
     /// Change look at phrase boundaries.
     pub fn downbeat(&mut self, ear: &Ear, cfg: &CathedralConfig, bar: u32) -> bool {
         if bar.saturating_sub(self.since) >= PHRASE_BARS {
@@ -163,7 +199,17 @@ impl Looks {
             CathedralTheme::Auto => {
                 let mut w = mood(ear.section, ear.harsh);
                 w[self.theme] = 0.0;
-                pick(&w, hash(self.n, 47))
+                if ear.section == Section::Drop {
+                    // Each drop its own colours.
+                    if let Some(x) = w.get_mut(self.drop_theme) {
+                        *x = 0.0;
+                    }
+                }
+                let i = pick(&w, hash(self.n, 47));
+                if ear.section == Section::Drop {
+                    self.drop_theme = i;
+                }
+                i
             }
             t => THEMES.iter().position(|x| x.0 == t).unwrap_or(0),
         };
@@ -176,6 +222,10 @@ impl Looks {
         self.theme = want;
     }
 
+    pub fn theme(&self) -> CathedralTheme {
+        THEMES[self.theme].0
+    }
+
     pub fn rainbow(&self) -> bool {
         THEMES[self.theme].0 == CathedralTheme::Prism
     }
@@ -186,6 +236,7 @@ impl Looks {
     }
 
     pub fn rebase(&mut self, then: f64, now: f64) {
+        self.chosen_at = f64::NEG_INFINITY;
         self.color_mix.rebase(then, now);
     }
 
@@ -239,6 +290,7 @@ impl Outside {
         forced: Option<World>,
         reveal: f32,
         skeleton: f32,
+        open: bool,
     ) {
         let listed = |i: usize| list.get(i % list.len().max(1)).copied().unwrap_or_default();
         let s = &mut self.state;
@@ -247,7 +299,8 @@ impl Outside {
             s.kind = forced.unwrap_or_else(|| listed(0));
             s.next = s.kind;
         }
-        let hidden = reveal < 0.01 && skeleton < 0.01;
+        // One world per episode: a slam shut inside it doesn't count as hidden.
+        let hidden = reveal < 0.01 && skeleton < 0.01 && !open;
         if reveal > 0.3 || skeleton > 0.5 {
             self.seen = true;
         }

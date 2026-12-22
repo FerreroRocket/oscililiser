@@ -66,6 +66,8 @@ pub struct Keys {
     active: usize,
     place: usize,
     n: u32,
+    /// Latest start of a move: a hit reported late must not rewind the lights.
+    moved: f64,
 }
 
 impl Default for Keys {
@@ -75,6 +77,7 @@ impl Default for Keys {
             active: 0,
             place: 0,
             n: 0,
+            moved: f64::NEG_INFINITY,
         }
     }
 }
@@ -89,11 +92,13 @@ impl Keys {
     }
 
     /// Cross-fade to a new place over `dur` seconds (at least 80 ms).
-    pub fn cut(&mut self, t: f64, dur: f64) {
+    pub fn cut(&mut self, at: f64, dur: f64) {
+        let t = at.max(self.moved);
         let other = 1 - self.active;
         if self.slots[other].gain.value(t) > 0.01 {
             return;
         }
+        self.moved = t;
         let p = PLACES[self.next_place()];
         let dur = dur.max(0.08);
         self.slots[other] = Slot::at(p, 0.0);
@@ -103,7 +108,9 @@ impl Keys {
     }
 
     /// The light itself moves to a new place, so the shadows sweep across the carving.
-    pub fn travel(&mut self, t: f64, dur: f64) {
+    pub fn travel(&mut self, at: f64, dur: f64) {
+        let t = at.max(self.moved);
+        self.moved = t;
         let p = PLACES[self.next_place()];
         let s = &mut self.slots[self.active];
         for (i, tw) in s.pos.iter_mut().enumerate() {
@@ -117,6 +124,7 @@ impl Keys {
     }
 
     pub fn rebase(&mut self, then: f64, now: f64) {
+        self.moved = now;
         for s in &mut self.slots {
             s.each().for_each(|tw| tw.rebase(then, now));
         }

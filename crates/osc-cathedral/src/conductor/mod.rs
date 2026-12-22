@@ -26,7 +26,7 @@ use osc_core::cathedral::{
     AlcoveLight, CathedralCamera, CathedralState, NUM_ALCOVES, Rgb, World, Zone,
 };
 use osc_core::color::Color;
-use osc_core::config::{CathedralConfig, FlashConfig};
+use osc_core::config::{CathedralConfig, CathedralTheme, FlashConfig};
 use osc_core::{Config, Event, EventKind, MusicState, Section, VoiceFrame};
 use osc_director::{FlashLimiter, FlashRequest};
 use tune::*;
@@ -111,6 +111,9 @@ pub struct Conductor {
     build: f32,
     dark: f32,
     open: f32,
+    /// 0..1: how much this is a drop, and how quiet the music is.
+    drop_w: f32,
+    quiet: f32,
     last_kick_pulse: f64,
     last_drop: f64,
     theme_set: bool,
@@ -145,6 +148,8 @@ impl Conductor {
             build: 0.0,
             dark: 0.0,
             open: 0.0,
+            drop_w: 0.0,
+            quiet: 1.0,
             last_kick_pulse: f64::NEG_INFINITY,
             last_drop: f64::NEG_INFINITY,
             theme_set: false,
@@ -187,6 +192,16 @@ impl Conductor {
     /// Change the overrides.
     pub fn set_controls(&mut self, controls: Controls) {
         self.controls = controls;
+    }
+
+    /// The current look and colour theme (for logs and tests).
+    pub fn playing(&self) -> (&'static str, CathedralTheme) {
+        let look = if self.ear.silent {
+            Look::Majesty
+        } else {
+            self.looks.look
+        };
+        (look.name(), self.looks.theme())
     }
 
     fn strobes_on(&self) -> bool {
@@ -337,10 +352,8 @@ impl Conductor {
         self.section = Section::Drop;
         self.ear.section = Section::Drop;
         self.section_bar = self.bar;
-        self.build = 0.0;
-        self.dark = 0.0;
         self.looks.choose(&self.ear, &self.cfg, self.bar);
-        if matches!(self.looks.look, Look::Majesty) {
+        if matches!(self.looks.look, Look::Majesty | Look::Skeleton) {
             self.looks.look = Look::Alcoves;
         }
         let bar_s = self.ear.beats_s(1.0);
@@ -387,7 +400,7 @@ impl Conductor {
             self.looks.downbeat(&self.ear, &self.cfg, self.bar)
         };
         if changed {
-            self.organ.pattern = self.organ.pattern.wrapping_add(1);
+            self.organ.pattern = self.looks.n;
         }
         if !self.ear.silent {
             let s = self.stroke(at, 0.8);
@@ -425,16 +438,20 @@ impl Conductor {
     fn new_section(&mut self) {
         let was = self.section;
         self.section = self.ear.section;
-        self.section_bar = self.bar;
+        // A section that starts just before its downbeat is counted belongs to the next bar.
+        let bar = self.bar + u32::from(self.ear.bar_phase() > 0.75);
+        self.section_bar = bar;
         // The drop event has already done all this for a drop.
         if self.section == Section::Drop && self.ear.t - self.last_drop < 2.0 {
+            self.organ.pattern = self.looks.n;
             return;
         }
         self.looks.choose(&self.ear, &self.cfg, self.bar);
+        self.looks.count_from(bar);
         if self.section == Section::Breakdown && self.cfg.majesty > 0.0 {
             self.looks.look = Look::Majesty;
         }
-        self.organ.pattern = self.organ.pattern.wrapping_add(1);
+        self.organ.pattern = self.looks.n;
         let dur = self.ear.beats_s(if was == self.section { 1.0 } else { 6.0 });
         self.looks.choose_theme(&self.ear, &self.cfg, dur);
         if calm(&self.ear) {
@@ -518,8 +535,9 @@ impl Conductor {
             dt,
         );
 
-        if self.ear.section != self.section && !self.ear.silent {
-            self.new_section();
+        for i in 0..self.ear.due.len() {
+            let e = self.ear.due[i];
+            self.event(e, input.eye);
         }
         let beats = std::mem::take(&mut self.ear.beats);
         for b in &beats {
@@ -528,9 +546,9 @@ impl Conductor {
             }
         }
         self.ear.beats = beats;
-        for i in 0..self.ear.due.len() {
-            let e = self.ear.due[i];
-            self.event(e, input.eye);
+        // Just after a drop the analyser's section may not have caught up.
+        if self.ear.section != self.section && !self.ear.silent && t - self.last_drop > 0.5 {
+            self.new_section();
         }
         if self.ear.melody_hit > 0.0 {
             self.melody(t, self.ear.melody_hit);
@@ -566,12 +584,18 @@ impl Conductor {
         let beat_of_bar = self.ear.bar_phase() * 4.0;
         let blackout = self.ear.drop_within(f64::from(self.ear.period))
             || (building && ride % 8 == 7 && beat_of_bar >= 3.0 && self.ear.tension > 0.6);
+        // Light comes back more gently than it goes, and gentler still with strobes off.
+        let back = if self.strobes_on() { 0.06 } else { 0.3 };
         approach(
             &mut self.dark,
             f32::from(u8::from(blackout)),
-            0.06,
+            if blackout { 0.06 } else { back },
             dt,
         );
+        let drop = self.section == Section::Drop;
+        approach(&mut self.drop_w, f32::from(u8::from(drop)), 0.15, dt);
+        let quiet = calm(&self.ear);
+        approach(&mut self.quiet, f32::from(u8::from(quiet)), 0.4, dt);
         // Every fourth bar of a build ends with the stones snapping home.
         let snap = blackout || (building && ride % 4 == 3 && beat_of_bar >= 3.0);
         let float = if snap { 0.0 } else { self.build };
@@ -588,13 +612,16 @@ impl Conductor {
         );
 
         // ------------------------------------------------------------ looks and skeleton
+        // The skeleton look is for a standing church: in the open the alcoves play instead.
         let look = if self.ear.silent {
             Look::Majesty
+        } else if self.looks.look == Look::Skeleton && self.breakup.is_open() {
+            Look::Alcoves
         } else {
             self.looks.look
         };
         self.looks.update(&self.ear, look);
-        let tron = look == Look::Skeleton && self.cfg.skeleton > 0.0 && !self.breakup.is_open();
+        let tron = look == Look::Skeleton && self.cfg.skeleton > 0.0;
         let want = match self.controls.skeleton {
             Some(on) => f32::from(u8::from(on)),
             None => f32::from(u8::from(tron || self.breakup.neon())),
@@ -641,6 +668,7 @@ impl Conductor {
             self.controls.world,
             (reveal * 1.4).min(1.0),
             skeleton,
+            self.breakup.is_open(),
         );
 
         let kick = self.hits.kick.value(t);
@@ -659,7 +687,12 @@ impl Conductor {
         let keys = self.keys.state(t, tint, level, build);
 
         // ------------------------------------------------------------ alcoves
-        let gain = self.blend([0.25, 1.15, 0.45, 0.45, 0.55]) * pulse;
+        let (drop, quiet) = (self.drop_w, self.quiet);
+        // In a drop the alcoves play hard whatever the look.
+        let gain = self
+            .blend([0.25, 1.15, 0.45, 0.45, 0.55])
+            .max(0.8 * drop)
+            * pulse;
         let rainbow = self.looks.rainbow();
         let slow = (t % 1000.0) as f32;
         let mut alcoves = [AlcoveLight::default(); NUM_ALCOVES];
@@ -678,6 +711,8 @@ impl Conductor {
             let swell = wave(slow * 0.09 - a.along * 0.9);
             let majesty = 0.12 + 0.45 * swell * swell + 0.12 * self.ear.bass;
             let rest = self.blend([majesty, 0.03, 0.04, 0.07, 0.04]);
+            // Quiet music never leaves the alcoves black.
+            let rest = rest.max(0.6 * majesty * quiet);
             let rest = rest + 0.12 * build * wave(slow * 2.0 - a.along);
             let rest = rest * loud + hush * (0.06 + 0.16 * swell);
             let level = rest + self.organ.hit_level(i, t) * gain;
@@ -707,7 +742,6 @@ impl Conductor {
         lines += 0.15 * open * hit;
         let lines = (lines * (1.0 - 0.7 * self.dark)).clamp(0.0, 1.5);
 
-        let drop = f32::from(u8::from(self.section == Section::Drop));
         let exposure = self.cfg.brightness
             * (0.95 + 0.1 * drop * loud)
             * (1.0 - 0.3 * hush)
