@@ -262,7 +262,7 @@ impl Analyzer {
                 spectrum.power.len(),
             ),
             phase8_events: Vec::with_capacity(32),
-            voices: voices::Voices::new(sample_rate),
+            voices: voices::Voices::new(sample_rate, &a.voices, n),
             spectrum,
             pitch,
             pitch_every: a.bass_fft_every.max(1),
@@ -318,6 +318,11 @@ impl Analyzer {
     /// Phase 15: the latest voices (all zero, `valid = false`, unless enabled).
     pub fn voices(&self) -> &osc_core::VoiceFrame {
         self.voices.frame()
+    }
+
+    /// Phase 15: each voice's share of the latest voice frame's power (lab diagnostics).
+    pub fn voice_energy(&self) -> [f32; osc_core::NUM_VOICES] {
+        self.voices.energy()
     }
 
     /// Raw front-end features of the latest hop.
