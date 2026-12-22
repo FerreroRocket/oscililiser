@@ -65,5 +65,4 @@ to 1 per bin. Tunables: `[analysis.voices]`. Lab: `osc-lab voices <track> --rang
 
 Weaknesses: the lead takes most ambiguous mid content (breaks, consonants, stabs), so it is nearly always
 present and the vocal orb gets little energy; a vocal without vibrato or syllables reads as lead or pad;
-toms and break body split between kick, snare and lead; the level normalisers are not reset on a song
-change. Nobody has listened to the voices yet: judged by numbers only.
+toms and break body split between kick, snare and lead. Nobody has listened to the voices yet: judged by numbers only.

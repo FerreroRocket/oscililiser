@@ -92,6 +92,11 @@ impl Voices {
         }
     }
 
+    /// A new song after a long silence: relearn the levels, as the rest of the analyser does.
+    pub fn new_song(&mut self) {
+        self.stats.reset();
+    }
+
     fn reset(&mut self) {
         *self.frame = VoiceFrame::default();
         self.fill = 0;

@@ -588,6 +588,7 @@ impl Analyzer {
         self.character
             .restart(&self.character_cfg, &self.sections_cfg, t, silence_from);
         self.impact.reset();
+        self.voices.new_song();
         self.gain_hold_until = t + GAIN_HOLD_S;
     }
 
