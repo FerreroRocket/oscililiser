@@ -17,7 +17,9 @@
 //! - **tension**: rising loudness and brightness over a phrase, snare density rising, sub absent.
 //! - **sections**: sub presence (fast envelope with hysteresis), drums, tension and loudness drive
 //!   Intro → Groove ⇄ Breakdown/BuildUp → Drop; a sub returning after ≥ `sub_return_min_bars` is
-//!   `SubReturn`, and `DropStart` too when it ends a breakdown or build-up.
+//!   `SubReturn`, and `DropStart` too when it ends a breakdown or build-up. Since Phase 15A the analyser takes
+//!   drops from [`crate::drops`] (raw low end) instead, which can re-enter `Drop` at any time; the sub
+//!   return is a drop by itself only after a silence.
 
 use crate::spectrum::SpectralFrame;
 use osc_core::config::{CharacterConfig, SectionConfig};
@@ -130,6 +132,10 @@ pub(crate) struct CharacterTracker {
     had_groove: bool,
     /// Phase 10E: a song change waiting for its first drum hit (see [`CharacterTracker::restart`]).
     resumed: Option<Resumed>,
+    /// Phase 15A: `Some` when [`crate::drops`] finds the drops: is the raw low end out right now?
+    low_out: Option<bool>,
+    /// The sub went away in a real silence, not just a thin mix.
+    after_silence: bool,
 }
 
 /// A song change not yet confirmed: when the music resumed, when the silence began, and the section state
@@ -173,6 +179,8 @@ impl CharacterTracker {
             silent_since: None,
             had_groove: false,
             resumed: None,
+            low_out: None,
+            after_silence: false,
         }
     }
 
@@ -226,10 +234,39 @@ impl CharacterTracker {
             self.had_groove = had_groove;
             self.tension = tension;
             self.sub_absent_since = Some(r.silence_from.min(r.at));
+            self.after_silence = had_groove;
             if had_groove && section != Section::Breakdown && section != Section::Intro {
                 self.section = Section::Breakdown;
                 self.section_since = r.silence_from;
             }
+        }
+    }
+
+    /// Phase 15A: from now on [`crate::drops`] finds the drops (call every hop). `out`: the raw low end is
+    /// well below its usual level, so the sub counts as gone however full the normalised bands look. A sub
+    /// return then starts a groove; only a slam, or the end of a silence, is still a drop.
+    pub fn set_low_out(&mut self, out: bool) {
+        self.low_out = Some(out);
+    }
+
+    /// Phase 15A: the low end slammed back in at `t`. A `drop` (re-)enters `Drop` from any section.
+    pub fn slam(&mut self, t: f64, drop: bool, strength: f32, events: &mut Vec<Event>) {
+        events.push(Event {
+            kind: EventKind::SubReturn,
+            strength,
+            time: t,
+        });
+        self.sub_present = true;
+        self.sub_run_start = None;
+        self.after_silence = false;
+        if drop {
+            events.push(Event {
+                kind: EventKind::DropStart,
+                strength,
+                time: t,
+            });
+            self.set_section(Section::Drop, t, events);
+            self.section_since = t;
         }
     }
 
@@ -541,6 +578,7 @@ impl CharacterTracker {
                 self.sub_present = false;
                 self.sub_absent_since = Some(t);
             }
+            self.after_silence = self.had_groove;
             self.sub_run_start = None;
             if t - since > 8.0 {
                 self.set_section(Section::Intro, t, events);
@@ -553,9 +591,13 @@ impl CharacterTracker {
         self.silent_since = None;
 
         // Sub presence with hysteresis, on the fast envelope so a return is caught at once.
-        let sub = h.bands[Band::Sub as usize]
-            .fast
-            .max(0.8 * h.bands[Band::Bass as usize].slow);
+        let sub = if self.low_out == Some(true) {
+            0.0
+        } else {
+            h.bands[Band::Sub as usize]
+                .fast
+                .max(0.8 * h.bands[Band::Bass as usize].slow)
+        };
         if !self.sub_present {
             if sub > 0.5 {
                 let start = *self.sub_run_start.get_or_insert(t);
@@ -575,7 +617,8 @@ impl CharacterTracker {
                             self.section,
                             Section::Breakdown | Section::BuildUp | Section::Intro
                         );
-                        if from_low && (self.had_groove || absent >= 2.0 * min_absent) {
+                        let ours = self.low_out.is_none() || self.after_silence;
+                        if ours && from_low && (self.had_groove || absent >= 2.0 * min_absent) {
                             events.push(Event {
                                 kind: EventKind::DropStart,
                                 strength: 1.0,
@@ -584,6 +627,7 @@ impl CharacterTracker {
                             self.set_section(Section::Drop, start, events);
                         }
                     }
+                    self.after_silence = false;
                 }
             } else {
                 self.sub_run_start = None;
