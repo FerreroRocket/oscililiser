@@ -111,12 +111,12 @@ toms and break body split between kick, snare and lead. Nobody has listened to t
 
 ## 15D results: the Oscilliscape
 `osc-scape` (pure) does the choreography; `osc-render/src/scape.rs` only projects it into beam segments. Stills in
-`docs/img/phase15/`: drop strike and breakdown (Breathe), harsh (Selecta), soft (Halcyon).
+`docs/img/phase15/`: drop strike (Breathe), harsh (Selecta), soft (Halcyon), edge mode over grey and white (Selecta).
 
 | Effect | What it does | Driven by | Knob |
 |---|---|---|---|
 | Orbs (`figure.rs`) | Bass: four gimbal rings. Kick: wound coil. Snare: folded rose. Hats: star polygons. Vocal: 3-axis Lissajous. Lead: torus knot. Pad: woven ball. The voice's wave (triggered on a rising crossing, whole periods, mid plus quarter-period/stereo copy) coils along the curve. The same note always draws the same figure; notes morph it | voice wave, level, onset, pitch | `brightness`, `orb_size` |
-| Dance (`dance.rs`) | Stage, ring, wedge, helix, constellation, cluster: a new one every 8 bars (4 when harsh) or with a section. A step per beat, then hold. The louder of vocal and lead comes forward. Orbs make way on screen | beat clock, sections | `motion` |
+| Dance (`dance.rs`) | Stage, ring, wedge, helix, constellation, cluster: a new one every 8 bars (4 when harsh) or with a section. A step per beat, then hold. The louder of vocal and lead comes forward. Settled orbs keep clear of each other on screen (`settle`); only the pre-drop gather and changes of formation overlap | beat clock, sections | `motion` |
 | Lightning (`links.rs`) | Up to 3 forked arcs crawl between lively orbs (rise ≥ 0.35 s). A **strike** joins an orb to several others and fades | harshness, density; kick, snare, crash, drop | `lightning` |
 | Harmony strands | Standing waves between pitched orbs, node count from the interval (octave 2, fifth 3, fourth 4 …) | pitch, `harmony` | `softness` |
 | Ribbons, motes | Filaments along a slow curl flow, drifting specks | flow, breakdowns | `softness` |
@@ -133,4 +133,11 @@ toms and break body split between kick, snare and lead. Nobody has listened to t
 - **Safety:** a strike lights only in a granted frame and then only fades; strobe off ends it at once (unit tests). Mean
   linear frame luminance over nine 4–12 s clips (default settings): at most 3 rises of ≥ 0.10 in any second, all on
   drops with the strobe. Without strobe flashes the largest frame-to-frame step was about 0.01.
-- **Cost on the MX450 at 1080p:** 8–11 ms a frame, geometry and GPU together (stage style: 12 ms). Geometry alone 1.0–1.1 ms.
+- **Edge mode (`edge.rs`):** the band shows from 86 % of the way out (`crt.wgsl`), so everything runs on a rounded track at
+  93.5 %. Small orbs keep one order round the frame and step along it on the beat; formations are spacings, the gather
+  bunches them behind the bass, a drop sets them racing and strikes from neighbour to neighbour. Links are drawn in the unrolled
+  band and bent round the corners; the ground becomes one scope trace with the hits running along it. Level:
+  `show.edge_intensity` (the panel shows it with this style in edge mode). No strobe: largest luminance step 0.002.
+- **Cost on the MX450 at 1080p**, real voices (Selecta 72–77 s, Halcyon 60–65 s), 32–66 % CPU load from another build:
+  engine 0.5 ms, projector and encoding 1.3–2.0 ms, GPU 7.8–9.2 ms, so 9.6–11.2 ms a frame; stage style in the same
+  conditions 11.0–16.5 ms. Analysis (its own thread in the app) adds 0.9 ms in the lab. Under the 12 ms goal, so nothing was cut.

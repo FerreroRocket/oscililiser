@@ -245,14 +245,14 @@ pub fn set_choice(s: &mut dyn Settings, key: &str, value: &str) -> Result<(), St
 
 /// Whether `key` changes anything with style `style` (the control is dimmed or hidden otherwise).
 /// Classic has no rig; fog and the stage quality are the volumetric pass (Stage and Hybrid only).
-/// Oscilliscape has neither: it uses only its own `show.scape.*` keys (and not `show.edge_intensity`,
-/// which only the rig reads).
+/// Oscilliscape has neither: it uses its own `show.scape.*` keys, and `show.edge_intensity` in edge mode.
 pub fn applies(style: &str, key: &str) -> bool {
     if key.starts_with("show.scape.") {
         return style == "oscilliscape";
     }
     match key {
         STYLE => true,
+        EDGE_INTENSITY => style != "classic",
         FOG | QUALITY => matches!(style, "stage" | "hybrid"),
         _ => !matches!(style, "classic" | "oscilliscape"),
     }
@@ -873,22 +873,26 @@ fn slider(panel: &mut Panel, ui: &mut Ui, lk: Look, used: bool, tip_extra: &str)
 }
 
 fn look(panel: &mut Panel, ui: &mut Ui, style: &str) {
+    let edge_mode = panel.settings.str_at("display.mode") == "edge";
     if style == "oscilliscape" {
         // Six sliders: the hints go in the tooltips so they all fit.
         for lk in SCAPE_LOOKS {
             slider(panel, ui, lk, true, &format!("\n{}", lk.hint));
         }
         ui.add_space(2.0);
-        crt_wrapped(
-            ui,
-            "The light show's energy, fog and edge settings are not used by Oscilliscape.",
-            AMBER,
-            16.0,
-        );
+        if edge_mode {
+            slider(panel, ui, LOOKS[3], true, "");
+        } else {
+            crt_wrapped(
+                ui,
+                "The light show's energy and fog settings are not used by Oscilliscape.",
+                AMBER,
+                16.0,
+            );
+        }
         tuning_link(panel, ui, "Scape tuning >", "show.scape");
         return;
     }
-    let edge_mode = panel.settings.str_at("display.mode") == "edge";
     for lk in LOOKS {
         let used = applies(style, lk.key) && (lk.key != EDGE_INTENSITY || edge_mode);
         slider(panel, ui, lk, used, "");
@@ -1046,7 +1050,9 @@ mod tests {
         assert!(unused_note("classic", FOG).contains("Classic"));
         assert!(unused_note("scope", FOG).contains("Scope"));
         assert_eq!(unused_note("stage", FOG), "");
-        for k in [LAYOUT, MOVEMENT, ENERGY, FOG, QUALITY, EDGE_INTENSITY] {
+        assert_eq!(LOOKS[3].key, EDGE_INTENSITY);
+        assert!(applies("oscilliscape", EDGE_INTENSITY));
+        for k in [LAYOUT, MOVEMENT, ENERGY, FOG, QUALITY] {
             assert!(!applies("oscilliscape", k), "{k}");
             assert!(
                 unused_note("oscilliscape", k).contains("Oscilliscape"),

@@ -9,8 +9,10 @@
 //! - [`dance`]: formations, beat steps, spacing, the camera.
 //! - [`links`]: lightning, harmony strands, ribbons, motes, comets.
 //! - [`ground`]: the phosphor landscape.
+//! - [`edge`]: all of it on a track around the screen, for edge mode.
 
 mod dance;
+mod edge;
 mod figure;
 mod ground;
 mod light;
@@ -20,6 +22,7 @@ mod palette;
 mod synth;
 
 use dance::{CENTRE, Formation, RADIUS};
+use edge::Rim;
 use figure::{Figure, Shape};
 use ground::{Ground, Pool};
 use light::Light;
@@ -27,7 +30,7 @@ use links::{Body, Bolt, Comet};
 use math::*;
 use osc_core::config::ScapeConfig;
 use osc_core::music::{Band, Section};
-use osc_core::rig::Vec3;
+use osc_core::rig::{Camera, Vec3};
 use osc_core::scape::{ScapeGate, ScapeState};
 use osc_core::{Event, EventKind, MusicState, NUM_VOICES, SceneColors, VoiceFrame, VoiceKind};
 use palette::Colors;
@@ -65,6 +68,8 @@ const ARCS: usize = 3;
 const MAX_COMETS: usize = 5;
 /// A crawling arc takes at least this long to reach its level (rule 6: no sudden light without a permit).
 const CRAWL_RISE_S: f32 = 0.35;
+/// Edge mode's orbs are small and sit over a desktop: brighter.
+const EDGE_GAIN: f32 = 3.4;
 /// Light of a crawling arc's core at full level, and of a full strike's.
 const CRAWL_LIGHT: f32 = 0.55;
 const STRIKE_LIGHT: f32 = 1.5;
@@ -89,6 +94,8 @@ struct Orb {
     pitch: f32,
     pitch_conf: f32,
     place: Spring3,
+    /// Edge mode: turns round the frame from the bass, and across the band.
+    track: Spring3,
     /// Beat step and hit offsets, on a stiffer spring.
     step: Spring3,
     /// Yaw, pitch, roll (turns).
@@ -114,6 +121,14 @@ impl Orb {
             pitch_conf: 0.0,
             place: Spring3 {
                 x: Formation::Stage.slot(i, 0.0, 0.0, false),
+                v: [0.0; 3],
+            },
+            track: Spring3 {
+                x: [
+                    edge::spacing(Formation::Stage, edge::RANK[i], 0.0),
+                    0.0,
+                    0.0,
+                ],
                 v: [0.0; 3],
             },
             step: Spring3::default(),
@@ -204,6 +219,10 @@ impl Knobs {
 pub struct Scape {
     cfg: ScapeConfig,
     aspect: f32,
+    /// Edge mode: everything runs round the frame.
+    edge: bool,
+    /// Turns the orbs have gone round it.
+    edge_turn: f64,
     knobs: Knobs,
     synth: Box<VoiceFrame>,
     orbs: Vec<Orb>,
@@ -252,6 +271,8 @@ impl Scape {
         let mut s = Scape {
             cfg: cfg.clone(),
             aspect: 16.0 / 9.0,
+            edge: false,
+            edge_turn: 0.0,
             knobs: Knobs::of(cfg),
             synth: Box::default(),
             orbs: VoiceKind::ALL.into_iter().map(Orb::new).collect(),
@@ -303,7 +324,41 @@ impl Scape {
 
     /// Back to the start (seek, new song).
     pub fn reset(&mut self) {
+        let edge = self.edge;
         *self = Scape::new(&self.cfg, self.aspect);
+        self.edge = edge;
+    }
+
+    /// Edge mode: only a band around the screen shows, so play in there.
+    pub fn set_edge(&mut self, on: bool) {
+        if self.edge != on {
+            self.edge = on;
+            // Their pulses belong to the other layout.
+            self.ground.clear();
+        }
+    }
+
+    /// Where orb `i` is: in the scene, or (edge mode) metres along the unrolled band.
+    fn spot(&self, i: usize) -> Vec3 {
+        let o = &self.orbs[i];
+        if self.edge {
+            let turns = fract(self.edge_turn + f64::from(o.track.x[0]));
+            [turns * Rim::new(self.aspect).len, o.track.x[1], 0.0]
+        } else {
+            o.at()
+        }
+    }
+
+    /// Distance between two orbs, along the band in edge mode.
+    fn apart(&self, a: usize, b: usize) -> f32 {
+        let d = sub(self.spot(a), self.spot(b));
+        if self.edge {
+            let round = Rim::new(self.aspect).len;
+            let d = d[0].rem_euclid(round);
+            d.min(round - d)
+        } else {
+            len(d)
+        }
     }
 
     /// How soft the scene is now, 0 (harsh) .. 1 (floating). The Director sets the phosphor by it.
@@ -617,7 +672,7 @@ impl Scape {
     fn drum(&mut self, i: usize, k: f32) {
         let o = &mut self.orbs[i];
         o.hit = o.hit.max(0.35 + 0.65 * k);
-        let (at, c) = (o.at(), self.colors.voice[i]);
+        let (at, c) = (self.spot(i), self.colors.voice[i]);
         if i != HATS && k > 0.15 {
             let calm = 1.0 - 0.45 * self.soft;
             self.ground.ring(at, (0.45 + 0.5 * k) * calm, c);
@@ -674,7 +729,7 @@ impl Scape {
             self.reform_in = 0.8;
             self.formation_age = 0.0;
         }
-        let bass = self.orbs[BASS].at();
+        let bass = self.spot(BASS);
         self.ground.ring(bass, 1.0, self.colors.voice[BASS]);
         self.want_strike(
             0.55 + 0.45 * k,
@@ -730,7 +785,7 @@ impl Scape {
         self.turn += ((step - self.last_step) * f64::from((1.0 - soft) / 36.0)
             + f64::from(dt * (0.012 + 0.02 * soft)))
             * f64::from(motion);
-        self.last_step = step;
+        let before = std::mem::replace(&mut self.last_step, step);
         let side = |x: f64| {
             if x.floor() as i64 % 2 == 0 {
                 1.0f32
@@ -807,7 +862,12 @@ impl Scape {
                 * (1.0 - 0.18 * gather);
             let want = RADIUS[i] * size * grow;
             follow(&mut o.radius, want, dt, 0.03, 0.12);
-            radii[i] = RADIUS[i] * size * mix(0.75, 1.0, o.open);
+            // Settled, each keeps the room it needs at its largest, so nothing moves aside for a note.
+            let room = 1.05 + 0.12 * solo;
+            radii[i] = RADIUS[i] * size * mix(room, mix(0.75, 1.0, o.open), gather);
+        }
+        if self.edge {
+            self.run_round(step - before, sway, dt);
         }
         let cam = dance::camera(fract(self.time * 0.02), motion.min(1.0), self.aspect);
         dance::settle(
@@ -815,7 +875,7 @@ impl Scape {
             &radii,
             &cam,
             self.aspect,
-            mix(1.02, 0.72, gather),
+            mix(1.12, 0.72, gather),
         );
         let omega =
             mix(4.6, 2.2, soft) * (1.0 + 0.5 * self.burst) * (0.35 + 0.65 * motion.min(1.0));
@@ -846,6 +906,36 @@ impl Scape {
         }
     }
 
+    /// Edge mode's dance: round the frame, a step per beat; a drop sets them racing.
+    fn run_round(&mut self, step: f64, sway: f32, dt: f32) {
+        let motion = self.knobs.0[2];
+        let (soft, gather) = (self.soft, self.gather * motion.min(1.0));
+        self.edge_turn += (step * f64::from((1.0 - soft) / 30.0)
+            + f64::from(dt * (0.008 + 0.012 * soft + 0.30 * self.burst)))
+            * f64::from(motion);
+        let band = Rim::new(self.aspect);
+        let size = 0.25 + 0.75 * self.knobs.0[1].min(1.2);
+        let omega = mix(4.0, 2.0, soft) * (0.35 + 0.65 * motion.min(1.0));
+        for (i, o) in self.orbs.iter_mut().enumerate() {
+            let rank = edge::RANK[i];
+            let place = edge::spacing(self.formation, rank, sway * motion);
+            let home = edge::spacing(Formation::Stage, rank, 0.0);
+            // Before a drop they bunch up behind the bass.
+            let turns = mix(
+                mix(home, place, motion.min(1.0)),
+                0.04 * rank as f32,
+                gather,
+            );
+            o.track.step([turns, 0.0, 0.0], omega, dt);
+            let turns = fract(self.edge_turn + f64::from(o.track.x[0]));
+            let thick = band.at(turns * band.len).2;
+            let hop = if i == KICK { -0.3 } else { 0.3 } * o.punch * motion;
+            o.track.x[1] = thick * hop;
+            let grow = mix(mix(0.60, 0.75, soft), 1.0, o.open) * (1.0 + 0.15 * o.punch);
+            o.radius = thick * edge::SIZE[i] * size * grow;
+        }
+    }
+
     // ---------------------------------------------------------------------------------------- links
 
     fn links(&mut self, dt: f32) {
@@ -865,7 +955,7 @@ impl Scape {
         self.comets.retain(|c| c.s < 1.0 + links::TAIL);
         for (i, k) in landed {
             self.orbs[i].hit = self.orbs[i].hit.max(0.7 * k);
-            let (at, c) = (self.orbs[i].at(), self.colors.voice[i]);
+            let (at, c) = (self.spot(i), self.colors.voice[i]);
             self.ground.ring(at, 0.35 * k, c);
         }
 
@@ -896,7 +986,7 @@ impl Scape {
                 for a in 0..NUM_VOICES {
                     for b in a + 1..NUM_VOICES {
                         let (oa, ob) = (&self.orbs[a], &self.orbs[b]);
-                        let d = len(sub(oa.at(), ob.at()));
+                        let d = self.apart(a, b);
                         let k = (0.2 + oa.open * oa.presence)
                             * (0.2 + ob.open * ob.presence)
                             * (0.4 + h01(seed, (a * 8 + b) as u32))
@@ -933,18 +1023,25 @@ impl Scape {
             active: true,
             // The renderer's exposure already carries the Director's master.
             master: 1.0,
-            camera: dance::camera(fract(self.time * 0.02), motion.min(1.0), self.aspect),
+            camera: if self.edge {
+                // Frames the screen plane exactly.
+                Camera::default()
+            } else {
+                dance::camera(fract(self.time * 0.02), motion.min(1.0), self.aspect)
+            },
             ..ScapeState::default()
         };
+        let band = self.edge.then(|| Rim::new(self.aspect));
         let mut pools = [Pool::default(); NUM_VOICES];
         for (i, o) in self.orbs.iter().enumerate() {
+            let at = self.spot(i);
             self.bodies[i] = Body {
-                at: o.at(),
+                at,
                 r: o.radius,
                 color: self.colors.voice[i],
             };
             pools[i] = Pool {
-                at: o.at(),
+                at,
                 color: self.colors.voice[i],
                 level: o.light() * (o.radius / 0.5).min(1.6),
             };
@@ -952,13 +1049,14 @@ impl Scape {
         let b = &self.bodies;
         let mut light = Light::new(&mut state);
         light.reserve = RESERVE;
-        self.ground.draw(
-            &mut light,
-            &pools,
-            self.colors.ground,
-            self.aspect,
-            landscape * bright,
-        );
+        let ground = landscape * bright;
+        if let Some(band) = &band {
+            let color = self.colors.ground;
+            edge::rail(&mut light, band, &self.ground, &pools, color, ground);
+        } else {
+            let color = self.colors.ground;
+            (self.ground).draw(&mut light, &pools, color, self.aspect, ground);
+        }
 
         let float = self.soft * softness;
         let mut n = 0;
@@ -967,14 +1065,16 @@ impl Scape {
                 let st = self.strands[n];
                 let phase = fract(self.strand_phase + n as f64 * 0.37);
                 let sway = fract(self.time * 0.11 + n as f64 * 0.21);
-                links::strand(
+                let level = st.level * softness * bright;
+                joined(
                     &mut light,
+                    &band,
                     &b[SINGERS[x]],
                     &b[SINGERS[y]],
-                    st.nodes,
-                    st.level * softness * bright,
-                    phase,
-                    sway,
+                    0.35,
+                    |l, a, b| {
+                        links::strand(l, a, b, st.nodes, level, phase, sway);
+                    },
                 );
                 n += 1;
             }
@@ -982,24 +1082,34 @@ impl Scape {
         let ribbons = smooth(0.35, 0.85, self.soft) * softness * bright;
         for (n, i) in [PAD, VOCAL, LEAD, PAD, BASS].into_iter().enumerate() {
             let k = ribbons * (0.35 + 0.65 * self.orbs[i].open);
-            links::ribbon(&mut light, &b[i], n as u32 * 7 + 1, self.time, k);
+            if let Some(band) = &band {
+                edge::ribbon(&mut light, band, &b[i], n as u32, self.time, k);
+            } else {
+                links::ribbon(&mut light, &b[i], n as u32 * 7 + 1, self.time, k);
+            }
         }
-        links::motes(
-            &mut light,
-            &self.colors.voice,
-            self.time,
-            (0.15 + 0.85 * float) * softness.min(1.0) * bright,
-            self.aspect,
-        );
+        let specks = (0.15 + 0.85 * float) * softness.min(1.0) * bright;
+        let voices = &self.colors.voice;
+        if let Some(band) = &band {
+            edge::motes(&mut light, band, voices, self.time, specks);
+        } else {
+            links::motes(&mut light, voices, self.time, specks, self.aspect);
+        }
         for c in &self.comets {
-            c.draw(&mut light, &b[c.from], &b[c.to], bright);
+            joined(&mut light, &band, &b[c.from], &b[c.to], 0.12, |l, a, b| {
+                c.draw(l, a, b, bright);
+            });
         }
 
         light.reserve = 0;
         let mut points = Vec::new();
         for (i, o) in self.orbs.iter().enumerate() {
-            let body = b[i];
-            let e = (o.light() + 0.10 * self.soft) * bright;
+            let mut body = b[i];
+            if let Some(band) = &band {
+                body.at = band.bend(body.at, 1.0);
+            }
+            let e =
+                (o.light() + 0.10 * self.soft) * bright * if self.edge { EDGE_GAIN } else { 1.0 };
             let amp =
                 0.12 + (0.55 + 0.45 * self.hard) * o.level * (0.3 + 0.7 * o.open) + 0.6 * o.punch;
             let squash = if i == KICK { 0.28 * o.punch } else { 0.0 };
@@ -1052,26 +1162,39 @@ impl Scape {
     fn draw_lightning(&self, state: &mut ScapeState) {
         let k = self.knobs.0[3].min(1.5) * self.knobs.0[0];
         let mut light = Light::new(state);
+        let band = self.edge.then(|| Rim::new(self.aspect));
         let (b, spark) = (&self.bodies, self.colors.spark);
+        let flare = |light: &mut Light, i: usize, r: f32, c, level| {
+            let body = &b[i];
+            let at = band.map_or(body.at, |band| band.bend(body.at, 1.0));
+            light.glow(at, body.r * r, c, level);
+        };
         let hit = self.strike.level;
         if hit > 0.0 && k > 0.0 {
-            for (n, &(x, y)) in self.strike.pairs.iter().enumerate() {
+            let n = self.strike.pairs.len();
+            for (m, &(x, y)) in self.strike.pairs.iter().enumerate() {
+                // Round the frame it runs from neighbour to neighbour, with the struck orb in the middle.
+                let (x, y) = if self.edge {
+                    let from = edge::RANK[x] + NUM_VOICES + m - n / 2;
+                    let order = |k: usize| edge::ORDER[k % NUM_VOICES];
+                    (order(from), order(from + 1))
+                } else {
+                    (x, y)
+                };
                 let bolt = Bolt {
-                    seed: self.strike.seed.wrapping_add(n as u32 * 101),
+                    seed: self.strike.seed.wrapping_add(m as u32 * 101),
                     age: self.strike.age,
                     level: STRIKE_LIGHT * hit * k,
                     power: hit.sqrt(),
                 };
-                links::lightning(&mut light, &b[x], &b[y], spark, bolt);
-                light.glow(b[y].at, b[y].r * 0.9, b[y].color, 0.30 * hit * k);
+                joined(&mut light, &band, &b[x], &b[y], 0.45, |l, a, b| {
+                    links::lightning(l, a, b, spark, bolt);
+                });
+                flare(&mut light, y, 0.9, b[y].color, 0.30 * hit * k);
             }
             if let Some(&(x, _)) = self.strike.pairs.first() {
-                light.glow(
-                    b[x].at,
-                    b[x].r * 1.1,
-                    mix3(b[x].color, spark, 0.4),
-                    0.45 * hit * k,
-                );
+                let c = mix3(b[x].color, spark, 0.4);
+                flare(&mut light, x, 1.1, c, 0.45 * hit * k);
             }
         }
         for a in &self.arcs {
@@ -1081,9 +1204,29 @@ impl Scape {
                 level: CRAWL_LIGHT * a.level * k,
                 power: 0.25 * a.level,
             };
-            links::lightning(&mut light, &b[a.a], &b[a.b], spark, bolt);
+            joined(&mut light, &band, &b[a.a], &b[a.b], 0.45, |l, a, b| {
+                links::lightning(l, a, b, spark, bolt);
+            });
         }
     }
+}
+
+/// Draw a link between two orbs: straight through the scene, or bent along the band in edge mode.
+fn joined(
+    light: &mut Light,
+    band: &Option<Rim>,
+    a: &Body,
+    b: &Body,
+    flat: f32,
+    draw: impl FnOnce(&mut Light, &Body, &Body),
+) {
+    let Some(band) = band else {
+        draw(light, a, b);
+        return;
+    };
+    let mark = light.mark();
+    draw(light, a, &band.beside(a, b));
+    light.bend(mark, |p| band.bend(p, flat));
 }
 
 /// Deterministic per-event seed.

@@ -84,6 +84,11 @@ impl Ground {
         });
     }
 
+    /// Forget the rings under way.
+    pub fn clear(&mut self) {
+        self.rings.clear();
+    }
+
     pub fn update(&mut self, bands: [f32; NUM_BANDS], dt: f32) {
         let before = self.head.floor() as u64;
         self.head += f64::from(dt) * RATE;
@@ -107,6 +112,27 @@ impl Ground {
         let a = self.history[(k % HISTORY as u64) as usize];
         let b = self.history[((k + 1) % HISTORY as u64) as usize];
         std::array::from_fn(|i| mix(a[i], b[i], f))
+    }
+
+    /// How loud the spectrum is now, `x` 0 (lows) .. 1 (highs).
+    pub fn level(&self, x: f32) -> f32 {
+        let bands = self.past(0.0);
+        let b = (unit01(x) * (NUM_BANDS as f32 - 1.0)).min(NUM_BANDS as f32 - 1.001);
+        let k = b as usize;
+        mix(bands[k], bands[k + 1], b - k as f32)
+    }
+
+    /// Edge mode: the rings as pulses running both ways along a loop of length `round`, at `s`.
+    pub fn pulse(&self, s: f32, round: f32) -> f32 {
+        self.rings
+            .iter()
+            .map(|r| {
+                let d = (s - r.centre[0] + 0.5 * round).rem_euclid(round) - 0.5 * round;
+                let u = (d.abs() - 0.6 * r.radius()) / 0.12;
+                r.level() * (-u * u).exp()
+            })
+            .sum::<f32>()
+            .min(1.0)
     }
 
     pub fn draw(
