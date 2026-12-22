@@ -540,13 +540,15 @@ impl CathedralRenderer {
             });
             pass.set_bind_group(0, &self.keys[i].group, &[]);
             pass.set_bind_group(1, &scene.group, &[]);
-            pass.set_pipeline(if dissolving {
-                &self.kit.shared.shadow_dissolve
-            } else {
-                &self.kit.shared.shadow
-            });
             scene.bind_meshes(&mut pass);
-            scene.draw(&mut pass, list, false);
+            let p = &self.kit.shared;
+            // The neon dissolve can open any stone, crumbling only some.
+            let whole = if s.skeleton > 0.0 {
+                &p.shadow_dissolve
+            } else {
+                &p.shadow
+            };
+            scene.draw_depth(&mut pass, list, whole, &p.shadow_dissolve);
         }
 
         // ---- bounced light
@@ -602,6 +604,11 @@ impl CathedralRenderer {
             }
         }
 
+        let whole = match (dissolving, s.skeleton > 0.0) {
+            (false, _) => &tiered.pipes.pre,
+            (true, false) => &tiered.pipes.pre_open,
+            (true, true) => &tiered.pipes.pre_dissolve,
+        };
         // ---- the new look needs the depth first, for its contact shadows
         if let (Some(l), Some(t), Some(p)) = (&self.look, &targets.look, &tiered.look) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -613,13 +620,8 @@ impl CathedralRenderer {
             });
             pass.set_bind_group(0, &self.main.group, &[]);
             pass.set_bind_group(1, &scene.group, &[]);
-            pass.set_pipeline(if dissolving {
-                &tiered.pipes.pre_dissolve
-            } else {
-                &tiered.pipes.pre
-            });
             scene.bind_meshes(&mut pass);
-            scene.draw(&mut pass, &main_list, false);
+            scene.draw_depth(&mut pass, &main_list, whole, &tiered.pipes.pre_dissolve);
             drop(pass);
             l.contact(encoder, p, t, &self.main, &mut self.timer);
         }
@@ -685,8 +687,7 @@ impl CathedralRenderer {
             };
             church(&mut pass);
             if targets.look.is_none() {
-                pass.set_pipeline(if dissolving { &p.pre_dissolve } else { &p.pre });
-                scene.draw(&mut pass, &main_list, false);
+                scene.draw_depth(&mut pass, &main_list, whole, &p.pre_dissolve);
             }
             pass.set_pipeline(if dissolving { &p.stone_open } else { &p.stone });
             scene.draw(&mut pass, &main_list, false);

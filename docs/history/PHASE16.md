@@ -93,6 +93,14 @@ additive in the half-size haze pass, lit by the keys and probes) from each stone
 paths from a birth time, in fixed-size rings (`Tier::bits`). Classic: `heavy` = false, frame-identical to 0.5.0 through a
 whole blast.
 
+### Speed-up after 0.6.0 (the picture must not change: the user's rule)
+Verified pixel-identical to 0.6.0 in 10 still scenes per look, and frame-identical through two drops (new) and one (classic).
+On the software renderer broken scenes take 9-14 % less time, the whole church about the same; real GPU not measured.
+- Only crumbled stones get the depth test for holes (`DrawList::depth`); the colour pass keeps the old draw order, because
+  where stones touch the last one drawn shows. Drawing the mirror near to far was tried and dropped for that reason.
+- Probe rays look up a bit per voxel (`Voxels::filled`) before they fetch its light.
+- No shadow taps on faces turned away from a key light, no probe light in haze outside the grid, no noise for hidden dust.
+
 ## Known weak spots
 - The choir walls are plain, and the statues are simple.
 - Low quality has no reflections in the floor.

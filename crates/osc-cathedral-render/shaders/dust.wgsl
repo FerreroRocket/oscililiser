@@ -43,6 +43,12 @@ fn fs_puff(i: PuffOut) -> @location(0) vec4<f32> {
     let far = length(to);
     let dir = to / far;
     let r = i.more.z;
+    // It ends softly on the stone behind it, and never slaps the visitor in the face.
+    let full = vec2<i32>(textureDimensions(depth_tex));
+    let z = textureLoad(depth_tex, min(vec2<i32>(i.clip.xy) * 2, full - 1), 0);
+    let wall = 0.05 / max(z, 0.0004) / max(dot(dir, F.cam_fwd.xyz), 0.1);
+    let soft = clamp((wall - far) / r + 0.5, 0.0, 1.0) * smoothstep(0.6, 4.0, far);
+    if soft <= 0.0 { discard; }
     // Billows: eaten away by noise that turns over slowly.
     let q = i.at * 0.11 + i.more.x * vec3<f32>(7.0, 3.0, 5.0) + vec3<f32>(0.0, -0.035, 0.02) * i.more.w;
     let big = textureSampleLevel(cells_tex, repeat_samp, q, 0.0).a;
@@ -51,11 +57,6 @@ fn fs_puff(i: PuffOut) -> @location(0) vec4<f32> {
     // The noise shapes the edge: no two clouds, and none of them round.
     let torn = (big - 0.5) * 2.2 + (small - 0.5) * 0.9 + body * 1.25 - 0.45;
     let thick = smoothstep(0.0, 1.0, torn) * smoothstep(0.0, 0.35, body);
-    // It ends softly on the stone behind it, and never slaps the visitor in the face.
-    let full = vec2<i32>(textureDimensions(depth_tex));
-    let z = textureLoad(depth_tex, min(vec2<i32>(i.clip.xy) * 2, full - 1), 0);
-    let wall = 0.05 / max(z, 0.0004) / max(dot(dir, F.cam_fwd.xyz), 0.1);
-    let soft = clamp((wall - far) / r + 0.5, 0.0, 1.0) * smoothstep(0.6, 4.0, far);
     let dens = thick * soft * i.more.y;
     if dens < 0.002 { discard; }
     var light = toward(around_at(i.at), dir, 1.0) * in_grid(i.at) * 0.75 + S.world_light.rgb * 0.10;

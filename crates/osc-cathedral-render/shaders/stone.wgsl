@@ -73,7 +73,8 @@ fn fs_dissolve(i: DepthOut) -> @builtin(sample_mask) u32 {
     let px = max(distance(i.rest, F.eye.xyz), 0.2) * F.cam_up.w * 2.0 * F.size.w;
     let skeleton = F.skin2.z;
     // Derivatives need every pixel to get here.
-    let a = to_edge(dissolve_at(i.rest), skeleton, px);
+    var a = 1e3;
+    if skeleton > 0.0 { a = to_edge(dissolve_at(i.rest), skeleton, px); }
     let b = to_edge(crumble_at(i.rest, i.zone, i.worn.y), i.worn.x, px);
     var d = 1e3;
     if skeleton > 0.0 && i.zone != ZONE_FLOOR { d = a; }
@@ -102,7 +103,8 @@ fn key_lights(p: vec3<f32>, n: vec3<f32>, flat_n: vec3<f32>, v: vec3<f32>, gloss
         let c = dot(-l, F.key_dir[k].xyz);
         let edge = F.key_pos[k].w;
         let spot = smoothstep(edge, mix(edge, 1.0, 0.45), c);
-        if spot <= 0.0 { continue; }
+        // From behind it counts for nothing (below): spare the shadow.
+        if spot <= 0.0 || dot(flat_n, l) <= 0.0 { continue; }
         let s = look_shadow(k, p, flat_n, l);
         if s <= 0.0 { continue; }
         let x = d * 0.1;

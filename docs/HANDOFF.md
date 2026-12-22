@@ -16,6 +16,7 @@ Updated 2026-12-22: v0.6.0 (the Cathedral's new look) is released from the Phase
   picture), released as v0.6.0; the user says it's looking good: see "The new look" in PHASE16.md.
 - **Open (Phase 16):** the new look runs at about 65-110 fps on their PC, depending on the scene; the target was above 90,
   so the heaviest scenes need speeding up. Get F3 numbers by scene and look.
+  A first speed-up without any change to the picture is on the branch, not released (PHASE16.md). The user wants no loss of quality.
 - **Licence:** GPL-3.0 (the user's choice). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
 - **Version:** root `Cargo.toml` is at 0.6.0. Bump it for the next release.

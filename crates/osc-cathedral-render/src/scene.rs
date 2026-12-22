@@ -36,6 +36,8 @@ struct Draw {
 #[derive(Debug, Clone, Default)]
 pub struct DrawList {
     draws: Vec<Draw>,
+    /// The same stones for depth alone: whole ones, and crumbled ones, which need the test for holes.
+    depth: [Vec<Draw>; 2],
 }
 
 /// Index ranges: opaque first, then glass.
@@ -211,10 +213,10 @@ impl Scene {
             bytemuck::bytes_of(&SceneUniform::default()),
             wgpu::BufferUsages::UNIFORM,
         );
-        // Main, lines, mirror and two shadow views.
+        // Main, lines, ghost, mirror and two shadow views, each perhaps with a copy sorted for depth.
         let instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("visible stones"),
-            size: (model.pieces.len().max(1) * 4 * 6) as u64,
+            size: (model.pieces.len().max(1) * 4 * 12) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -419,13 +421,33 @@ impl Scene {
             self.list.append(&mut far);
             let end = self.list.len() as u32;
             for (lod, instances) in [(false, first..mid), (true, mid..end)] {
-                if !instances.is_empty() {
-                    out.draws.push(Draw {
-                        module,
-                        lod,
-                        instances,
-                    });
+                if instances.is_empty() {
+                    continue;
                 }
+                let draw = |instances| Draw {
+                    module,
+                    lod,
+                    instances,
+                };
+                // Where stones touch, the last one drawn shows: the picture keeps their order, so the
+                // sorted ones are a copy.
+                let stones = instances.start as usize..instances.end as usize;
+                let worn = |i: &u32| self.poses[*i as usize].worn > 0.0;
+                let holes = self.list[stones.clone()].iter().filter(|i| worn(i)).count();
+                if holes == 0 {
+                    out.depth[0].push(draw(instances.clone()));
+                } else if holes == stones.len() {
+                    out.depth[1].push(draw(instances.clone()));
+                } else {
+                    let start = self.list.len();
+                    self.list.extend_from_within(stones);
+                    self.list[start..].sort_by_key(worn);
+                    let end = self.list.len();
+                    let split = (end - holes) as u32;
+                    out.depth[0].push(draw(start as u32..split));
+                    out.depth[1].push(draw(split..end as u32));
+                }
+                out.draws.push(draw(instances));
             }
         }
         out
@@ -447,7 +469,25 @@ impl Scene {
 
     /// Draw a list's stone, or its glass.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, list: &DrawList, glass: bool) {
-        for d in &list.draws {
+        self.draw_all(pass, &list.draws, glass);
+    }
+
+    /// Draw a list's depth: whole stones with the `whole` pipeline, crumbled ones with `holes`.
+    pub fn draw_depth(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        list: &DrawList,
+        whole: &wgpu::RenderPipeline,
+        holes: &wgpu::RenderPipeline,
+    ) {
+        for (pipeline, draws) in [whole, holes].into_iter().zip(&list.depth) {
+            pass.set_pipeline(pipeline);
+            self.draw_all(pass, draws, false);
+        }
+    }
+
+    fn draw_all(&self, pass: &mut wgpu::RenderPass<'_>, draws: &[Draw], glass: bool) {
+        for d in draws {
             let part = &self.parts[d.module];
             let mesh = if d.lod { &part.lod } else { &part.full };
             let range = if glass { &mesh.glass } else { &mesh.solid };

@@ -91,6 +91,7 @@ impl Bounce {
         };
         let surfels = init("surfels", bytemuck::cast_slice(&voxels.surfels));
         let probes = init("probes", bytemuck::cast_slice(&voxels.probes));
+        let filled = init("filled voxels", bytemuck::cast_slice(&voxels.filled()));
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("bounce"),
             size: size_of::<Uniform>() as u64,
@@ -167,6 +168,7 @@ impl Bounce {
                 volume_entry(7, cs),
                 volume_entry(8, cs),
                 volume_entry(10, cs),
+                entry(14, read()),
                 entry(11, write()),
                 entry(12, write()),
                 entry(13, write()),
@@ -218,6 +220,10 @@ impl Bounce {
                     view(7, &old[1]),
                     view(8, &old[2]),
                     view(10, &lit),
+                    wgpu::BindGroupEntry {
+                        binding: 14,
+                        resource: filled.as_entire_binding(),
+                    },
                     view(11, &new[0]),
                     view(12, &new[1]),
                     view(13, &new[2]),

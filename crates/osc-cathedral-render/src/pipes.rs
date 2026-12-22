@@ -22,6 +22,8 @@ pub struct PassPipes {
     pub pre: wgpu::RenderPipeline,
     /// Depth only, dissolving stone.
     pub pre_dissolve: wgpu::RenderPipeline,
+    /// Whole stones seen beside and through holes: no test, but both sides.
+    pub pre_open: wgpu::RenderPipeline,
     /// Shading after a prepass (depth `Equal`).
     pub stone: wgpu::RenderPipeline,
     /// The same where there are holes: the broken inside shows.
@@ -299,6 +301,13 @@ impl Builder {
         };
         PassPipes {
             pre: self.make(device, &pre("prepass", "fs_none")),
+            pre_open: self.make(
+                device,
+                &Spec {
+                    cull: false,
+                    ..pre("prepass open", "fs_none")
+                },
+            ),
             pre_dissolve: self.make(
                 device,
                 &Spec {

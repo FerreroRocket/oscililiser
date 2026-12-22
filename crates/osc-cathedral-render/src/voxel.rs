@@ -263,6 +263,20 @@ fn probes(solid: &[bool]) -> Vec<[f32; 4]> {
     out
 }
 
+impl Voxels {
+    /// A bit for every voxel that has stone at rest, 4 × 4 × 2 of them to a word (`filled` in gi.wgsl).
+    pub fn filled(&self) -> Vec<u32> {
+        let [w, h, d] = [DIM[0].div_ceil(4), DIM[1].div_ceil(4), DIM[2].div_ceil(2)];
+        let mut words = vec![0; (w * h * d) as usize];
+        for s in &self.surfels {
+            let [x, y, z] = [s.ids[0] & 1023, (s.ids[0] >> 10) & 1023, s.ids[0] >> 20];
+            let word = (x >> 2) + w * ((y >> 2) + h * (z >> 1));
+            words[word as usize] |= 1 << ((x & 3) + 4 * (y & 3) + 16 * (z & 1));
+        }
+        words
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,6 +294,17 @@ mod tests {
             let i = s.ids[0];
             solid[index([i & 1023, i >> 10 & 1023, i >> 20])] = true;
             assert!(s.pos.iter().chain(&s.normal).all(|x| x.is_finite()));
+        }
+        // The bits say the same, looked up as in gi.wgsl.
+        let bits = v.filled();
+        for z in 0..DIM[2] {
+            for y in 0..DIM[1] {
+                for x in 0..DIM[0] {
+                    let word = bits[((x >> 2) + 22 * ((y >> 2) + 17 * (z >> 1))) as usize];
+                    let bit = word >> ((x & 3) + 4 * (y & 3) + 16 * (z & 1)) & 1;
+                    assert_eq!(bit == 1, solid[index([x, y, z])]);
+                }
+            }
         }
         // From the middle of the nave, straight up and down, there is stone.
         for up in [1.0, -1.0] {

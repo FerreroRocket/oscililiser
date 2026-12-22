@@ -24,6 +24,7 @@ struct Gi {
 @group(2) @binding(8) var sh_b: texture_3d<f32>;
 @group(2) @binding(9) var sh_samp: sampler;
 @group(2) @binding(10) var lit_tex: texture_3d<f32>; // rgb, 1 = stone
+@group(2) @binding(14) var<storage, read> filled: array<u32>; // a bit per voxel that has stone at rest (voxel.rs)
 @group(2) @binding(11) var out_r: texture_storage_3d<rgba16float, write>;
 @group(2) @binding(12) var out_g: texture_storage_3d<rgba16float, write>;
 @group(2) @binding(13) var out_b: texture_storage_3d<rgba16float, write>;
@@ -113,12 +114,22 @@ fn look(from_: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     let away = select(vec3<f32>(-1.0), vec3<f32>(1.0), dir >= vec3<f32>(0.0));
     let inv = 1.0 / max(abs(dir), vec3<f32>(1e-5));
     var next = select(o - cell, cell + 1.0 - o, dir >= vec3<f32>(0.0)) * inv;
+    var word = 0xffffffffu;
+    var bits = 0u;
     for (var i = 0; i < 90; i++) {
         let m = min(next.x, min(next.y, next.z));
         let pick = vec3<f32>(next <= vec3<f32>(m));
         cell += away * pick;
         next += inv * pick;
         if any(cell < vec3<f32>(0.0)) || any(cell >= GI_DIM) { break; }
+        // Most of the way is air: ask the light only where there can be stone.
+        let c = vec3<u32>(cell);
+        let w = (c.x >> 2u) + 22u * ((c.y >> 2u) + 17u * (c.z >> 1u));
+        if w != word {
+            word = w;
+            bits = filled[w];
+        }
+        if ((bits >> ((c.x & 3u) + 4u * (c.y & 3u) + 16u * (c.z & 1u))) & 1u) == 0u { continue; }
         let hit = textureLoad(lit_tex, vec3<i32>(cell), 0);
         if hit.a > 0.5 { return hit.rgb; }
     }
