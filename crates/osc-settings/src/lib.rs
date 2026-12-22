@@ -640,6 +640,23 @@ pub trait Host {
     fn status(&mut self) -> HostStatus;
     /// Audio device names: (outputs, inputs), for the device pickers.
     fn devices(&mut self) -> (Vec<String>, Vec<String>);
+
+    // Phase 16: the Cathedral, the panel's second app (`osc-app --cathedral`), handled like the
+    // visualiser. The two don't run together: starting one stops the other.
+
+    /// Start the Cathedral (no-op if running).
+    fn start_cathedral(&mut self) {}
+    /// Stop it.
+    fn stop_cathedral(&mut self) {}
+    /// Stop and start it.
+    fn restart_cathedral(&mut self) {
+        self.stop_cathedral();
+        self.start_cathedral();
+    }
+    /// The Cathedral's status (cheap; called every panel frame).
+    fn cathedral_status(&mut self) -> HostStatus {
+        HostStatus::default()
+    }
 }
 
 #[cfg(test)]

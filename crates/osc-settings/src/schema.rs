@@ -37,6 +37,8 @@ pub fn needs_restart(path: &str) -> bool {
         // Renderer pipelines are built with these.
         "render.bloom_levels",
         "render.hot_reload_shaders",
+        // The Cathedral's window is created once (F11 toggles it while running).
+        "cathedral.fullscreen",
     ];
     if EXACT.contains(&path) || path.starts_with("hotkeys.") {
         return true;
