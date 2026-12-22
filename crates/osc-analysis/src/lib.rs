@@ -12,6 +12,7 @@
 //! [`fixtures`] generates the synthetic test signals of PLAN §2.5 together with their exact expected outputs.
 
 mod character;
+mod drops;
 mod envelope;
 pub mod fixtures;
 mod impact;
@@ -129,6 +130,8 @@ pub struct Analyzer {
     silence_hold_s: f64,
     /// Phase 10E: impacts (`SubReturn`) on relative low-end contrast.
     impact: impact::ImpactDetector,
+    /// Phase 15A: drops and hits from the raw low end.
+    drops: drops::DropDetector,
     /// Phase 10E: a `Resume` after at least this much silence restarts the adaptive state. Seconds.
     song_change_silence_s: f64,
     /// When the current silence began (stream time), while silent.
@@ -284,6 +287,11 @@ impl Analyzer {
             quiet_since: None,
             impact: impact::ImpactDetector::new(
                 &a.impact,
+                hop_s,
+                fft_size as f64 / f64::from(sample_rate),
+            ),
+            drops: drops::DropDetector::new(
+                &a.impact.drops,
                 hop_s,
                 fft_size as f64 / f64::from(sample_rate),
             ),
@@ -451,13 +459,11 @@ impl Analyzer {
             &mut self.phase8_events,
         );
         let bar_s = (r.tempo_bpm > 0.0).then(|| 240.0 / f64::from(r.tempo_bpm));
-        self.impact.update(
-            time,
-            &spec.band_db.map(|x| x - gain_db),
-            silent,
-            bar_s,
-            &mut self.phase8_events,
-        );
+        self.impact
+            .update(time, &spec.band_db, silent, bar_s, &mut self.phase8_events);
+        let slam = self
+            .drops
+            .update(time, &spec.band_db, spec.centroid_hz, silent, bar_s);
         if !silent {
             self.motif.update(
                 time,
@@ -531,6 +537,13 @@ impl Analyzer {
 
         // ---- character and sections (Phase 4)
         let mut structural = Vec::new();
+        if self.drops.enabled() {
+            self.character.set_low_out(self.drops.low_out());
+        }
+        if let Some(x) = slam {
+            self.character
+                .slam(x.time, x.drop, x.strength, &mut structural);
+        }
         let c = self.character.update(
             &character::HopInput {
                 time,
@@ -583,6 +596,7 @@ impl Analyzer {
         self.character
             .restart(&self.character_cfg, &self.sections_cfg, t, silence_from);
         self.impact.reset();
+        self.drops.reset();
         self.gain_hold_until = t + GAIN_HOLD_S;
     }
 

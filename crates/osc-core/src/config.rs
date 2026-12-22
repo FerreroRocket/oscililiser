@@ -216,6 +216,8 @@ pub struct ImpactConfig {
     /// A `Resume` after at least this much silence is treated as a new song: the adaptive normalisers,
     /// the section state and the impact history start afresh. Seconds (0 = never).
     pub song_change_silence_s: f32,
+    /// Phase 15A: drops and hits from the raw low end.
+    pub drops: DropConfig,
 }
 
 impl Default for ImpactConfig {
@@ -232,6 +234,75 @@ impl Default for ImpactConfig {
             extreme_db: 15.0,
             min_gap_bars: 2.0,
             song_change_silence_s: 1.5,
+            drops: DropConfig::default(),
+        }
+    }
+}
+
+/// `[analysis.impact.drops]` (Phase 15A): the low end slamming back in, on raw relative levels, so that drops
+/// are found in dense mixes whose loudness never moves.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct DropConfig {
+    /// Detect drops and hits from the raw low end at all (off: only a long sub absence makes a drop).
+    pub enabled: bool,
+    /// Span over which the usual loud end (90th percentile) of the low end and of the top is taken. Seconds.
+    pub window_s: f32,
+    /// A hit must reach the usual loud end of the low end minus this. dB.
+    pub full_level_db: f32,
+    /// Bars of music needed before anything counts as a drop (a groove's first entrance is not one).
+    pub history_bars: f32,
+    /// Least distance between two drops. Bars.
+    pub min_gap_bars: f32,
+    /// Cut: the low end is averaged over this long before the hit. Milliseconds.
+    pub void_ms: f32,
+    /// Cut: that average must be this far below the hit. dB.
+    pub void_db: f32,
+    /// Cut: the low end must have been gone this long. Beats.
+    pub min_void_beats: f32,
+    /// Cut: the top (mid and up) stayed within this of its usual loud end over the last bar. dB.
+    pub rest_db: f32,
+    /// Evidence needed for a cut to be a drop: octaves of centroid rise + void / `void_scale_db` + contrast / `contrast_scale_db`.
+    pub min_score: f32,
+    /// Void depth worth one point of evidence. dB.
+    pub void_scale_db: f32,
+    /// Hit over the last 2 bars worth one point of evidence. dB.
+    pub contrast_scale_db: f32,
+    /// Lift: the stretch of thin low end before the hit. Bars.
+    pub lift_bars: f32,
+    /// Lift: share of that stretch in which the low end was well below the hit. 0..1.
+    pub lift_absent: f32,
+    /// Lift: the hit over the loud end of that stretch. dB.
+    pub lift_db: f32,
+    /// A cut that isn't a drop is reported as `SubReturn` unless the last 4 bars had one deeper by this. dB.
+    pub unusual_db: f32,
+    /// Least distance between such hits (and after a drop). Bars.
+    pub hit_gap_bars: f32,
+    /// Sections: the low end counts as gone while this far below its usual loud end. dB.
+    pub out_db: f32,
+}
+
+impl Default for DropConfig {
+    fn default() -> Self {
+        DropConfig {
+            enabled: true,
+            window_s: 30.0,
+            full_level_db: 5.0,
+            history_bars: 20.0,
+            min_gap_bars: 8.0,
+            void_ms: 500.0,
+            void_db: 18.0,
+            min_void_beats: 1.5,
+            rest_db: 7.5,
+            min_score: 1.9,
+            void_scale_db: 40.0,
+            contrast_scale_db: 20.0,
+            lift_bars: 8.0,
+            lift_absent: 0.78,
+            lift_db: 7.0,
+            unusual_db: 3.0,
+            hit_gap_bars: 4.0,
+            out_db: 12.0,
         }
     }
 }
@@ -1776,6 +1847,35 @@ impl Config {
         if a.tempo.update_every_s <= 0.0 || a.tempo.octave_hold_updates == 0 {
             errs.push("analysis.tempo: need update_every_s > 0 and octave_hold_updates ≥ 1".into());
         }
+        let dr = &a.impact.drops;
+        if !(5.0..=120.0).contains(&dr.window_s)
+            || !(100.0..=2000.0).contains(&dr.void_ms)
+            || !(1.0..=16.0).contains(&dr.lift_bars)
+            || !(0.0..=1.0).contains(&dr.lift_absent)
+            || [
+                dr.void_scale_db,
+                dr.contrast_scale_db,
+                dr.void_db,
+                dr.out_db,
+                dr.min_gap_bars,
+            ]
+            .iter()
+            .any(|x| x.is_nan() || *x <= 0.0)
+            || [
+                dr.full_level_db,
+                dr.history_bars,
+                dr.min_void_beats,
+                dr.rest_db,
+                dr.min_score,
+                dr.lift_db,
+                dr.unusual_db,
+                dr.hit_gap_bars,
+            ]
+            .iter()
+            .any(|x| x.is_nan() || *x < 0.0)
+        {
+            errs.push("analysis.impact.drops: need window_s 5..120, void_ms 100..2000, lift_bars 1..16, lift_absent 0..1, positive scales, void_db, out_db and min_gap_bars, and nothing negative".into());
+        }
         let p = &a.patterns;
         if p.learn_bars <= 0.0
             || p.hit_ratio_hi <= p.hit_ratio_lo
@@ -2277,6 +2377,14 @@ mod tests {
     fn unknown_keys_are_rejected() {
         let bad = DEFAULT_TOML.replace("hop_size = 256", "hop_size = 256\nhop_szie = 128");
         assert!(toml::from_str::<Config>(&bad).is_err());
+    }
+
+    #[test]
+    fn validate_catches_bad_drop_settings() {
+        let mut c: Config = toml::from_str(DEFAULT_TOML).unwrap();
+        assert_eq!(c.analysis.impact.drops, DropConfig::default());
+        c.analysis.impact.drops.void_scale_db = 0.0;
+        assert!(c.validate().unwrap_err().contains("analysis.impact.drops"));
     }
 
     #[test]

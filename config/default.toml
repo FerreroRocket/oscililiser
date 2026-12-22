@@ -289,6 +289,26 @@ extreme_db = 15.0              # strength 1 and no rate limit from here
 min_gap_bars = 2.0             # at most one impact per 2 bars unless extreme
 song_change_silence_s = 1.5    # Resume after this much silence = new song: normalisers + sections restart
 
+[analysis.impact.drops]        # Phase 15A: drops and hits from the raw low end, also in dense, loud mixes (docs/history/PHASE15.md)
+enabled = true
+window_s = 30.0                # the "usual" loud end of the low end and of the top is taken over this long
+full_level_db = 5.0            # a hit must come within this of the low end's usual loud end
+history_bars = 20.0            # no drops before this many bars of a song (its first groove isn't a drop)
+min_gap_bars = 8.0             # at most one drop per 8 bars
+void_ms = 500.0                # cut and slam: the low end over this long before the hit…
+void_db = 18.0                 # …is at least this far below it…
+min_void_beats = 1.5           # …and stayed away this long (an ordinary one-beat gap doesn't count)…
+rest_db = 7.5                  # …while the top (mid and up) stayed within this of its usual loud end
+min_score = 1.9                # such a cut is a drop when octaves of centroid rise + void / void_scale_db + contrast / contrast_scale_db reach this
+void_scale_db = 40.0           # a void this deep counts as much as one octave of brightening
+contrast_scale_db = 20.0       # so does a hit this far over the last 2 bars
+lift_bars = 8.0                # lift: the low end was thin for most of this many bars…
+lift_absent = 0.78             # …(this share of them)…
+lift_db = 7.0                  # …and the hit tops its loud end by this
+unusual_db = 3.0               # a cut that isn't a drop is a hit (SubReturn) unless the last 4 bars had one deeper by this
+hit_gap_bars = 4.0             # at most one such hit per 4 bars
+out_db = 12.0                  # sections: the low end counts as gone while this far below its usual loud end
+
 [director]
 palette = "phosphor_green"     # phosphor_green | amber | prodigy | mono_white
 mood_crossfade_s = 1.5

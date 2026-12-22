@@ -231,6 +231,9 @@ enum Cmd {
         /// Audio folder.
         #[arg(long, default_value = "testdata/tracks")]
         tracks: PathBuf,
+        /// Only tracks whose file name contains this.
+        #[arg(long)]
+        only: Option<String>,
     },
 }
 
@@ -403,9 +406,10 @@ fn main() -> Result<()> {
         Cmd::EvalCharacter {
             annotations,
             tracks,
+            only,
         } => {
             let config = load_config(cli.config.as_deref())?;
-            eval_character::eval_character(&config, &annotations, &tracks)
+            eval_character::eval_character(&config, &annotations, &tracks, only.as_deref())
         }
         Cmd::Analyze {
             wav,

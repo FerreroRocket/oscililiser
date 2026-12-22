@@ -20,6 +20,48 @@ Baseline: 0 of 4 drops. The section machine enters `Drop` at 10.95 s and stays t
 - What *is* there at every drop: the low end (sub + bass) collapses for 0.2–1 s while the top stays loud, then
   returns at full level with a kick. Often a high centroid (riser, fill, vocal) leads into it.
 
+## 15A results
+New module `osc-analysis/src/drops.rs`, tunables in `[analysis.impact.drops]`. It works on raw band levels:
+- **Cut and slam**: the low end is ≥ 18 dB down over the last 500 ms and gone for ≥ 1.5 beats while the top stays
+  loud, then returns at full level. It is a drop if centroid rise, depth of the cut and contrast add up; otherwise
+  a hit (`SubReturn` only, for the blinders).
+- **Lift**: the low end was thin for most of the last 8 bars and the hit tops all of them by 7 dB.
+- No drops in the first 20 bars of a song, and at most one per 8 bars. Every drop also sends `SubReturn`.
+- Reported about 65 ms after the hit (60 ms window plus the FFT edge).
+
+The section machine now treats the low end as gone when its raw level is 12 dB under its usual loud end, so `Drop`
+ends in dense mixes, and a new drop can restart it. A sub return alone starts a groove, not a drop, except after a
+silence. Also fixed: the impact detector subtracted an onset gain that the band levels never contained.
+
+`DropStart` within ±1.5 s of the label (`osc-lab eval-character`), and shown flashes within ±80 ms
+(`osc-lab impact`, fresh run):
+
+| Track | tp/fp/fn before | after | impact hits before | after | false flashes before | after |
+|---|---|---|---|---|---|---|
+| Selecta | 0/1/4 | 4/0/0 | 0/4 | 3/4 | 8 | 12 |
+| Disconnect | 0/1/3 | 2/1/1 | 0/3 | 1/3 | 4 | 7 |
+| Liqour & Cigarettes | 0/1/4 | 2/1/2 | 5/9 | 5/9 | 6 | 8 |
+| Halcyon | 0/0/0 | 0/0/0 | 0/0 | 0/0 | 0 | 0 |
+| Breathe | 2/0/0 | 2/0/0 | 1/2 | 1/2 | 5 | 5 |
+| Omen | 0/0/2 | 0/2/2 | 0/2 | 0/2 | 0 | 2 |
+| Out of Space | 1/5/3 | 4/0/0 | 1/5 | 2/5 | 20 | 19 |
+| Thunder | 2/1/1 | 3/1/0 | 0/3 | 0/3 | 14 | 16 |
+| **all** | 5/9/17 | 17/5/5 | 7/28 | 12/28 | 57 | 69 |
+
+- Precision 36 % → 77 %, recall 23 % → 77 %.
+- Selecta: 54.12, 75.67, 140.39 and 161.98 s (label 162.10). 59.51 and 97.26 s send `SubReturn`.
+- The net 12 extra false flashes are +10 downbeat and +1 kick flashes that the Director adds in the bars after any
+  drop (they count as false once more than 2 s from a label), +2 impacts and −1 `drop_start`.
+- False drops: Disconnect 82.6, Liqour 120.9 and Thunder 36.0 are full bass returning after a breakdown, which looks
+  the same as Breathe's drops. Omen 55.1 and 130.5 sit at the start of labelled build-ups.
+- Missed: Omen 58.63 and 133.98 (snare roll into a drop no louder than before, the bass gone for under a beat);
+  Liqour 88.18 and 165.03 (gaps of about a beat, like that track's groove); Disconnect 106.95 (little brightening).
+- Out of Space 279.2 counts for the drop at 280.70 only because of the ±1.5 s window: it is the bass hit before it.
+- Sensitivity: 13 thresholds, each ±20 % (tp/fp/fn over all tracks): never below 14/6/8, and Selecta keeps at least
+  3 of 4. Most sensitive: `lift_bars` (14/6/8 both ways), `lift_absent` +20 % (14/3/8), `lift_db` +20 % (15/6/7),
+  `min_score` (−20 % 18/8/4, +20 % 15/5/7). The other nine stay within 16–18 tp and 4–7 fp.
+- The thresholds were chosen on these eight tracks; there is no held-out track.
+
 ## 15B: quick blinder runs without breaking rule 6
 The limiter allows 3 flashes a second, and blinders get at most 2. That is why they look underused.
 Raising the limit is not an option. A **chase** is: the light moves from lamp to lamp on each beat subdivision,
