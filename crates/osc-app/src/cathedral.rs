@@ -446,9 +446,9 @@ impl App {
     fn debug_line(&mut self) {
         let s = self.feed.state();
         let p = self.walker.eye();
-        let tier = self.gpu.as_ref().map_or("?", |g| g.adapter.name.as_str());
+        let gpu = self.gpu.as_ref().map_or("?", |g| g.adapter.name.as_str());
         outln!(
-            "t {:.1}s  {:.1} BPM (conf {:.2})  section {}  world {:?}  {:?} at {:.1},{:.1},{:.1}  on {tier}",
+            "t {:.1}s  {:.1} BPM (conf {:.2})  section {}  world {:?}  {:?} at {:.1},{:.1},{:.1}  on {gpu}",
             s.time,
             s.tempo_bpm,
             s.tempo_conf,
