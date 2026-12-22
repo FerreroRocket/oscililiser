@@ -121,8 +121,8 @@ const ITEMS: &[Item] = &{
         item(
             3,
             "grass",
-            Free(75),
-            [110 * 110, 150 * 150, 190 * 190],
+            Free(60),
+            [110 * 110, 140 * 140, 170 * 170],
             AURORA,
             true,
             Solid,
@@ -130,8 +130,8 @@ const ITEMS: &[Item] = &{
         item(
             3,
             "tufts",
-            Free(45),
-            [110 * 110, 150 * 150, 190 * 190],
+            Free(30),
+            [110 * 110, 140 * 140, 170 * 170],
             AURORA,
             true,
             Solid,
@@ -381,13 +381,18 @@ fn scene_pipeline(
         attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4],
     })];
     let module = &look.modules[it.source];
+    let constants = [("MSAA", f64::from(u8::from(samples > 1)))];
+    let options = wgpu::PipelineCompilationOptions {
+        constants: &constants,
+        ..Default::default()
+    };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(it.name),
         layout: Some(look.layout),
         vertex: wgpu::VertexState {
             module,
             entry_point: Some(&format!("vs_{}", it.name)),
-            compilation_options: Default::default(),
+            compilation_options: options.clone(),
             buffers: if matches!(it.shape, Shape::Free(_)) {
                 &[]
             } else {
@@ -408,12 +413,14 @@ fn scene_pipeline(
         }),
         multisample: wgpu::MultisampleState {
             count: samples,
+            // Big objects come and go sample by sample.
+            alpha_to_coverage_enabled: samples > 1 && it.blend == Blend::Solid,
             ..Default::default()
         },
         fragment: Some(wgpu::FragmentState {
             module,
             entry_point: Some(&format!("fs_{}", it.name)),
-            compilation_options: Default::default(),
+            compilation_options: options.clone(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: HDR,
                 blend: (it.blend == Blend::Glow).then_some(wgpu::BlendState {
@@ -776,6 +783,129 @@ impl World {
             } else {
                 pass.draw_indexed_indirect(&self.args, at);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::{FrameUniform, View};
+    use osc_core::VoiceFrame;
+    use osc_core::cathedral::{CathedralState, World as Kind};
+
+    const SIZE: [u32; 2] = [64, 40];
+
+    /// Draw one frame and give back every colour channel.
+    fn draw(gpu: &(wgpu::Device, wgpu::Queue), world: &mut World, s: &CathedralState) -> Vec<f32> {
+        let (device, queue) = gpu;
+        let layout = FrameLayout::new(device);
+        let bind = layout.bind(device);
+        let view = View::camera(s, 1.6);
+        bind.write(
+            queue,
+            &FrameUniform::pack(s, &VoiceFrame::default(), &view, SIZE),
+        );
+        let texture = |format| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: SIZE[0],
+                    height: SIZE[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            })
+        };
+        let (color, depth) = (texture(HDR), texture(DEPTH));
+        let read = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(SIZE[1]) * 512,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        world.prepare(device, &mut encoder, &bind, SIZE, 0);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &color.create_view(&Default::default()),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth.create_view(&Default::default()),
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            world.draw(&mut pass, &bind, 1);
+        }
+        encoder.copy_texture_to_buffer(
+            color.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &read,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(512),
+                    rows_per_image: None,
+                },
+            },
+            color.size(),
+        );
+        queue.submit([encoder.finish()]);
+        let slice = read.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let data = slice.get_mapped_range().expect("mapped");
+        data.chunks(8)
+            .flat_map(|c| [0, 2, 4].map(|k| u16::from_le_bytes([c[k], c[k + 1]])))
+            .map(|b| {
+                let (e, m) = (i32::from((b >> 10) & 31), f32::from(b & 1023) / 1024.0);
+                match e {
+                    0 => 0.0,
+                    31 => f32::NAN,
+                    _ => (1.0 + m) * 2f32.powi(e - 15),
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_world_draws_light_and_no_nan() {
+        // Without a GPU there is nothing to check.
+        let Ok((device, queue, _)) = crate::offscreen::open() else {
+            return;
+        };
+        let layout = FrameLayout::new(&device);
+        let mut world = World::new(&device, &queue, &layout, &[1, 4]);
+        let gpu = (device, queue);
+        for kind in Kind::ALL {
+            let mut s = CathedralState::default();
+            let w = &mut s.world;
+            (w.kind, w.next, w.level, w.reveal) = (kind, kind, 1.0, 1.0);
+            (w.phase, w.kick, w.snare, w.bass) = (31.0, 0.7, 0.7, 0.5);
+            let px = draw(&gpu, &mut world, &s);
+            assert!(px.iter().all(|v| v.is_finite()), "{kind:?}");
+            let mean = px.iter().sum::<f32>() / px.len() as f32;
+            assert!((0.005..0.6).contains(&mean), "{kind:?}: mean {mean}");
+            s.world.level = 0.0;
+            let px = draw(&gpu, &mut world, &s);
+            assert!(px.iter().all(|&v| v == 0.0), "{kind:?} at level 0");
         }
     }
 }

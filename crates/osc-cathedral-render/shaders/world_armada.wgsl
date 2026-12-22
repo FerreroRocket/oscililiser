@@ -206,7 +206,8 @@ fn vs_ships(@location(0) p: vec4<f32>, @location(1) n: vec4<f32>, @location(2) d
 @fragment
 fn fs_ships(v: ShipV) -> @location(0) vec4<f32> {
     let big = v.id.y > 0.5;
-    if under(v.p) || missing(v.rest.xyz, solid(ARMADA), select(0.5, 14.0, big)) {
+    let cover = there(v.rest.xyz, v.pos.xy, solid(ARMADA), select(0.5, 14.0, big));
+    if under(v.p) || cover < 0.1 {
         discard;
     }
     let n = normalize(v.n);
@@ -258,7 +259,7 @@ fn fs_ships(v: ShipV) -> @location(0) vec4<f32> {
     }
     let k = 1.0 - exp(-l / 5200.0);
     c = mix(c, dawn(normalize(vec3<f32>(-view.x, max(-view.y, 0.0) + 0.02, -view.z))) * 0.9, k);
-    return vec4<f32>(c * shown(ARMADA), 1.0);
+    return vec4<f32>(c * F.world.w, cover);
 }
 
 // --- engine trails, beams ---
@@ -320,7 +321,7 @@ fn vs_lances(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> 
     let cyan = tint(vec3<f32>(0.08, 0.75, 1.0), F.colors[0].rgb, 0.25);
     let c = mix(select(green, cyan, g.z > 0.55), vec3<f32>(1.0), 0.15);
     let far = exp(-length(p0 - F.eye.xyz) / 5000.0);
-    return RayV(bm.pos, bm.q, c * pow(snare, 1.3) * max(bm.gain, 0.4) * far * 5.0 * solid(ARMADA) * F.world.w, p0);
+    return RayV(bm.pos, bm.q, c * pow(snare, 1.3) * max(bm.gain, 0.4) * far * 2.8 * solid(ARMADA) * F.world.w, p0);
 }
 @fragment
 fn fs_lances(v: RayV) -> @location(0) vec4<f32> {

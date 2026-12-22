@@ -311,11 +311,12 @@ fn into_fog(c: vec3<f32>, p: vec3<f32>, px: vec2<f32>) -> vec3<f32> {
     let l = length(d);
     let low = 1.0 + 1.6 * smoothstep(-60.0, -600.0, p.y) + 0.5 * smoothstep(150.0, 700.0, p.y);
     let k = 1.0 - exp(-pow(l / 700.0, 1.5) * low);
-    return mix(c, mix(fog(d / l) * 0.95 * shown(CITY), sky_at(px).rgb, smoothstep(0.35, 0.95, k)), k);
+    return mix(c, mix(fog(d / l) * 0.95 * F.world.w, sky_at(px).rgb, smoothstep(0.35, 0.95, k)), k);
 }
 @fragment
 fn fs_city(v: CityV) -> @location(0) vec4<f32> {
-    if under(v.p) || missing(v.p, solid(CITY), 6.0) {
+    let cover = there(v.p, v.pos.xy, solid(CITY), 6.0);
+    if under(v.p) || cover < 0.1 {
         discard;
     }
     let kind = v.info.x;
@@ -390,7 +391,7 @@ fn fs_city(v: CityV) -> @location(0) vec4<f32> {
     if kind == 5.0 {
         c += vec3<f32>(1.0, 0.10, 0.06) * smoothstep(0.92, 0.97, abs(v.uv.y) / v.info.w) * (0.4 + 2.0 * pow(0.5001 + 0.5 * sin(ph * 2.0 + id), 8.0));
     }
-    return vec4<f32>(into_fog(c * shown(CITY), v.p, v.pos.xy), 1.0);
+    return vec4<f32>(into_fog(c * F.world.w, v.p, v.pos.xy), cover);
 }
 fn line_px(x: f32, w: f32, px: f32) -> f32 {
     let s = max(w, px * 0.75);

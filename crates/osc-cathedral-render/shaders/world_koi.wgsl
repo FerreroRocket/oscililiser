@@ -246,7 +246,8 @@ fn shade(l: Lit, p: vec3<f32>) -> vec3<f32> {
 }
 
 fn koi_skin(v: Skin) -> vec4<f32> {
-    if under(v.p) || missing(v.rest.xyz, solid(KOI), 1.0) {
+    let cover = there(v.rest.xyz, v.pos.xy, solid(KOI), 1.0);
+    if under(v.p) || cover < 0.1 {
         discard;
     }
     let ph = phase();
@@ -279,14 +280,14 @@ fn koi_skin(v: Skin) -> vec4<f32> {
         let hot = mix(vec3<f32>(1.0, 0.012, 0.05), vec3<f32>(1.0, 0.16, 0.10), smoothstep(0.62, 0.30, r));
         l.glow = hot * iris * rays * (2.0 + 1.6 * bass) + (hot + 0.25) * ring * (2.6 + 2.0 * kick);
         l.glow += neon_a() * line_at(r - 0.97, 0.03, pr) * (0.8 + bass);
-        return vec4<f32>(shade(l, v.p), 1.0);
+        return vec4<f32>(shade(l, v.p), cover);
     }
     if v.rest.w == 2.0 {
         l.n = n;
         l.albedo = vec3<f32>(0.20, 0.18, 0.32);
         l.rough = 1.0;
         l.glow = mix(neon_b(), neon_a(), v.d.x) * (0.15 + 1.5 * v.d.x * v.d.x) * (0.7 + 0.8 * bass);
-        return vec4<f32>(shade(l, v.p), 1.0);
+        return vec4<f32>(shade(l, v.p), cover);
     }
     let gill = v.k; // the edge of its cover, m
     let patch_n = n3(vec3<f32>(a * 0.10 + 0.2, z * 0.011, 0.37));
@@ -432,7 +433,7 @@ fn koi_skin(v: Skin) -> vec4<f32> {
     }
     l.n = n;
     l.glow = glow * 1.15;
-    return vec4<f32>(shade(l, v.p), 1.0);
+    return vec4<f32>(shade(l, v.p), cover);
 }
 fn koi_air(c: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
     let d = p - F.eye.xyz;
@@ -441,15 +442,17 @@ fn koi_air(c: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
 }
 @fragment
 fn fs_koi(v: Skin) -> @location(0) vec4<f32> {
-    return vec4<f32>(koi_air(koi_skin(v).rgb, v.p), 1.0);
+    let c = koi_skin(v);
+    return vec4<f32>(koi_air(c.rgb, v.p), c.a);
 }
 @fragment
 fn fs_koi_far(v: Skin) -> @location(0) vec4<f32> {
-    return vec4<f32>(koi_air(koi_skin(v).rgb, v.p), 1.0);
+    let c = koi_skin(v);
+    return vec4<f32>(koi_air(c.rgb, v.p), c.a);
 }
 
 fn fin_light(v: Skin) -> vec4<f32> {
-    if under(v.p) || missing(v.rest.xyz, solid(KOI), 1.0) {
+    if under(v.p) {
         discard;
     }
     let q = v.d.x;
@@ -477,7 +480,7 @@ fn fin_light(v: Skin) -> vec4<f32> {
     c += skin_c * cover * (0.35 + 1.0 * grazing) + vec3<f32>(1.0, 0.06, 0.13) * back * 0.18 * cover;
     c += hue * smoothstep(0.82, 0.97, t + (torn - 0.5) * 0.22) * edge * 0.28;
     c += hue * (1.0 - sides) * 0.8 * edge;
-    return vec4<f32>(c * edge * F.world.w, cover);
+    return vec4<f32>(c * edge * F.world.w, cover) * solid(KOI);
 }
 @fragment
 fn fs_koi_fins(v: Skin) -> @location(0) vec4<f32> {

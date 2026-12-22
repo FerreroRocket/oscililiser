@@ -267,7 +267,19 @@ fn under(p: vec3<f32>) -> bool {
 fn solid(kind: f32) -> f32 {
     return share(kind) * smoothstep(0.0, 0.6, F.world2.x);
 }
-// True where a gathering object is still missing at p. `grain` in metres.
-fn missing(p: vec3<f32>, amount: f32, grain: f32) -> bool {
-    return amount < 0.999 && n3(p / (grain * 24.0)).g * 0.7 + hash31(floor(p / grain * 3.0)) * 0.3 > amount * 1.05;
+// More than one sample per pixel: alpha of an opaque part = how many of them it covers.
+override MSAA: bool = false;
+// How much of a gathering object is there at p, 0..1: patches fill in, thinly at first. Give it as alpha.
+// 0 = discard.
+fn there(p: vec3<f32>, px: vec2<f32>, amount: f32, grain: f32) -> f32 {
+    if amount > 0.999 {
+        return 1.0;
+    }
+    let late = smoothstep(0.30, 0.70, n3(p / (grain * 60.0)).r);
+    let a = clamp(amount * 1.6 - late * 0.6, 0.0, 1.0);
+    let dots = fract(52.9829189 * fract(dot(floor(px), vec2<f32>(0.06711056, 0.00583715))));
+    if MSAA {
+        return clamp((floor(a * 4.0 + dots) + 0.02) / 4.0, 0.0, 1.0) * step(0.02, a);
+    }
+    return step(dots + 0.01, a);
 }

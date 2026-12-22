@@ -11,7 +11,7 @@ use osc_cathedral::plan;
 use osc_cathedral_render::frame::{self, FrameLayout, FrameUniform, View};
 use osc_cathedral_render::{offscreen, world::World};
 use osc_core::cathedral::{CathedralState, World as Kind};
-use osc_core::{NUM_VOICES, VOICE_WAVE_LEN, VoiceFrame};
+use osc_core::{VOICE_WAVE_LEN, VoiceFrame};
 
 struct Args {
     state: CathedralState,
@@ -101,7 +101,7 @@ fn voices(t: f32) -> VoiceFrame {
         ..VoiceFrame::default()
     };
     let cycles = [2.0, 1.5, 9.0, 60.0, 5.0, 7.0, 3.0f32];
-    for i in 0..NUM_VOICES {
+    for (i, cycle) in cycles.iter().enumerate() {
         let v = &mut f.voices[i];
         v.level = 0.55 + 0.4 * (t * (0.9 + 0.37 * i as f32) + i as f32).sin();
         v.onset = (1.0 - (t * (0.5 + 0.13 * i as f32)).fract() * 3.0).max(0.0);
@@ -109,7 +109,7 @@ fn voices(t: f32) -> VoiceFrame {
         v.brightness = i as f32 / 6.0;
         f.rate[i] = 24_000.0;
         for k in 0..VOICE_WAVE_LEN {
-            let x = k as f32 / VOICE_WAVE_LEN as f32 * std::f32::consts::TAU * cycles[i] + t * 3.0;
+            let x = k as f32 / VOICE_WAVE_LEN as f32 * std::f32::consts::TAU * cycle + t * 3.0;
             let rough = ((k * 7919 + i * 131) % 613) as f32 / 306.0 - 1.0;
             let a = x.sin() * 0.6 + (2.0 * x + 0.8).sin() * 0.25 + (5.0 * x + t).sin() * 0.12;
             let b = (x + 1.1).sin() * 0.6 + (3.0 * x).sin() * 0.2;

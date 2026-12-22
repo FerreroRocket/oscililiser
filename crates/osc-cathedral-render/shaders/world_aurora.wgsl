@@ -152,7 +152,8 @@ fn vs_land(@builtin(vertex_index) v: u32) -> LandV {
 }
 @fragment
 fn fs_land(v: LandV) -> @location(0) vec4<f32> {
-    if missing(v.p, solid(AURORA), 0.5) {
+    let cover = there(v.p, v.pos.xy, solid(AURORA), 0.5);
+    if cover < 0.1 {
         discard;
     }
     let l = distance(v.p, F.eye.xyz);
@@ -174,8 +175,8 @@ fn fs_land(v: LandV) -> @location(0) vec4<f32> {
     let lit = clamp(dot(n, normalize(vec3<f32>(SUN.x, 0.25, SUN.z))) * 1.9 + 0.30, 0.05, 1.8);
     c *= vec3<f32>(1.5, 0.95, 0.60) * lit * (1.0 + 3.0 * back + 1.4 * wind.x);
     c += vec3<f32>(0.0, 0.035, 0.030) * (0.3 + 0.7 * F.world2.w) * (0.5 + b.r);
-    c += tint(vec3<f32>(0.05, 0.9, 0.65), F.colors[1].rgb, 0.4) * w.x * 0.18 * f;
-    return vec4<f32>(air(c, v.p) * shown(AURORA), 1.0);
+    c += tint(vec3<f32>(0.05, 0.9, 0.65), F.colors[1].rgb, 0.4) * w.x * smoothstep(1.0, 0.72, F.world3.y) * 0.12 * f;
+    return vec4<f32>(air(c, v.p) * F.world.w, cover);
 }
 
 // --- grass ---
@@ -200,17 +201,17 @@ fn grass(v: u32, i: u32, side: u32, cell: f32, blades: u32, size: f32) -> GrassV
     let h = seed3(id, b * 6u);
     let k = seed3(id, b * 6u + 3u);
     let xz = (g + 0.5 + (h.xy - 0.5) * 1.5) * cell;
-    let root = vec3<f32>(xz.x, land(xz), xz.y);
-    let away = root - F.eye.xyz;
-    let l = length(away);
+    let rough_away = vec3<f32>(xz.x, GROUND, xz.y) - F.eye.xyz;
     // Behind, inside the church, or past the edge of the patch.
-    if footprint(xz) || dot(away, F.cam_fwd.xyz) < -3.0 || max(abs(xz.x - F.eye.x), abs(xz.y - F.eye.z)) > cell * f32(side) * 0.5 {
+    if footprint(xz) || dot(rough_away, F.cam_fwd.xyz) < -3.0 || max(abs(xz.x - F.eye.x), abs(xz.y - F.eye.z)) > cell * f32(side) * 0.5 {
         return o;
     }
-    let c0 = clip(root);
+    let c0 = clip(F.eye.xyz + rough_away);
     if abs(c0.x) > c0.w * 1.15 + 3.0 {
         return o;
     }
+    let root = vec3<f32>(xz.x, land(xz), xz.y);
+    let away = root - F.eye.xyz;
     let patch_n = n3(vec3<f32>(xz / 38.0, 0.55));
     let flower = select(0.0, 1.0, h.z < (0.03 + 0.20 * smoothstep(0.55, 0.72, patch_n.g + patch_n.r * 0.2)) * select(0.35, 1.0, cell < 1.0) && b == 0u);
     var height = size * (0.40 + 0.95 * k.x) * (0.35 + 1.25 * patch_n.r) * select(1.0, 1.25, flower > 0.5);
@@ -230,6 +231,7 @@ fn grass(v: u32, i: u32, side: u32, cell: f32, blades: u32, size: f32) -> GrassV
     // Bent by wind, swells and fronts.
     let wind = gust(xz);
     let w = dance(xz);
+    let shine = w.x * smoothstep(1.0, 0.72, F.world3.y);
     let flutter = sin(phase() * (2.6 + 2.0 * k.y) + k.z * TAU) * (0.05 + 0.10 * F.world3.x);
     let out = normalize(xz - CHURCH.xz + vec2<f32>(0.01));
     let lean = (h.xy - 0.5) * 0.7 + vec2<f32>(0.75, 0.40) * (0.28 + 1.3 * wind.x) + out * (1.35 * w.x + 0.30 * (w.y - 0.4)) + flutter;
@@ -251,24 +253,25 @@ fn grass(v: u32, i: u32, side: u32, cell: f32, blades: u32, size: f32) -> GrassV
     c = mix(c, vec3<f32>(0.30, 0.040, 0.030), smoothstep(0.52, 0.66, patch_n.b) * 0.8 * k.y);
     let bloom = mix(vec3<f32>(1.0, 0.22, 0.30), select(vec3<f32>(1.0, 0.75, 0.35), tint(vec3<f32>(0.2, 0.7, 1.0), F.colors[0].rgb, 0.5), k.y > 0.6), step(0.35, k.y));
     o.c = vec4<f32>(select(c, bloom * 0.35, flower > 0.5 && row > 1.0), flower);
-    o.glow = tint(vec3<f32>(0.05, 1.0, 0.70), F.colors[1].rgb, 0.45) * (1.7 * w.x + 0.10 * w.y * F.world2.w);
+    o.glow = tint(vec3<f32>(0.05, 1.0, 0.70), F.colors[1].rgb, 0.45) * (1.7 * shine + 0.10 * w.y * F.world2.w);
     if flower > 0.5 {
-        o.glow += bloom * (0.10 + 0.55 * F.world3.x * (0.5 + 0.5 * sin(phase() * 3.0 + k.x * TAU)) + 1.2 * w.x);
+        o.glow += bloom * (0.10 + 0.55 * F.world3.x * (0.5 + 0.5 * sin(phase() * 3.0 + k.x * TAU)) + 1.2 * shine);
     }
     return o;
 }
 @vertex
 fn vs_grass(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> GrassV {
-    let side = array<u32, 3>(110u, 150u, 190u)[P.detail];
-    return grass(v, i, side, array<f32, 3>(0.64, 0.50, 0.42)[P.detail], 5u, 1.45);
+    let side = array<u32, 3>(110u, 140u, 170u)[P.detail];
+    return grass(v, i, side, array<f32, 3>(0.64, 0.52, 0.45)[P.detail], 4u, 1.45);
 }
 @vertex
 fn vs_tufts(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> GrassV {
-    let side = array<u32, 3>(110u, 150u, 190u)[P.detail];
-    return grass(v, i, side, array<f32, 3>(2.1, 1.8, 1.5)[P.detail], 3u, 1.9);
+    let side = array<u32, 3>(110u, 140u, 170u)[P.detail];
+    return grass(v, i, side, array<f32, 3>(2.1, 1.8, 1.6)[P.detail], 2u, 1.9);
 }
 fn grass_light(v: GrassV) -> vec4<f32> {
-    if missing(v.p, solid(AURORA), 0.5) {
+    let cover = there(v.p, v.pos.xy, solid(AURORA), 0.5);
+    if cover < 0.1 {
         discard;
     }
     let view = normalize(v.p - F.eye.xyz);
@@ -278,7 +281,7 @@ fn grass_light(v: GrassV) -> vec4<f32> {
     let shade_c = 0.10 + 0.90 * t * t;
     var c = v.c.rgb * shade_c * (vec3<f32>(1.25, 0.80, 0.50) * (0.55 + 2.8 * back) + vec3<f32>(0.03, 0.13, 0.15));
     c += v.glow * smoothstep(0.35, 1.0, t) * 0.75;
-    return vec4<f32>(air(c, v.p) * shown(AURORA), 1.0);
+    return vec4<f32>(air(c, v.p) * F.world.w, cover);
 }
 @fragment
 fn fs_grass(v: GrassV) -> @location(0) vec4<f32> {
