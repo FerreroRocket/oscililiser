@@ -38,6 +38,10 @@ DLSS itself can't run here. `rebuild.rs` is a plain temporal upscaler of our own
 `DLSS_SDK` = a checkout of github.com/NVIDIA/DLSS at v310.9.1, `VULKAN_SDK` = a folder with `Include/vulkan/vulkan.h` (`include/` on Linux),
 libclang, then `--features dlss` for `osc-app`. `release.yml` does this and ships `nvngx_dlss.dll` with its notices.
 NVIDIA's library is for MSVC: the mingw cross-build can only make the version without DLSS.
+From Linux: `cargo xwin build --release -p osc-app --features dlss --target x86_64-pc-windows-msvc` (needs aka.ms and
+download.visualstudio.microsoft.com; link `Include` to `include` in `VULKAN_SDK`). Releases have the C++ runtime built in
+(`+crt-static`). Cross-compiling, `dlss_wgpu` 6.0.1 then still links `nvsdk_ngx_d.lib`: give it a `DLSS_SDK` where that name is a copy of
+`nvsdk_ngx_s.lib`.
 
 ## Licence
 The user accepted NVIDIA's licence, had the GPL exception added (`LICENSE-EXCEPTION`) and wants the DLL in the releases. Never commit

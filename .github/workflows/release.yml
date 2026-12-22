@@ -55,6 +55,9 @@ jobs:
           "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
       - name: Build
         run: cargo build --release -p osc-app --features dlss
+        env:
+          # The C++ runtime built in: DLSS's library would otherwise need it installed.
+          RUSTFLAGS: -C target-feature=+crt-static
       - name: Stage files
         shell: pwsh
         run: |
