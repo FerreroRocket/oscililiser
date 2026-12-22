@@ -1,0 +1,359 @@
+//! Pipelines of the church itself (stone, glass, lines, shadows, haze).
+
+use crate::frame::{DEPTH, HDR, shader};
+use crate::scene::Scene;
+
+const GEOMETRY: &str = include_str!("../shaders/geometry.wgsl");
+const SKINS: &str = include_str!("../shaders/skins.wgsl");
+const STONE: &str = include_str!("../shaders/stone.wgsl");
+const LINES: &str = include_str!("../shaders/lines.wgsl");
+const HAZE: &str = include_str!("../shaders/haze.wgsl");
+
+/// Pipelines for passes with one sample count.
+pub struct PassPipes {
+    /// Depth only, whole stone.
+    pub pre: wgpu::RenderPipeline,
+    /// Depth only, dissolving stone.
+    pub pre_dissolve: wgpu::RenderPipeline,
+    /// Shading after a prepass (depth `Equal`).
+    pub stone: wgpu::RenderPipeline,
+    /// Translucent windows.
+    pub glass: wgpu::RenderPipeline,
+    /// The neon world's hint of glass.
+    pub ghost: wgpu::RenderPipeline,
+    /// Neon lines.
+    pub lines: wgpu::RenderPipeline,
+}
+
+/// Everything that doesn't depend on the tier.
+pub struct SharedPipes {
+    /// Shadow maps, whole stone.
+    pub shadow: wgpu::RenderPipeline,
+    /// Shadow maps, dissolving stone.
+    pub shadow_dissolve: wgpu::RenderPipeline,
+    /// Mirrored view.
+    pub mirror_stone: wgpu::RenderPipeline,
+    /// Mirrored view.
+    pub mirror_glass: wgpu::RenderPipeline,
+    /// Mirrored view.
+    pub mirror_lines: wgpu::RenderPipeline,
+}
+
+/// Shader modules and layouts to build pipelines from.
+pub struct Builder {
+    stone: wgpu::ShaderModule,
+    lines: wgpu::ShaderModule,
+    /// Group 2.
+    pub material: wgpu::BindGroupLayout,
+    layout: wgpu::PipelineLayout,
+    layout_plain: wgpu::PipelineLayout,
+    frame: wgpu::BindGroupLayout,
+    scene: wgpu::BindGroupLayout,
+}
+
+struct Spec<'a> {
+    label: &'a str,
+    module: &'a wgpu::ShaderModule,
+    vs: &'a str,
+    fs: Option<&'a str>,
+    /// Colour target; `None` = depth only.
+    target: Option<wgpu::ColorTargetState>,
+    write_depth: bool,
+    compare: wgpu::CompareFunction,
+    samples: u32,
+    mirror: bool,
+    lines: bool,
+    plain: bool,
+    cull: bool,
+}
+
+const ADD: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent::REPLACE,
+};
+/// colour + alpha × behind.
+const THROUGH: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::SrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent::REPLACE,
+};
+
+fn hdr(blend: Option<wgpu::BlendState>, write_mask: wgpu::ColorWrites) -> Option<wgpu::ColorTargetState> {
+    Some(wgpu::ColorTargetState {
+        format: HDR,
+        blend,
+        write_mask,
+    })
+}
+
+impl Builder {
+    /// Compile the shaders.
+    pub fn new(device: &wgpu::Device, frame: &wgpu::BindGroupLayout, scene: &Scene) -> Builder {
+        let fs = wgpu::ShaderStages::FRAGMENT;
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: fs,
+            ty,
+            count: None,
+        };
+        let material = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("material"),
+            entries: &[
+                entry(
+                    0,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    1,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                ),
+                entry(
+                    2,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    3,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
+            ],
+        });
+        let layout = |label, groups: &[Option<&wgpu::BindGroupLayout>]| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: groups,
+                immediate_size: 0,
+            })
+        };
+        Builder {
+            stone: shader(device, "stone", &[GEOMETRY, SKINS, STONE]),
+            lines: shader(device, "lines", &[GEOMETRY, LINES]),
+            layout: layout("stone", &[Some(frame), Some(&scene.layout), Some(&material)]),
+            layout_plain: layout("church depth", &[Some(frame), Some(&scene.layout)]),
+            material,
+            frame: frame.clone(),
+            scene: scene.layout.clone(),
+        }
+    }
+
+    fn make(&self, device: &wgpu::Device, s: &Spec) -> wgpu::RenderPipeline {
+        let constants: &[(&str, f64)] = if s.mirror && !s.lines { &[("MIRROR", 1.0)] } else { &[] };
+        let options = || wgpu::PipelineCompilationOptions {
+            constants,
+            ..Default::default()
+        };
+        let targets = [s.target.clone()];
+        let targets: &[_] = if s.target.is_some() { &targets } else { &[] };
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(s.label),
+            layout: Some(if s.plain { &self.layout_plain } else { &self.layout }),
+            vertex: wgpu::VertexState {
+                module: s.module,
+                entry_point: Some(s.vs),
+                compilation_options: options(),
+                buffers: if s.lines {
+                    &Scene::LINE_BUFFERS
+                } else {
+                    &Scene::BUFFERS
+                },
+            },
+            primitive: wgpu::PrimitiveState {
+                front_face: if s.mirror {
+                    wgpu::FrontFace::Cw
+                } else {
+                    wgpu::FrontFace::Ccw
+                },
+                cull_mode: s.cull.then_some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(s.write_depth),
+                depth_compare: Some(s.compare),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: s.samples,
+                ..Default::default()
+            },
+            fragment: s.fs.map(|fs| wgpu::FragmentState {
+                module: s.module,
+                entry_point: Some(fs),
+                compilation_options: options(),
+                targets,
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+
+    fn stone_spec<'a>(&'a self, label: &'a str, fs: &'a str, samples: u32) -> Spec<'a> {
+        Spec {
+            label,
+            module: &self.stone,
+            vs: "vs_stone",
+            fs: Some(fs),
+            target: hdr(None, wgpu::ColorWrites::ALL),
+            write_depth: false,
+            compare: wgpu::CompareFunction::Equal,
+            samples,
+            mirror: false,
+            lines: false,
+            plain: false,
+            cull: true,
+        }
+    }
+
+    fn line_spec(&self, samples: u32, mirror: bool) -> Spec<'_> {
+        Spec {
+            label: "neon lines",
+            module: &self.lines,
+            vs: "vs_line",
+            fs: Some("fs_line"),
+            target: hdr(Some(ADD), wgpu::ColorWrites::ALL),
+            write_depth: false,
+            compare: wgpu::CompareFunction::GreaterEqual,
+            samples,
+            mirror,
+            lines: true,
+            plain: true,
+            cull: false,
+        }
+    }
+
+    /// Pipelines of the main view.
+    pub fn pass(&self, device: &wgpu::Device, samples: u32) -> PassPipes {
+        let pre = |label, fs| Spec {
+            vs: "vs_depth",
+            target: hdr(None, wgpu::ColorWrites::empty()),
+            write_depth: true,
+            compare: wgpu::CompareFunction::Greater,
+            plain: true,
+            ..self.stone_spec(label, fs, samples)
+        };
+        PassPipes {
+            pre: self.make(device, &pre("prepass", "fs_none")),
+            pre_dissolve: self.make(device, &pre("prepass dissolve", "fs_dissolve")),
+            stone: self.make(device, &self.stone_spec("stone", "fs_stone", samples)),
+            glass: self.make(
+                device,
+                &Spec {
+                    target: hdr(Some(THROUGH), wgpu::ColorWrites::ALL),
+                    compare: wgpu::CompareFunction::GreaterEqual,
+                    cull: false,
+                    ..self.stone_spec("glass", "fs_glass", samples)
+                },
+            ),
+            ghost: self.make(
+                device,
+                &Spec {
+                    target: hdr(Some(ADD), wgpu::ColorWrites::ALL),
+                    compare: wgpu::CompareFunction::GreaterEqual,
+                    ..self.stone_spec("ghost", "fs_ghost", samples)
+                },
+            ),
+            lines: self.make(device, &self.line_spec(samples, false)),
+        }
+    }
+
+    /// Shadow maps and the mirrored view.
+    pub fn shared(&self, device: &wgpu::Device) -> SharedPipes {
+        let shadow = |label, fs| Spec {
+            vs: "vs_depth",
+            fs,
+            target: None,
+            write_depth: true,
+            compare: wgpu::CompareFunction::Greater,
+            plain: true,
+            ..self.stone_spec(label, "", 1)
+        };
+        SharedPipes {
+            shadow: self.make(device, &shadow("shadow", None)),
+            shadow_dissolve: self.make(device, &shadow("shadow dissolve", Some("fs_dissolve"))),
+            mirror_stone: self.make(
+                device,
+                &Spec {
+                    write_depth: true,
+                    compare: wgpu::CompareFunction::Greater,
+                    mirror: true,
+                    ..self.stone_spec("mirror stone", "fs_stone", 1)
+                },
+            ),
+            mirror_glass: self.make(
+                device,
+                &Spec {
+                    target: hdr(Some(THROUGH), wgpu::ColorWrites::ALL),
+                    compare: wgpu::CompareFunction::GreaterEqual,
+                    mirror: true,
+                    cull: false,
+                    ..self.stone_spec("mirror glass", "fs_glass", 1)
+                },
+            ),
+            mirror_lines: self.make(device, &self.line_spec(1, true)),
+        }
+    }
+
+    /// The haze for a depth buffer with `samples`, and the layout of its group 3.
+    pub fn haze(
+        &self,
+        device: &wgpu::Device,
+        samples: u32,
+        steps: u32,
+    ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+        let kind = if samples > 1 {
+            "texture_depth_multisampled_2d"
+        } else {
+            "texture_depth_2d"
+        };
+        let source = HAZE.replace("DEPTH_TEXTURE", kind);
+        let module = shader(device, "haze", &[GEOMETRY, &source]);
+        let depth = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("scene depth"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: samples > 1,
+                },
+                count: None,
+            }],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("haze"),
+            bind_group_layouts: &[
+                Some(&self.frame),
+                Some(&self.scene),
+                Some(&self.material),
+                Some(&depth),
+            ],
+            immediate_size: 0,
+        });
+        let pipeline = crate::post::fullscreen_pipeline(
+            device,
+            &layout,
+            &module,
+            ("vs_full", "fs_haze"),
+            HDR,
+            None,
+            &[("STEPS", f64::from(steps))],
+        );
+        (pipeline, depth)
+    }
+}
