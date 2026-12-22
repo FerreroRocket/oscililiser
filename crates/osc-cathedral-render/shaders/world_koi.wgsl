@@ -73,26 +73,27 @@ struct Swimmer {
     dir: f32,
     beat: f32,   // phase of the tail
 }
-const COLOSSUS: f32 = 1.8; // the great one is 125 m long
+const COLOSSUS: f32 = 2.0; // the great one is 140 m long
 fn swimmer(i: u32) -> Swimmer {
     let ph = phase();
     if i == 0u {
-        return Swimmer(ph * 0.165 + 2.2, COLOSSUS, 1.0 + 1.6 * (1.0 - reveal()), vec3<f32>(0.0, 0.0, -112.0), 1.0, ph * 1.15);
+        return Swimmer(ph * 0.165 + 2.2, COLOSSUS, 1.0 + 1.6 * (1.0 - reveal()), vec3<f32>(0.0, 0.0, -156.0), 1.0, ph * 1.15);
     }
     let h = seed3(i, 40u);
     let s = 0.22 + 0.34 * h.x;
     let low = select(1.0, -1.0, i % 2u == 0u);
-    return Swimmer(ph * (0.05 + 0.05 * h.y) + h.z * TAU, s, 1.7 + 1.5 * h.y, vec3<f32>(0.0, 10.0 + low * (60.0 + 60.0 * h.z), -122.0), low, ph * (1.7 + h.x) + h.y * 9.0);
+    return Swimmer(ph * (0.05 + 0.05 * h.y) + h.z * TAU, s, 1.7 + 1.5 * h.y, vec3<f32>(0.0, select(5.0 + 60.0 * h.z, -150.0 - 60.0 * h.z, low < 0.0), -156.0), low, ph * (1.7 + h.x) + h.y * 9.0);
 }
-// The loop: a leaning ring before and above the altar end. The near side sweeps low over the vault and fills
-// the view, the far side crosses the moon, so it is in sight from the nave all the way round.
+// The loop: a leaning ring beyond the altar end. The near side passes close behind and above the apse and fills
+// the view, the far side crosses the moon, so it is in sight from the nave all the way round. Fins, tail and
+// sway included, the great one keeps clear of the church.
 fn loop_at(s: Swimmer, a: f32) -> vec3<f32> {
-    let up = 58.0 - 12.0 * cos(a) + 9.0 * sin(2.0 * a + 0.6);
-    let p = vec3<f32>(76.0 * sin(a) * s.dir, up, 52.0 * cos(a));
+    let up = 76.0 - 4.0 * cos(a) + 6.0 * sin(2.0 * a + 0.6);
+    let p = vec3<f32>(76.0 * sin(a) * s.dir, up, 48.0 * cos(a));
     return s.centre + p * vec3<f32>(s.wide, mix(1.0, s.wide, 0.3), s.wide);
 }
 fn loop_speed(s: Swimmer, a: f32) -> f32 {
-    return length(vec3<f32>(76.0 * cos(a), 12.0 * sin(a) + 18.0 * cos(2.0 * a + 0.6), 52.0 * sin(a))) * s.wide;
+    return length(vec3<f32>(76.0 * cos(a), 4.0 * sin(a) + 12.0 * cos(2.0 * a + 0.6), 48.0 * sin(a))) * s.wide;
 }
 // Spine point z metres behind the nose (at the fish's own size), without and with the tail's beat.
 fn spine(s: Swimmer, z: f32) -> vec3<f32> {
