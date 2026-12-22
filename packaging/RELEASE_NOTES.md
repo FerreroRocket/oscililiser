@@ -1,3 +1,6 @@
+## New in 0.6.1: a faster Cathedral
+- **The new look runs faster, with exactly the same picture.** On a PC with an RTX 4060 Ti at 3440x1440: about 70 to 80 fps inside the church (with occasional dips to 65) and 110 to 130 once it has broken away. 0.6.0 ran at 65 to 110 there.
+
 ## New in 0.6.0: the Cathedral's new look
 - **A new look for the Cathedral** (now the default): light bounces around the church, scanned stone, marble, metal and wood, soft and contact shadows, lit haze and a film-like picture.
 - **It breaks like stone:** ragged edges that follow the masonry, bricks and grit that fall and bounce, and dust that hangs in the light. Drops still blow it apart; at other times it crumbles slowly under its own weight.

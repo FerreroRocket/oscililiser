@@ -79,8 +79,8 @@ Cathedral tab > LOOK; key `G` switches live for the session; the F3 overlay show
   lazily on first use. The flash guard is tested for both looks and for switching.
 
 ## Not checked yet
-- **The new look on a real GPU:** about 65 to 110 fps by scene on the user's PC (3440×1440 screen, RTX 4060 Ti); classic 140 to
-  180. The target was above 90, so the heaviest scenes are still to be speeded up.
+- **The new look on a real GPU:** 0.6.1 on the user's PC (3440×1440 screen, RTX 4060 Ti): about 70 to 80 fps inside the whole
+  church, dips to 65, and 110 to 130 once it has broken away (0.6.0: 65 to 110; classic 140 to 180). The target was above 90.
 - **Per-pass GPU times on a real GPU.** Only the fps is known. If it is slow: `cathedral.quality`,
   then `cathedral.target_fps` (off by default: the user found the changing resolution soft and pixelated). Press `I` for a debug line; resolution changes are printed.
 - **Real recordings.** The songs were played from their annotations; only the demo song went through the analysis as audio.
@@ -95,7 +95,7 @@ whole blast.
 
 ### Speed-up after 0.6.0 (the picture must not change: the user's rule)
 Verified pixel-identical to 0.6.0 in 10 still scenes per look, and frame-identical through two drops (new) and one (classic).
-On the software renderer broken scenes take 9-14 % less time, the whole church about the same; real GPU not measured.
+On the software renderer broken scenes take 9-14 % less time, the whole church about the same. Released as 0.6.1.
 - Only crumbled stones get the depth test for holes (`DrawList::depth`); the colour pass keeps the old draw order, because
   where stones touch the last one drawn shows. Drawing the mirror near to far was tried and dropped for that reason.
 - Probe rays look up a bit per voxel (`Voxels::filled`) before they fetch its light.

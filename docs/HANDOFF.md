@@ -1,25 +1,25 @@
 # Handoff: read this first
 
-Updated 2026-12-22: v0.6.0 (the Cathedral's new look) is released from the Phase 16 branch.
+Updated 2026-12-22: v0.6.1 (the Cathedral's new look, made faster) is released from the Phase 16 branch.
 
 ## Where things stand
-- **Latest release:** v0.6.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.6.0
+- **Latest release:** v0.6.1 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.6.1
   - It has a portable zip and an Inno Setup installer, built from the `release` branch.
   - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets), v0.3.0 (light show), v0.3.1 (more lights), v0.4.0 (Oscilliscape),
-    v0.5.0 (the Cathedral).
+    v0.5.0 (the Cathedral), v0.6.0 (its new look).
 - **Phase 15** (drops, blinders, Oscilliscape) went up as one PR from `phase-15-oscilliscape` to `main`. Check it is merged, then start new work from `main`:
   one branch and one PR (base `main`) per phase.
 - **Phase 16** (the Cathedral: a walk-in church that plays the music, `osc-app --cathedral` or the panel's Cathedral tab) is on
-  `claude/dazzling-mayer-8ji8k0`: released as v0.5.0 and v0.6.0, not merged to `main`, no PR. The user tried a first build and liked it; their six wishes are in
+  `claude/dazzling-mayer-8ji8k0`: released as v0.5.0, v0.6.0 and v0.6.1, not merged to `main`, no PR. The user tried a first build and liked it; their six wishes are in
   ("After the user's first try" in PHASE16.md). The classic look runs at 140-180 fps at 3440x1440 on their PC.
   They found it dated ("2010"), so there is now a new look (`cathedral.look`, default `new`; `classic` or key `G` for 0.5.0's
   picture), released as v0.6.0; the user says it's looking good: see "The new look" in PHASE16.md.
-- **Open (Phase 16):** the new look runs at about 65-110 fps on their PC, depending on the scene; the target was above 90,
-  so the heaviest scenes need speeding up. Get F3 numbers by scene and look.
-  A first speed-up without any change to the picture is on the branch, not released (PHASE16.md). The user wants no loss of quality.
+- **Open (Phase 16):** with v0.6.1 the new look runs at about 70-80 fps inside the whole church on their PC (dips to 65) and
+  110-130 once it has broken away (0.6.0: 65-110). The target was above 90, so the whole church is what to speed up next.
+  The user wants no loss of quality at all: see the speed-up section in PHASE16.md.
 - **Licence:** GPL-3.0 (the user's choice). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
-- **Version:** root `Cargo.toml` is at 0.6.0. Bump it for the next release.
+- **Version:** root `Cargo.toml` is at 0.6.1. Bump it for the next release.
 
 ## What the app does now (brief)
 Live WASAPI loopback goes to analysis: tempo/beat PLL, sections, drops, onsets, sweeps, motifs and impacts. The Director turns
