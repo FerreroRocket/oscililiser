@@ -401,7 +401,7 @@ impl CathedralRenderer {
         for l in mirror_list.iter().filter(|_| stone) {
             tally(2, l, 1);
         }
-        for l in &ghost_list {
+        if let Some(l) = &ghost_list {
             tally(3, l, 1);
         }
         self.stats.shadows = shadow_lists.iter().flatten().count() as u32;

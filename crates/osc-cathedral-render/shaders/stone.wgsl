@@ -315,6 +315,8 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         // Gold mirrors the whole coloured room, not just the lamps.
         let around = lamps.diffuse * 0.7 + keys.diffuse * 0.25 + F.ambient.rgb * 2.0 + S.world_light.rgb * open;
         color += f0 * around * (0.35 + rim) * ao * clamp(0.02 / px, 0.25, 1.0);
+        // Trodden dull underfoot, or a key light turns the inlay into the brightest thing in the room.
+        if zone == ZONE_FLOOR { color *= 0.2; }
     }
     color += S.world_light.rgb * rim * open * 0.55;
 
@@ -329,7 +331,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         let ax = abs(rest.x);
         let reach = 1.0 - 0.80 * mix(smoothstep(7.4, 9.5, ax), smoothstep(12.0, 20.0, ax) * 0.6, transept);
         let sticks = mix(albedo, vec3<f32>(luminance(albedo)), 0.7) * 1.35 + f0 * 0.25;
-        color += skin_light(s) * sticks * (0.12 + 0.88 * ao) * (0.14 + 0.86 * facing) * reach * select(1.0, 0.3, zone == ZONE_FLOOR) * (1.0 - 0.5 * joint);
+        color += skin_light(s) * sticks * (0.12 + 0.88 * ao) * (0.14 + 0.86 * facing) * reach * select(1.0, 0.09, zone == ZONE_FLOOR) * (1.0 - 0.5 * joint);
     }
 
     // ---- light inside the stone
@@ -345,7 +347,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
             let at = vec3<f32>(rest.x * 3.4, flow * 0.22 - F.stone.w * 0.05, rest.z * 3.4);
             let blur = max(log2(px * 3.4 * 64.0), 0.0);
             let fibre = textureSampleLevel(grain_tex, repeat_samp, at, blur).a;
-            let threads = mix(0.10 + 2.6 * smoothstep(0.47, 0.72, fibre), 0.9, clamp(blur * 0.4, 0.0, 1.0)) + 0.6 * edge;
+            let threads = select(0.8, mix(0.10 + 2.6 * smoothstep(0.47, 0.72, fibre), 0.9, clamp(blur * 0.4, 0.0, 1.0)) + 0.6 * edge, zone != ZONE_FLOOR);
             glow += theme * (F.stone.x * breath * v2 * 0.75 * threads);
             glow += pulses * (v2 * 2.4 * threads);
             let strength = max(pulses.r, max(pulses.g, pulses.b));
