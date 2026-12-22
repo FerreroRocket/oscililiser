@@ -79,8 +79,9 @@ Cathedral tab > LOOK; key `G` switches live for the session; the F3 overlay show
   lazily on first use. The flash guard is tested for both looks and for switching.
 
 ## Not checked yet
-- **The new look on a real GPU.** It costs more than classic and hasn't been measured. Target: above 90 fps at 3440×1440.
-- **Frame rate on a real GPU.** Everything here ran on a software renderer. If it is slow: `cathedral.quality`,
+- **The new look on a real GPU:** about 65 to 110 fps by scene on the user's PC (3440×1440 screen, RTX 4060 Ti); classic 140 to
+  180. The target was above 90, so the heaviest scenes are still to be speeded up.
+- **Per-pass GPU times on a real GPU.** Only the fps is known. If it is slow: `cathedral.quality`,
   then `cathedral.target_fps` (off by default: the user found the changing resolution soft and pixelated). Press `I` for a debug line; resolution changes are printed.
 - **Real recordings.** The songs were played from their annotations; only the demo song went through the analysis as audio.
 
@@ -96,11 +97,3 @@ whole blast.
 - The choir walls are plain, and the statues are simple.
 - Low quality has no reflections in the floor.
 - The church is at its budget (5,982 stones, 2.5 M triangles): new detail has to replace something.
-
-### The new look's break-up
-`Break::heavy` (set by `Conductor::set_look`) gives stones weight: drops still explode (`Ease::Blast`: hard start, long
-glide; `Break::blast` = 1), later changes come down slowly instead. `crumble_at` then breaks along 0.62 m courses, brick
-by brick, and flying stones go on losing bricks. `debris.rs` sheds chunks (debris.wgsl, scene pass) and dust (dust.wgsl,
-additive in the half-size haze pass, lit by the keys and probes) from each stone that lets go; both fly closed-form
-paths from a birth time, in fixed-size rings (`Tier::bits`). Classic: `heavy` = false, frame-identical to 0.5.0 through a
-whole blast.
