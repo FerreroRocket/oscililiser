@@ -137,6 +137,16 @@ const ITEMS: &[Item] = &{
             Solid,
         ),
         item(3, "land", Free(72 * 144 * 6), [1; 3], AURORA, true, Solid),
+        // 288 pieces of the portal, 44 bridges, then towers of 26 boxes.
+        item(
+            4,
+            "city",
+            Free(36),
+            [332 + 26 * 110, 332 + 26 * 190, 332 + 26 * 280],
+            CITY,
+            true,
+            Solid,
+        ),
         item(6, "backdrop", Free(3), [1; 3], 63, false, Sky),
         item(6, "moon", Free(6), [1; 3], NIGHT | KOI, false, Glow),
         item(
@@ -157,6 +167,17 @@ const ITEMS: &[Item] = &{
         item(2, "bolts", Free(48 * 6), [12, 15, 18], KOI, true, Glow),
         item(2, "petals", Free(6), [400, 800, 1200], KOI, true, Glow),
         item(3, "fireflies", Free(6), [250, 450, 700], AURORA, true, Glow),
+        item(4, "portal", Free(6), [1; 3], CITY, true, Glow),
+        item(
+            4,
+            "lamps",
+            Free(6),
+            [12_000, 24_000, 40_000],
+            CITY,
+            true,
+            Glow,
+        ),
+        item(4, "traffic", Free(6), [1000, 1800, 2600], CITY, true, Glow),
     ]
 };
 
