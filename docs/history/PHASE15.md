@@ -55,9 +55,8 @@ Safety: a lightning strike's bright onset needs a FlashLimiter permit. Without o
 `osc-analysis/src/voices/` splits each hop's audio with a 2048 / 512 stereo STFT and soft masks that sum
 to 1 per bin. Tunables: `[analysis.voices]`. Lab: `osc-lab voices <track> --range a..b --out dir`.
 
-- **Cost:** about 2–3 % of one core at 48 kHz (per-stage timing on a loaded machine: 2.1 % at the 10th
-  percentile, 2.9 % median), nothing when disabled. The lab's own CPU line is wall-clock: it is only
-  meaningful on an idle machine.
+- **Cost:** 4–5 % of one core at 48 kHz (`osc-lab voices` on an idle machine: Breathe 4.0 %, Selecta
+  4.6 %), nothing when disabled. The lab's figure is wall-clock, so it is only meaningful on an idle machine.
 - **Latency:** `VoiceFrame::time` trails `MusicState::time` by 10.7–21 ms (the synthesis uses only the
   newest two hops of each window). Presence takes about 0.5 s to come and go.
 - **Synthetic mixes:** energy share in its own voice: bass 1.00, kick 0.57, hats 0.99, vocal 0.90,
