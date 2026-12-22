@@ -43,6 +43,8 @@ pub const CLERESTORY: (f32, f32) = (16.0, 25.0);
 pub const SPRING: f32 = 19.0;
 /// Keystones of the high vault.
 pub const CROWN: f32 = 28.0;
+/// Keystone of the star vault over the crossing.
+pub const CROSSING_CROWN: f32 = 31.0;
 /// Springing and keystones of the aisle vaults.
 pub const AISLE_VAULT: (f32, f32) = (7.0, 11.0);
 /// Where the altar's canopy stands (z), on steps 0.9 m high.
