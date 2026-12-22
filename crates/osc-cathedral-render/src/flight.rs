@@ -96,64 +96,124 @@ pub fn broken(b: &Break) -> bool {
         .any(|z| z.out > 0.0 || z.fall > 0.0 || z.float > 0.0 || z.gather > 0.0)
 }
 
-/// Where stone `i` floats in the formation: (position, shrink).
-fn slot(b: &Break, seed: f32, i: u32, big: f32) -> (V3, f32) {
-    let r = |c| rnd(seed, i, c);
-    // Big stones shrink more, so that the shape reads and none of them blocks the view.
-    let small = (1.5 / big.max(0.1)).clamp(0.18, 0.85);
-    match b.formation {
+/// A stone's place in a formation.
+struct Slot {
+    at: V3,
+    /// Direction of its lane (unit); the stone's long axis lies along it.
+    along: V3,
+    /// Its size, 0 = not needed: a formation is a few clean lanes, not a cloud.
+    size: f32,
+}
+
+/// Where stone `i` belongs in the formation. Lanes are evenly filled (golden-ratio spacing), and the way
+/// to the altar stays open below or through the shape.
+fn slot(b: &Break, seed: f32, i: u32, big: f32) -> Slot {
+    let every = if b.formation == Formation::Helix {
+        5
+    } else {
+        4
+    };
+    if i % every != 0 {
+        // Unused stones shrink away towards their neighbour's place.
+        let mut s = slot(b, seed, i - i % every, big);
+        s.size = 0.0;
+        return s;
+    }
+    let n = i / every;
+    let spread = |lanes: u32| (f64::from(n / lanes) * 0.618_033_988_749_895).fract() as f32;
+    let jitter = |c| rnd(seed, i, c) - 0.5;
+    let mut size = (0.85 / big.max(0.1)).min(1.0);
+    let (at, along) = match b.formation {
         Formation::Rings => {
-            // Five thin tilted rings, the outer ones slower.
-            let k = (r(20) * 5.0).floor().min(4.0);
-            let radius = 14.0 + k * 6.5 + (r(21) - 0.5) * 2.4;
-            let a = TAU * (r(22) + b.turn * (1.0 - k * 0.13));
-            let tilt = -0.42 - 0.04 * k;
+            // Four wide rings in one tilted plane, like Saturn's: low behind you, high above the altar.
+            const LANE: [u8; 13] = [3, 2, 3, 1, 2, 3, 0, 2, 3, 1, 0, 1, 2];
+            let k = f32::from(LANE[(n % 13) as usize]);
+            let radius = 21.0 + 7.5 * k + jitter(21) * 0.9;
+            let a = TAU * (spread(13) + b.turn * (1.0 - 0.16 * k));
             let (s, c) = a.sin_cos();
-            let y = (r(23) - 0.5) * 0.9;
-            let (x, z) = (radius * c, radius * s);
-            // Tilt about x (the near side arches over your head), and a little about z.
-            let (st, ct) = tilt.sin_cos();
-            let p = [x, y * ct - z * st, z * ct + y * st];
-            ([p[0], p[1] + 0.22 * p[0] + 19.0, p[2] - 36.0], small)
+            let at = [
+                radius * s,
+                9.0 + (21.0 + 7.5 * k) * 0.40 * (1.0 + c) + jitter(23) * 0.7,
+                -34.0 - radius * c,
+            ];
+            (at, [c, -0.40 * s, s])
         }
         Formation::Helix => {
-            let strand = if r(20) < 0.5 { 0.0 } else { PI };
-            let h = r(21);
-            let a = strand + h * TAU * 3.2 + b.turn * TAU;
-            let radius = 10.5 + (r(22) - 0.5) * 2.4;
+            // Two strands winding round the nave's axis towards the altar.
+            let strand = if n % 2 == 0 { 0.0 } else { PI };
+            let h = spread(2);
+            let a = strand + h * TAU * 2.6 + b.turn * TAU;
             let (s, c) = a.sin_cos();
-            (
-                [
-                    radius * c,
-                    15.5 + radius * s * 0.95,
-                    6.0 - h * 92.0 + (r(23) - 0.5) * 3.0,
-                ],
-                small,
-            )
+            let (rx, ry) = (17.0 + jitter(22) * 1.2, 11.5 + jitter(23) * 1.2);
+            let at = [rx * c, 17.0 + ry * s, 8.0 - h * 118.0];
+            let w = TAU * 2.6;
+            (at, [-17.0 * s * w, 11.5 * c * w, -118.0])
         }
         Formation::Tunnel => {
-            // An open-bottomed tube streaming to the altar.
-            let h = (r(21) + b.turn * 0.25).rem_euclid(1.0);
-            let a = -0.45 + r(20) * (PI + 0.9) + 0.3 * (b.turn * TAU * 0.25).sin();
-            let radius = 13.5 + r(22) * 3.0;
+            // Hoops, one behind the other, flying to the altar.
+            const HOOPS: u32 = 13;
+            let h = ((n % HOOPS) as f32 / HOOPS as f32 + b.turn * 0.25).rem_euclid(1.0);
+            let a = -0.25 + spread(HOOPS) * (PI + 0.5);
             let (s, c) = a.sin_cos();
-            let ends = smooth(0.0, 0.08, h) * smooth(1.0, 0.9, h);
-            (
-                [radius * c, 7.0 + radius * s * 1.05, 28.0 - h * 150.0],
-                small * ends,
-            )
+            let radius = 17.0 + jitter(22) * 0.8;
+            size *= smooth(0.0, 0.06, h) * smooth(1.0, 0.92, h);
+            let at = [
+                radius * c,
+                4.0 + radius * s * 1.25,
+                20.0 - h * 130.0 + jitter(23) * 0.6,
+            ];
+            (at, [-s, 1.25 * c, 0.0])
         }
         Formation::Sphere => {
-            let z = r(20) * 2.0 - 1.0;
-            let lat = (z * 9.0).round() / 9.0 * 0.6 + z * 0.4;
-            let a = r(21) * TAU + b.turn * TAU * (1.0 - 0.4 * lat.abs());
-            let radius = 16.5;
-            let rr = radius * (1.0 - lat * lat).max(0.0).sqrt();
-            let (s, c) = a.sin_cos();
-            ([rr * c, 21.5 + radius * lat, -40.0 + rr * s], small)
+            // A globe of parallels and two meridians over the altar.
+            const LAT: [i8; 17] = [0, 1, -1, 2, -2, 0, 3, -3, 1, -1, 4, -4, 2, -2, 0, 9, 9];
+            let k = LAT[(n % 17) as usize];
+            let turn = b.turn * TAU;
+            let radius = 20.0 + jitter(22) * 0.6;
+            let centre = [0.0, 29.0, -62.0];
+            if k == 9 {
+                let a = TAU * spread(17) + if n % 17 == 15 { 0.0 } else { PI * 0.5 };
+                let (s, c) = a.sin_cos();
+                let (st, ct) = (turn + if n % 17 == 15 { 0.0 } else { PI * 0.5 }).sin_cos();
+                let at = [
+                    centre[0] + radius * c * ct,
+                    centre[1] + radius * s,
+                    centre[2] + radius * c * st,
+                ];
+                (at, [-s * ct, c, -s * st])
+            } else {
+                let (sl, cl) = (f32::from(k) * 0.33).sin_cos();
+                let (s, c) = (TAU * spread(17) + turn).sin_cos();
+                let at = [
+                    centre[0] + radius * cl * c,
+                    centre[1] + radius * sl,
+                    centre[2] + radius * cl * s,
+                ];
+                (at, [-s, 0.0, c])
+            }
         }
+    };
+    Slot {
+        at,
+        along: unit_or(along, [0.0, 1.0, 0.0]),
+        size,
     }
 }
+
+/// Rotation that lays the y axis along `d`, rolled by `roll`.
+fn lay_along(d: V3, roll: f32) -> [f32; 4] {
+    let q = if d[1] > -0.999 {
+        quat_unit([d[2], 0.0, -d[0], 1.0 + d[1]])
+    } else {
+        [1.0, 0.0, 0.0, 0.0]
+    };
+    let (s, c) = (roll * 0.5).sin_cos();
+    quat_mul(q, [0.0, s, 0.0, c])
+}
+
+/// From this `gather` on every stone is in its place: a shape that is only half there reads as rubble,
+/// and the default `destruction` holds it at 0.6.
+const GATHERED: f32 = 0.55;
 
 /// The pose of stone `i`. `radius` = its bounding radius, `eye` = the walker's eye.
 pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
@@ -166,6 +226,7 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
         (v.clamp(0.0, 1.0) * (1.0 + lag) - lag * rnd(p.seed, i, c)).clamp(0.0, 1.0)
     };
     let cap = if floor { 0.15 } else { 1.0 };
+    let gathering = (z.gather / GATHERED).clamp(0.0, 1.0);
     let out = z.out.clamp(0.0, cap) * arrived;
     let float = z.float.clamp(0.0, 1.0) * arrived;
     let (fall, gather) = if floor {
@@ -173,7 +234,7 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
     } else {
         (
             stagger(z.fall * arrived, 0.45, 1),
-            stagger(z.gather * arrived, 0.5, 2),
+            stagger(gathering * arrived, 0.5, 2),
         )
     };
     if out <= 0.0 && float <= 0.0 && fall <= 0.0 && gather <= 0.0 {
@@ -208,20 +269,29 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
         };
     }
 
-    // Away from the nave's axis and from the epicentre.
+    // Away from the nave's axis and from the epicentre. A few big stones only drift to the sides, where
+    // they frame the view; the rest is flung far out sideways, so the sky ahead and above lies open.
     let axis = unit_or([p.pos[0], (p.pos[1] - 7.0) * 0.9, 0.0], [side, 0.3, 0.0]);
     let blast = unit_or(rel, axis);
-    let mut dir: V3 = std::array::from_fn(|k| {
-        axis[k] + 0.55 * blast[k] + 0.45 * wander[k] + [side * 0.35, 0.3, 0.0][k]
-    });
-    if dir[1] < 0.05 {
-        dir[1] = 0.05 + 0.3 * r(9);
-    }
-    let dir = unit_or(dir, axis);
-    // Farther ahead means farther aside, or the end of the nave would stay in the middle of the view.
-    let far = 22.0 + 46.0 * r(10) + 0.7 * (p.pos[2] - eye[2]).abs();
-    let eased = 1.0 - (1.0 - out).powf(2.6);
+    let eased = 1.0 - (1.0 - (out / 0.8).min(1.0)).powf(1.9);
+    let frames = radius > 1.1 && r(32) < 0.06;
+    let aside = [side, 0.02 + 0.50 * r(9), 0.25 * wander[2]];
+    let burst: V3 = std::array::from_fn(|k| axis[k] + 0.55 * blast[k] + 0.4 * wander[k]);
+    let bend = smooth(0.0, 0.45, eased);
+    let dir = unit_or(
+        std::array::from_fn(|k| lerp(burst[k], aside[k] * 1.6, bend)),
+        axis,
+    );
+    let far = if frames {
+        13.0 + 9.0 * r(10) - 0.4 * p.pos[0].abs().min(14.0)
+    } else {
+        70.0 + 110.0 * r(10) + 0.6 * (p.pos[2] - eye[2]).abs()
+    };
     let mut pos = add(p.pos, dir, far * eased);
+    if frames {
+        // Not overhead: come down beside the nave.
+        pos[1] = lerp(pos[1], 2.0 + 13.0 * r(33), 0.8 * bend);
+    }
 
     // Hovering: gaps open, stones bob.
     let hover = float.max(loose * 0.7);
@@ -260,31 +330,29 @@ pub fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
         p.quat,
     );
 
-    // At the very end of an explosion half of it is only dust, and the view is free.
-    let dust = if r(31) < 0.5 { 1.0 } else { 0.35 };
-    let mut shrink = smooth(1.0, 0.93, fall) * (1.0 - dust * smooth(0.25, 0.9, out));
+    let mut shrink = smooth(1.0, 0.93, fall);
+    if !frames {
+        // The far ones become a fine swarm, not confetti.
+        shrink *= lerp(1.0, 0.55, smooth(0.3, 1.0, eased));
+    }
     if gather > 0.0 {
-        let (mut at, small) = slot(b, p.seed, i, radius);
-        let centre = [0.0, 16.0, at[2]];
-        at = add(
-            at,
-            unit_or(add(at, centre, -1.0), dir),
-            jolt * (0.8 + 1.4 * r(27)),
-        );
+        let slot = slot(b, p.seed, i, radius);
+        let centre = [0.0, 16.0, slot.at[2]];
+        let outward = unit_or(add(slot.at, centre, -1.0), dir);
+        let at = add(slot.at, outward, jolt * 1.6);
         let g = gather * gather * (3.0 - 2.0 * gather);
         // A sweeping path instead of a straight line.
         let arc = (PI * g).sin() * 5.0;
         pos = std::array::from_fn(|k| lerp(pos[k], at[k], g) + arc * dir[k] * (0.5 + r(28)));
-        shrink = lerp(shrink, small, g);
-        let (s, c) = ((b.drift * (0.1 + 0.2 * r(29)) + r(30) * TAU) * 0.5).sin_cos();
-        let slow = quat_mul([wander[0] * s, wander[1] * s, wander[2] * s, c], p.quat);
+        shrink = lerp(shrink, slot.size, g);
+        let slow = lay_along(slot.along, b.drift * 0.25 + r(30) * TAU);
         let d: f32 = (0..4).map(|k| slow[k] * quat[k]).sum();
         let sign = if d < 0.0 { -1.0 } else { 1.0 };
         quat = std::array::from_fn(|k| lerp(quat[k], slow[k] * sign, g));
     }
 
     // Never through the eye.
-    let keep = EYE_CLEAR + radius * shrink;
+    let keep = EYE_CLEAR + radius * shrink.min(1.0);
     let v = add(pos, eye, -1.0);
     let d = len(v);
     if d < keep {

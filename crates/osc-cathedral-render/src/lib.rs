@@ -41,6 +41,8 @@ pub struct Stats {
     pub draws: u32,
     /// Its triangles, every pass together.
     pub triangles: u64,
+    /// The same by pass: scene (drawn twice: depth, then shading), shadow maps, mirror, ghost.
+    pub passes: [u64; 4],
     /// Stones in the main view.
     pub stones: u32,
     /// Shadow maps redrawn.
@@ -386,17 +388,21 @@ impl CathedralRenderer {
             stones: scene.count(&main_list).2,
             ..Stats::default()
         };
-        let mut tally = |list, times: u32| {
+        let mut tally = |pass: usize, list, times: u32| {
             let (d, t, _) = scene.count(list);
             self.stats.draws += d * times;
             self.stats.triangles += t * u64::from(times);
+            self.stats.passes[pass] += t;
         };
-        tally(&main_list, 2);
+        tally(0, &main_list, 2);
         for l in shadow_lists.iter().flatten() {
-            tally(l, 1);
+            tally(1, l, 1);
         }
-        for l in mirror_list.iter().filter(|_| stone).chain(&ghost_list) {
-            tally(l, 1);
+        for l in mirror_list.iter().filter(|_| stone) {
+            tally(2, l, 1);
+        }
+        if let Some(l) = &ghost_list {
+            tally(3, l, 1);
         }
         self.stats.shadows = shadow_lists.iter().flatten().count() as u32;
 

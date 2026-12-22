@@ -104,6 +104,9 @@ fn split(indices: &[u32], vertices: &[Vertex], out: &mut Vec<u32>) -> Mesh {
     }
 }
 
+/// A lamp's light ends this far off its axis: metres, and metres per metre ahead (`lamp_light` in stone.wgsl).
+const LAMP_CONE: (f32, f32) = (5.5, 0.8);
+
 /// Add the lamps whose light falls out of their alcove's mouth onto this stone, so that no stone in the
 /// beam stays dark. Nearest first.
 fn spill(p: &mut Piece, radius: f32, alcoves: &[plan::Alcove]) {
@@ -113,8 +116,9 @@ fn spill(p: &mut Piece, radius: f32, alcoves: &[plan::Alcove]) {
         let d = v.iter().map(|x| x * x).sum::<f32>().sqrt();
         let ahead: f32 = (0..3).map(|k| v[k] * a.facing[k]).sum();
         let aside = (d * d - ahead * ahead).max(0.0).sqrt();
-        let lit =
-            ahead > -radius && d - radius < a.radius && aside < 2.6 + ahead.max(0.0) * 0.8 + radius;
+        let lit = ahead + radius > 1.1
+            && d - radius < a.radius
+            && aside < LAMP_CONE.0 + ahead.max(0.0) * LAMP_CONE.1 + radius;
         if p.lamps.contains(&(a.index as u8)) || lit {
             near.push((d, a.index as u8));
         }
@@ -348,6 +352,11 @@ impl Scene {
     pub fn collect(&mut self, view: &View, pick: Pick, lod_dist: f32) -> DrawList {
         let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
         let slope = view.tan.map(|t| (1.0 + t * t).sqrt());
+        let tiny = match pick {
+            Pick::Casters => 0.012,
+            Pick::AboveFloor => 0.016,
+            Pick::All | Pick::Floor => 0.0,
+        };
         let mut out = DrawList::default();
         let mut far = Vec::new();
         for (module, part) in self.parts.iter().enumerate() {
@@ -375,6 +384,10 @@ impl Scene {
                     || dot(v, view.right).abs() > ahead * view.tan[0] + r * slope[0]
                     || dot(v, view.up).abs() > ahead * view.tan[1] + r * slope[1]
                 {
+                    continue;
+                }
+                // Specks far away cost a draw and show nothing in a reflection or a shadow.
+                if tiny > 0.0 && !floor && dot(v, v).sqrt() * tiny > r {
                     continue;
                 }
                 if pick == Pick::Casters

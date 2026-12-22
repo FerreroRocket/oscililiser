@@ -140,7 +140,12 @@ fn lamp_light(piece: u32, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, gloss: f32, 
         let l = to / max(d, 0.05);
         // Lamps shine out of their alcove; what is behind them only gets the bounce.
         let front = smoothstep(-0.75, 0.25, dot(-l, F.alcove_facing[i].xyz)) * 0.8 + 0.2;
-        let fall = win * win / (0.07 + d2 * 0.105) * front;
+        // Smoothly nothing beyond the alcove's mouth, so no stone's lamp list can show.
+        let ahead = -dot(to, F.alcove_facing[i].xyz);
+        let aside = sqrt(max(d2 - ahead * ahead, 0.0)) / (5.5 + 0.8 * max(ahead, 0.0));
+        let cone = 1.0 - smoothstep(0.65, 1.0, aside);
+        if cone <= 0.0 { continue; }
+        let fall = win * win / (0.07 + d2 * 0.105) * front * cone;
         // Hot near the lamp, deep colour farther out.
         let pure = lamp.rgb / max(max(lamp.r, max(lamp.g, lamp.b)), 1e-4);
         let c = lamp.rgb * mix(vec3<f32>(1.0), pure, min(d * 0.2, 1.2)) + vec3<f32>(0.14, 0.12, 0.10) * (lamp.w / (0.4 + d2));
@@ -187,8 +192,12 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     let v = to_eye / max(dist, 1e-3);
     let px = dist * F.cam_up.w * 2.0 * F.size.w; // a pixel, m
     // Lines finer than a pixel fade instead of shimmering.
-    let vein = i.local.w * clamp(0.035 / px, 0.30, 1.0);
-    let edge = i.normal.w * clamp(0.014 / px, 0.12, 1.0);
+    // Both are interpolated over whole faces: a vein is a line at most 4 cm to each side of its spine,
+    // an edge one of 2 cm.
+    let off_vein = (1.0 - i.local.w) * px / max(fwidth(i.local.w), 1e-4);
+    let vein = i.local.w * (0.12 + 0.88 * (1.0 - smoothstep(0.018, 0.045 + px, off_vein))) * clamp(0.035 / px, 0.30, 1.0);
+    let off_edge = (1.0 - i.normal.w) * px / max(fwidth(i.normal.w), 1e-4);
+    let edge = i.normal.w * (1.0 - smoothstep(0.006, 0.022 + px, off_edge)) * clamp(0.014 / px, 0.12, 1.0);
     var nl = normalize(i.normal.xyz);
     if !front { nl = -nl; }
     let flat_n = quat_rotate(q, nl);
@@ -306,6 +315,8 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         // Gold mirrors the whole coloured room, not just the lamps.
         let around = lamps.diffuse * 0.7 + keys.diffuse * 0.25 + F.ambient.rgb * 2.0 + S.world_light.rgb * open;
         color += f0 * around * (0.35 + rim) * ao * clamp(0.02 / px, 0.25, 1.0);
+        // Trodden dull underfoot, or a key light turns the inlay into the brightest thing in the room.
+        if zone == ZONE_FLOOR { color *= 0.2; }
     }
     color += S.world_light.rgb * rim * open * 0.55;
 
@@ -320,7 +331,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         let ax = abs(rest.x);
         let reach = 1.0 - 0.80 * mix(smoothstep(7.4, 9.5, ax), smoothstep(12.0, 20.0, ax) * 0.6, transept);
         let sticks = mix(albedo, vec3<f32>(luminance(albedo)), 0.7) * 1.35 + f0 * 0.25;
-        color += skin_light(s) * sticks * (0.12 + 0.88 * ao) * (0.14 + 0.86 * facing) * reach * (1.0 - 0.5 * joint);
+        color += skin_light(s) * sticks * (0.12 + 0.88 * ao) * (0.14 + 0.86 * facing) * reach * select(1.0, 0.09, zone == ZONE_FLOOR) * (1.0 - 0.5 * joint);
     }
 
     // ---- light inside the stone
@@ -328,16 +339,19 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
     if mat_id != 4u {
         let pulses = pulse_light(flow, rest.z, zone, 0.5);
         var glow = vec3<f32>(0.0);
+        let floor_dim = select(1.0, 0.35, zone == ZONE_FLOOR);
         if vein > 0.004 {
             let breath = 0.65 + 0.35 * sin(flow * 0.7 - F.stone.w * 1.3 + rest.z * 0.23);
             let v2 = vein * vein;
-            glow += theme * (F.stone.x * breath * v2 * 0.75);
-            // Light runs in filaments inside the vein, not as flat paint.
-            let streak = textureSampleLevel(grain_tex, repeat_samp, vec3<f32>(rest.x * 0.9, flow * 0.16 - F.stone.w * 0.10, rest.z * 0.9), 0.0).a;
-            let threads = 0.35 + 1.5 * streak * streak + 0.6 * edge;
+            // Light runs in thin threads inside the stone, not as flat paint. Far off they blend.
+            let at = vec3<f32>(rest.x * 3.4, flow * 0.22 - F.stone.w * 0.05, rest.z * 3.4);
+            let blur = max(log2(px * 3.4 * 64.0), 0.0);
+            let fibre = textureSampleLevel(grain_tex, repeat_samp, at, blur).a;
+            let threads = select(0.8, mix(0.10 + 2.6 * smoothstep(0.47, 0.72, fibre), 0.9, clamp(blur * 0.4, 0.0, 1.0)) + 0.6 * edge, zone != ZONE_FLOOR);
+            glow += theme * (F.stone.x * breath * v2 * 0.75 * threads);
             glow += pulses * (v2 * 2.4 * threads);
             let strength = max(pulses.r, max(pulses.g, pulses.b));
-            glow += F.colors[3].rgb * (strength * strength * v2 * v2 * 0.35);
+            glow += F.colors[3].rgb * (strength * strength * v2 * v2 * 0.35 * threads);
         }
         // Marbling in the plain stone: a faint net that lights up as a front passes.
         if S.counts.x > 0u || F.stone.x > 0.01 {
@@ -349,7 +363,7 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
             // Light seeps through the whole block behind the front.
             glow += pulses * albedo * 0.10;
         }
-        color += glow;
+        color += glow * floor_dim;
     }
 
     // ---- cracks

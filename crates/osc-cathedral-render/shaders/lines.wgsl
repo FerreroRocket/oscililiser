@@ -48,7 +48,10 @@ fn vs_line(@builtin(vertex_index) vi: u32, @location(5) piece: u32) -> LineOut {
     // Tubes have a real width, but never less than about 1.2 px: farther ones get dimmer instead.
     let px_per_m = half_px.y / F.cam_up.w / c.w;
     let want = WORLD_HALF * px_per_m;
-    let half = clamp(want, 0.6, 14.0);
+    let cap = max(F.size.y * 0.0019, 1.2);
+    let half = clamp(want, 0.6, cap);
+    // Lines right in front of you stay slim and step back.
+    let close = clamp(cap / want, 0.35, 1.0);
     let thin = clamp(want / 0.6, 0.12, 1.0);
     let reach = half * 1.0 + 1.2;
     let off = (nrm * side + dir * (end * 2.0 - 1.0) * 0.3) * reach;
@@ -66,7 +69,7 @@ fn vs_line(@builtin(vertex_index) vi: u32, @location(5) piece: u32) -> LineOut {
     let hue = 0.5 + 0.5 * sin(rest.z * 0.09 + flow * 0.11 - F.stone.w * 0.25);
     let tint = mix(F.colors[0].rgb, F.colors[1].rgb, hue);
     let depth = 1.0 / (1.0 + c.w * 0.03);
-    o.color = tint * thin * depth;
+    o.color = tint * thin * depth * close * select(1.0, 0.55, p.zone == ZONE_FLOOR);
     // Loose stones flicker like bad tubes.
     let loose = poses[piece].pos.w;
     if loose > 0.0 {
@@ -91,7 +94,7 @@ fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
     let run = fract(i.flow_z.x * 0.055 - F.stone.w * 0.12 + i.flow_z.y * 0.021);
     level *= 0.72 + 0.7 * pow(run, 6.0);
     let pulses = pulse_light(i.flow_z.x, i.flow_z.y, i.zone, 0.4);
-    let glow = i.color * level * 1.5 + pulses * (0.25 + min(level, 1.0)) * 2.2 * (0.3 + 0.7 * min(length(i.color), 1.0));
+    let glow = i.color * level * 1.5 + pulses * (0.25 + min(level, 1.0)) * 1.6 * (0.3 + 0.7 * min(length(i.color), 1.0));
     let w = max(i.screen.z, 1e-4);
     let x = abs(i.screen.x) / w;
     let half = max(i.screen.y / w, 0.1);
