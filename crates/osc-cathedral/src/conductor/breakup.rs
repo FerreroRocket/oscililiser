@@ -101,6 +101,10 @@ pub struct Breakup {
     pub landed: bool,
     /// Beats after an explosion at which the stone skeleton lets go too.
     bones_wait: f32,
+    /// Stones have weight ([`Break::heavy`]).
+    pub heavy: bool,
+    /// See [`Break::blast`].
+    blast: Tween,
 }
 
 impl Default for Breakup {
@@ -127,6 +131,8 @@ impl Default for Breakup {
             low_bars: 0,
             landed: false,
             bones_wait: BONES_WAIT_BEATS,
+            heavy: false,
+            blast: Tween::at(0.0),
         }
     }
 }
@@ -153,6 +159,7 @@ impl Breakup {
             return;
         }
         self.aim(eye);
+        self.blast = Tween::at(0.0);
         self.amount = amount.clamp(0.0, 1.0);
         let a = self.amount;
         for (i, z) in self.zones.iter_mut().enumerate() {
@@ -198,11 +205,13 @@ impl Breakup {
         if !matches!(self.phase, Phase::Closed | Phase::Lift { .. }) || amount <= 0.0 {
             return;
         }
-        let secs = ear.beats_s(1.0);
+        self.blast = Tween::at(0.0);
+        let secs = ear.beats_s(if self.heavy { 4.0 } else { 1.0 });
+        let ease = if self.heavy { Ease::Smooth } else { Ease::Out };
         let vault = &mut self.zones[Zone::NaveVault as usize];
         let (out, float) = if slight { (0.0, 0.15) } else { (0.2, 0.4) };
-        vault[OUT].go(out * amount, at, secs, Ease::Out);
-        vault[FLOAT].go(float * amount, at, secs, Ease::Out);
+        vault[OUT].go(out * amount, at, secs, ease);
+        vault[FLOAT].go(float * amount, at, secs, ease);
         let bars = if slight { 1.0 } else { 3.0 };
         self.phase = Phase::Lift {
             until: at + ear.beats_s(BAR * bars),
@@ -251,7 +260,13 @@ impl Breakup {
     /// Choose a way of bursting, never the same twice running.
     fn next_variant(&self, neon: f32) -> u32 {
         let mut w = [1.3, 1.0, 0.9, 0.45 * neon];
-        if self.bursts > 0 {
+        if self.heavy && self.bursts > 0 {
+            // A drop blows it apart; later in the bar count it rather comes down under its own weight.
+            w[EXPLODE as usize] = if self.phase == Phase::Open { 0.5 } else { 4.5 };
+            if self.variant != EXPLODE {
+                w[self.variant as usize] = 0.0;
+            }
+        } else if self.bursts > 0 {
             w[self.variant as usize] = 0.0;
         } else {
             return EXPLODE;
@@ -312,6 +327,9 @@ impl Breakup {
     fn settle_to(&mut self, at: f64, ear: &Ear, variant: u32) {
         let beat = f64::from(ear.period);
         let a = self.amount.clamp(0.0, 1.0);
+        if self.heavy {
+            self.blast = Tween::at(f32::from(u8::from(variant == EXPLODE)));
+        }
         for i in 0..NUM_ZONES {
             let (out, fall, float, delay) = match variant {
                 EXPLODE => (EXPLODE_OUT[i], 0.0, EXPLODE_FLOAT[i], 0.0),
@@ -331,6 +349,26 @@ impl Breakup {
                 Ease::Out
             };
             let z = &mut self.zones[i];
+            if self.heavy {
+                let wait = f64::from(self.bones_wait) * beat;
+                let bones = if variant == EXPLODE {
+                    EXPLODE_BONES[i] * a
+                } else {
+                    0.0
+                };
+                // Out of the way early, a long glide after; or slowly down, faster and faster.
+                let (long, ease) = match variant {
+                    EXPLODE => ((24.0 * beat).max(7.0), Ease::Blast),
+                    VAULT_FIRST => ((14.0 * beat).max(5.0), Ease::Smooth),
+                    _ => ((20.0 * beat).max(7.0), Ease::Smooth),
+                };
+                z[OUT].go(out * a, start, long, ease);
+                z[FALL].go(fall * a, start, (24.0 * beat).max(9.0), Ease::Smooth);
+                z[FLOAT].go(float * a, start, dur.max(2.0), Ease::Smooth);
+                z[GATHER].go(0.0, start, dur, Ease::Smooth);
+                z[BONES].go(bones, start + wait, 12.0 * beat, Ease::Smooth);
+                continue;
+            }
             z[OUT].go(out * a, start, dur, Ease::Out);
             z[FALL].go(fall * a, start, dur * 1.5, ease);
             z[FLOAT].go(float * a, start, dur.min(1.2), Ease::Out);
@@ -364,7 +402,9 @@ impl Breakup {
     pub fn end(&mut self, ear: &Ear, again: bool) {
         match self.phase {
             Phase::Open => {
-                let land = ear.t + ear.to_downbeat(3.0);
+                // Weight takes its time, except when the music has stopped.
+                let slow = self.heavy && !ear.silent;
+                let land = ear.t + ear.to_downbeat(if slow { 7.0 } else { 3.0 });
                 self.call_home(ear.t, land, again, Ease::In);
             }
             Phase::Returning {
@@ -618,6 +658,8 @@ impl Breakup {
             crack: (self.crack + self.flare.value(t)).clamp(0.0, 1.0),
             formation: self.formation,
             turn: self.turn,
+            heavy: self.heavy,
+            blast: self.blast.value(t),
         }
     }
 }

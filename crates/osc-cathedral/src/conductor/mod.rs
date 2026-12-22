@@ -34,7 +34,7 @@ use osc_core::cathedral::{
     AlcoveLight, CathedralCamera, CathedralState, NUM_ALCOVES, Rgb, World, Zone,
 };
 use osc_core::color::Color;
-use osc_core::config::{CathedralConfig, CathedralTheme, FlashConfig};
+use osc_core::config::{CathedralConfig, CathedralLook, CathedralTheme, FlashConfig};
 use osc_core::{Config, Event, EventKind, MusicState, Section, VoiceFrame};
 use osc_director::{FlashLimiter, FlashRequest};
 use tune::*;
@@ -206,6 +206,11 @@ impl Conductor {
         c
     }
 
+    /// How the building comes apart: with weight in the new look, as in 0.5.0 in the classic one.
+    pub fn set_look(&mut self, look: CathedralLook) {
+        self.breakup.heavy = look == CathedralLook::New;
+    }
+
     /// Apply changed settings without restarting the show.
     pub fn set_config(&mut self, config: &Config) {
         let k = &config.cathedral;
@@ -217,6 +222,7 @@ impl Conductor {
             if x.is_finite() { x.clamp(lo, hi) } else { or }
         };
         self.cfg = k.clone();
+        self.set_look(k.look);
         self.cfg.brightness = fix(k.brightness, 0.2, 1.5, 1.0);
         self.cfg.pulse = fix(k.pulse, 0.0, 1.5, 1.0);
         self.cfg.destruction = fix(k.destruction, 0.0, 1.5, 1.0);

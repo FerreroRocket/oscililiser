@@ -5,6 +5,7 @@ use common::*;
 use osc_cathedral::Conductor;
 use osc_core::Section::{Drop, Groove, Intro};
 use osc_core::cathedral::{CathedralState, Zone};
+use osc_core::config::CathedralLook;
 use osc_core::{Event, EventKind};
 
 fn add(song: &mut Song, kind: EventKind, time: f64) {
@@ -48,13 +49,19 @@ fn whole_at_first_whatever_the_music_says() {
 
 #[test]
 fn a_real_drop_is_never_held_back() {
-    for bpm in [128.0, 174.0] {
+    let (old, new) = ((CathedralLook::Classic, 0.8), (CathedralLook::New, 0.6));
+    for (bpm, (look, far)) in [(128.0, old), (174.0, old), (128.0, new), (174.0, new)] {
         let mut song = song(bpm, &[(Intro, 4), (Drop, 16)]);
         let at = song.drops[0];
         add(&mut song, EventKind::SubReturn, at);
-        let frames = play(&song, &mut Conductor::new(&config()), 60.0, |_, _| {});
+        let frames = play(
+            &song,
+            &mut Conductor::new(&config_in(look)),
+            60.0,
+            |_, _| {},
+        );
         let soon = |f: &&Frame| f.t > at && f.t < at + 4.0;
-        assert!(frames.iter().filter(soon).any(|f| open(&f.state).0 > 0.8));
+        assert!(frames.iter().filter(soon).any(|f| open(&f.state).0 > far));
         assert!(frames.iter().filter(soon).any(|f| f.state.strobe > 0.3));
     }
 }

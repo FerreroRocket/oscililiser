@@ -61,7 +61,7 @@ struct SceneUniform {
     eye: [f32; 4],
     /// rgb = light of the open world on the stone, w = how open the building is.
     world_light: [f32; 4],
-    /// x = pulses in use, y = quality detail, zw unused.
+    /// x = pulses in use, y = quality detail, z = 1: stone breaks along its joints, w unused.
     counts: [u32; 4],
     /// Indices of the pulses in use.
     pulses: [[u32; 4]; 6],
@@ -75,7 +75,8 @@ pub struct Scene {
     pieces: Vec<Piece>,
     radius: Vec<f32>,
     role: Vec<Role>,
-    poses: Vec<Pose>,
+    /// Where every stone is now.
+    pub poses: Vec<Pose>,
     moved: bool,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -338,7 +339,7 @@ impl Scene {
                     open
                 }
             }),
-            counts: [0, detail, 0, 0],
+            counts: [0, detail, u32::from(s.broken.heavy), 0],
             ..Default::default()
         };
         for (i, a) in plan::alcoves().iter().enumerate() {

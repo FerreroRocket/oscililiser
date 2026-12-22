@@ -246,6 +246,11 @@ pub struct Break {
     pub formation: Formation,
     /// Turns of the formation. Continuous.
     pub turn: f32,
+    /// The stones have weight: they part along their joints, start slowly and shed bricks and dust. Off = the
+    /// classic look's motion.
+    pub heavy: bool,
+    /// With `heavy`: how violently stones part now, 0 = they crumble off, 1 = an explosion.
+    pub blast: f32,
 }
 
 /// What lies outside the church.

@@ -3,6 +3,7 @@ mod common;
 use common::*;
 use osc_cathedral::Conductor;
 use osc_core::cathedral::{CathedralState, Zone};
+use osc_core::config::CathedralLook;
 
 fn most(s: &CathedralState, f: impl Fn(&osc_core::cathedral::ZoneBreak) -> f32) -> f32 {
     s.broken.zones.iter().map(f).fold(0.0, f32::max)
@@ -151,9 +152,17 @@ fn check_ranges(s: &CathedralState) {
 /// Whole-show invariants on both tempi and three frame rates.
 #[test]
 fn the_show_holds_together() {
-    for (bpm, fps) in [(174.0, 60.0), (140.0, 30.0), (140.0, 144.0)] {
+    let (old, new) = (CathedralLook::Classic, CathedralLook::New);
+    for (bpm, fps, look) in [
+        (174.0, 60.0, old),
+        (140.0, 30.0, old),
+        (140.0, 144.0, old),
+        (174.0, 60.0, new),
+        (140.0, 30.0, new),
+        (140.0, 144.0, new),
+    ] {
         let song = song(bpm, &ARRANGEMENT);
-        let frames = play(&song, &mut Conductor::new(&config()), fps, |_, _| {});
+        let frames = play(&song, &mut Conductor::new(&config_in(look)), fps, |_, _| {});
         let mut last_whole = 0.0;
         let mut flashes = Vec::new();
         let mut lit = false;
@@ -215,7 +224,10 @@ fn the_show_holds_together() {
                     };
                     s.keys.iter().map(at).sum()
                 };
-                assert!((sum(a) - sum(b)).abs() < 8.0 * dt, "key light {}", f.t);
+                let step = (sum(a) - sum(b)).abs() / dt;
+                // (With weight, the stones may land on a kick, which adds its own accent.)
+                let most = if look == new { 12.0 } else { 8.0 };
+                assert!(step < most, "key light {} {step}", f.t);
                 // The world changes only through its cross-fade.
                 if a.world.kind != b.world.kind {
                     assert_eq!(b.world.kind, a.world.next, "{}", f.t);

@@ -12,6 +12,8 @@ pub enum Ease {
     Out,
     /// Slow start, hard landing (stones flying home).
     In,
+    /// A blast with weight: a hard start, then a long glide.
+    Blast,
 }
 
 impl Ease {
@@ -20,6 +22,10 @@ impl Ease {
             Ease::Smooth => x * x * (3.0 - 2.0 * x),
             Ease::Out => 1.0 - (1.0 - x) * (1.0 - x) * (1.0 - x),
             Ease::In => x * x * x,
+            Ease::Blast => {
+                let y = 1.0 - (x * 7.0).min(1.0);
+                0.38 * (1.0 - y * y * y) + 0.62 * x * (2.0 - x)
+            }
         }
     }
 }

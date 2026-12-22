@@ -12,6 +12,8 @@ const LOOK_CLASSIC: &str = include_str!("../shaders/look_classic.wgsl");
 const LOOK_NEW: &str = include_str!("../shaders/look_new.wgsl");
 const HAZE_CLASSIC: &str = include_str!("../shaders/haze_classic.wgsl");
 const HAZE_NEW: &str = include_str!("../shaders/haze_new.wgsl");
+const DEBRIS: &str = include_str!("../shaders/debris.wgsl");
+const DUST: &str = include_str!("../shaders/dust.wgsl");
 const GI_COMMON: &str = include_str!("../shaders/gi_common.wgsl");
 
 /// Pipelines for passes with one sample count.
@@ -44,6 +46,13 @@ pub struct SharedPipes {
     pub mirror_glass: wgpu::RenderPipeline,
     /// Mirrored view.
     pub mirror_lines: wgpu::RenderPipeline,
+}
+
+/// The haze, the dust in it (new look), and the layout of their group 3.
+pub struct HazePipes {
+    pub haze: wgpu::RenderPipeline,
+    pub dust: Option<wgpu::RenderPipeline>,
+    pub layout: wgpu::BindGroupLayout,
 }
 
 /// Shader modules and layouts to build pipelines from.
@@ -167,7 +176,7 @@ impl Builder {
         let mut groups = vec![Some(frame), Some(&scene.layout), Some(&material)];
         groups.extend(look.map(Some));
         let stone: &[&str] = if look.is_some() {
-            &[GEOMETRY, SKINS, STONE, GI_COMMON, LOOK_NEW]
+            &[GEOMETRY, SKINS, STONE, GI_COMMON, LOOK_NEW, DEBRIS]
         } else {
             &[GEOMETRY, SKINS, STONE, LOOK_CLASSIC]
         };
@@ -364,12 +373,7 @@ impl Builder {
     }
 
     /// The haze for a depth buffer with `samples`, and the layout of its group 3.
-    pub fn haze(
-        &self,
-        device: &wgpu::Device,
-        samples: u32,
-        steps: u32,
-    ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+    pub fn haze(&self, device: &wgpu::Device, samples: u32, steps: u32) -> HazePipes {
         let kind = if samples > 1 {
             "texture_depth_multisampled_2d"
         } else {
@@ -377,7 +381,7 @@ impl Builder {
         };
         let source = HAZE.replace("DEPTH_TEXTURE", kind);
         let parts: &[&str] = if self.new_look {
-            &[GEOMETRY, &source, GI_COMMON, HAZE_NEW]
+            &[GEOMETRY, &source, GI_COMMON, HAZE_NEW, DUST]
         } else {
             &[GEOMETRY, &source, HAZE_CLASSIC]
         };
@@ -418,6 +422,87 @@ impl Builder {
             None,
             &[("STEPS", f64::from(steps))],
         );
-        (pipeline, depth)
+        let dust = self.new_look.then(|| {
+            let color = Some(wgpu::ColorTargetState {
+                format: HDR,
+                blend: Some(ADD),
+                // The haze keeps its distances.
+                write_mask: wgpu::ColorWrites::COLOR,
+            });
+            self.bits(
+                device,
+                &module,
+                &layout,
+                ["vs_puff", "fs_puff"],
+                color,
+                None,
+            )
+        });
+        HazePipes {
+            haze: pipeline,
+            dust,
+            layout: depth,
+        }
+    }
+
+    /// Flying chunks of stone in the scene pass (new look only).
+    pub fn chunks(&self, device: &wgpu::Device, samples: u32) -> wgpu::RenderPipeline {
+        self.bits(
+            device,
+            &self.stone,
+            &self.layout,
+            ["vs_chunk", "fs_chunk"],
+            hdr(None, wgpu::ColorWrites::ALL),
+            Some(samples),
+        )
+    }
+
+    /// A pipeline for the instances of debris.rs: in the scene if it has `samples`, else strips over the haze.
+    fn bits(
+        &self,
+        device: &wgpu::Device,
+        module: &wgpu::ShaderModule,
+        layout: &wgpu::PipelineLayout,
+        [vs, fs]: [&str; 2],
+        color: Option<wgpu::ColorTargetState>,
+        samples: Option<u32>,
+    ) -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(vs),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers: &crate::debris::BUFFERS,
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: if samples.is_some() {
+                    wgpu::PrimitiveTopology::TriangleList
+                } else {
+                    wgpu::PrimitiveTopology::TriangleStrip
+                },
+                ..Default::default()
+            },
+            depth_stencil: samples.map(|_| wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Greater),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples.unwrap_or(1),
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &[color],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
     }
 }

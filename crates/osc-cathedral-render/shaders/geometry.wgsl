@@ -21,7 +21,7 @@ struct Seg {
 struct Scene {
     eye: vec4<f32>,         // the walker's eye, 1 = the mirror texture is live
     world_light: vec4<f32>, // rgb, how open the building is
-    counts: vec4<u32>,      // pulses in use, detail 0..2
+    counts: vec4<u32>,      // pulses in use, detail 0..2, 1 = stone breaks along its joints
     pulses: array<vec4<u32>, 6>,
     niche: array<vec4<f32>, 9>, // by alcove: 1 = its walls still stand
 }
@@ -80,6 +80,15 @@ fn crumble_at(rest: vec3<f32>, zone: u32, role: f32) -> f32 {
     let broad = textureSampleLevel(cells_tex, repeat_samp, rest * 0.11, 0.0);
     let grain = textureSampleLevel(grain_tex, repeat_samp, rest * 0.55, 0.0).a;
     f += (broad.a - 0.5) * 0.30 + (grain - 0.5) * 0.12 - 0.10 * (1.0 - smoothstep(0.0, 0.12, broad.r));
+    if S.counts.z == 1u {
+        // It breaks brick by brick: each holds on for its own time, and splits unevenly.
+        let row = floor(rest.y / 0.62);
+        let shift = 0.31 * (row - 2.0 * floor(row * 0.5));
+        let brick = vec3<f32>(floor((rest.x + shift) / 0.62), row, floor((rest.z + shift) / 0.62));
+        f += (hash31(brick + 61.0) - 0.5) * 0.26 + (grain - 0.5) * 0.10;
+        // Never quite gone at 1, never open at 0.
+        return clamp(f, 0.012, 0.99);
+    }
     return clamp(f, 0.0, 1.0);
 }
 

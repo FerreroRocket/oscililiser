@@ -5,6 +5,7 @@ use common::*;
 use osc_cathedral::Conductor;
 use osc_core::Section::{self, Breakdown, BuildUp, Drop, Groove, Intro, Outro};
 use osc_core::cathedral::{CathedralState, World};
+use osc_core::config::CathedralLook;
 
 /// About four minutes at 128, like a flowing track that never drops.
 const FLOWING: [(Section, u32); 5] = [
@@ -98,26 +99,39 @@ fn a_song_without_drops_still_opens_up() {
 #[test]
 fn a_drop_takes_over_at_once() {
     // The build-up and drop arrive while the stone is hovering, or the skeleton is showing.
-    for before in [44, 90] {
-        let arrangement = [(Intro, 8), (Groove, before), (BuildUp, 4), (Drop, 32)];
-        let song = song(128.0, &arrangement);
-        let frames = play(&song, &mut Conductor::new(&config()), 60.0, |_, _| {});
-        let drop = song.drops[0];
-        let build = drop - 4.0 * song.bar();
-        let at = |t: f64| &frames.iter().find(|f| f.t >= t).unwrap().state;
-        // The stone is home (or nearly) once the build-up is a bar and a half old.
-        assert!(!hovering(at(build + 2.5 * song.bar())), "{before}");
-        assert!(at(drop - 0.3).skeleton < 0.1, "{before}");
-        // The drop blasts as usual.
-        assert!(at(drop + 1.0).broken.zones.iter().any(|z| z.out > 0.5));
-        assert!(frames.iter().any(|f| f.t >= drop && f.state.strobe > 0.3));
-        // Straight from the gentle opening, with no build-up.
-        let arrangement = [(Intro, 8), (Groove, before), (Drop, 32)];
-        let song = common::song(128.0, &arrangement);
-        let frames = play(&song, &mut Conductor::new(&config()), 60.0, |_, _| {});
-        let t = song.drops[0] + 1.0;
-        let s = &frames.iter().find(|f| f.t >= t).unwrap().state;
-        assert!(s.broken.zones.iter().any(|z| z.out > 0.5), "{before}");
+    // With weight the blast starts as hard, but takes longer to clear the view.
+    for (look, blast) in [(CathedralLook::Classic, 0.5), (CathedralLook::New, 0.25)] {
+        for before in [44, 90] {
+            let arrangement = [(Intro, 8), (Groove, before), (BuildUp, 4), (Drop, 32)];
+            let song = song(128.0, &arrangement);
+            let frames = play(
+                &song,
+                &mut Conductor::new(&config_in(look)),
+                60.0,
+                |_, _| {},
+            );
+            let drop = song.drops[0];
+            let build = drop - 4.0 * song.bar();
+            let at = |t: f64| &frames.iter().find(|f| f.t >= t).unwrap().state;
+            // The stone is home (or nearly) once the build-up is a bar and a half old.
+            assert!(!hovering(at(build + 2.5 * song.bar())), "{before}");
+            assert!(at(drop - 0.3).skeleton < 0.1, "{before}");
+            // The drop blasts as usual.
+            assert!(at(drop + 1.0).broken.zones.iter().any(|z| z.out > blast));
+            assert!(frames.iter().any(|f| f.t >= drop && f.state.strobe > 0.3));
+            // Straight from the gentle opening, with no build-up.
+            let arrangement = [(Intro, 8), (Groove, before), (Drop, 32)];
+            let song = common::song(128.0, &arrangement);
+            let frames = play(
+                &song,
+                &mut Conductor::new(&config_in(look)),
+                60.0,
+                |_, _| {},
+            );
+            let t = song.drops[0] + 1.0;
+            let s = &frames.iter().find(|f| f.t >= t).unwrap().state;
+            assert!(s.broken.zones.iter().any(|z| z.out > blast), "{before}");
+        }
     }
 }
 

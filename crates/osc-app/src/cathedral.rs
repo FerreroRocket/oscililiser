@@ -561,6 +561,7 @@ impl App {
                 if let Some((_, r)) = renderer {
                     r.set_look(self.style);
                 }
+                self.conductor.set_look(self.style);
                 outln!("look: {}", look_name(self.style).to_lowercase());
             }
             Command::Delay(ms) => match &self.feed.sync {
@@ -615,6 +616,8 @@ impl App {
                 renderer.set_look(self.style);
             }
         }
+        // `G` holds for the session whatever else is saved.
+        self.conductor.set_look(self.style);
         r.print();
         self.config = r.config;
     }

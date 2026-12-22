@@ -3,12 +3,20 @@
 
 use osc_cathedral::{Conductor, Controls, Input};
 use osc_core::cathedral::CathedralState;
+use osc_core::config::CathedralLook;
 use osc_core::{Config, Event, EventKind, MusicState, Section, VoiceFrame};
 
 pub const HOP: f64 = 1.0 / 190.0;
 
 pub fn config() -> Config {
     toml::from_str(include_str!("../../../../config/default.toml")).unwrap()
+}
+
+/// The same show in either look; the classic one moves as in release 0.5.0.
+pub fn config_in(look: CathedralLook) -> Config {
+    let mut c = config();
+    c.cathedral.look = look;
+    c
 }
 
 /// Sections and their length in bars.

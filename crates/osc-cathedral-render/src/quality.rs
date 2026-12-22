@@ -19,6 +19,8 @@ pub struct Tier {
     pub lod_dist: f32,
     /// Rays per light probe and frame (new look only).
     pub rays: u32,
+    /// Chunks of stone and puffs of dust in the air at most (new look only).
+    pub bits: [usize; 2],
     /// Bounced light, soft shadows, scanned materials (`cathedral.look`).
     pub new_look: bool,
 }
@@ -31,6 +33,7 @@ const LOW: Tier = Tier {
     haze_steps: 10,
     lod_dist: 9.0,
     rays: 4,
+    bits: [1500, 120],
     new_look: false,
 };
 const MEDIUM: Tier = Tier {
@@ -41,6 +44,7 @@ const MEDIUM: Tier = Tier {
     haze_steps: 14,
     lod_dist: 18.0,
     rays: 8,
+    bits: [3500, 220],
     new_look: false,
 };
 const HIGH: Tier = Tier {
@@ -51,6 +55,7 @@ const HIGH: Tier = Tier {
     haze_steps: 20,
     lod_dist: 34.0,
     rays: 12,
+    bits: [6000, 340],
     new_look: false,
 };
 

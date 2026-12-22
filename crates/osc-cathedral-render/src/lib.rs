@@ -16,6 +16,7 @@
 //! joins and steadies the samples (after the scene), and swaps the `look_*` functions of the shaders.
 
 mod bounce;
+mod debris;
 pub mod flight;
 pub mod frame;
 mod look;
@@ -31,6 +32,7 @@ mod timer;
 pub mod voxel;
 pub mod world;
 
+use debris::Debris;
 use frame::{DEPTH, FrameBind, FrameLayout, FrameUniform, HDR, View};
 use look::{Look, LookPipes, LookTargets};
 use osc_cathedral::Model;
@@ -76,6 +78,8 @@ struct Tiered {
     haze: wgpu::RenderPipeline,
     haze_layout: wgpu::BindGroupLayout,
     look: Option<LookPipes>,
+    /// New look: chunks in the scene, dust in the haze.
+    bits: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline, Debris)>,
     shadow_array: wgpu::TextureView,
     shadow_maps: [wgpu::TextureView; NUM_KEYS],
     /// Material group without the mirror image (for drawing it).
@@ -136,6 +140,7 @@ pub struct CathedralRenderer {
     /// Built when the new look is first drawn.
     look: Option<Look>,
     voxels: voxel::Voxels,
+    shape: debris::Shape,
     kit: Kit,
     spare: Option<Kit>,
     post: Post,
@@ -185,6 +190,7 @@ impl CathedralRenderer {
             world: World::new(device, queue, &frame, &[1, 4]),
             look: None,
             voxels: voxel::Voxels::new(model),
+            shape: debris::Shape::new(model),
             spare: None,
             post: Post::new(device, &frame.layout, format),
             compare: sampler(Some(wgpu::CompareFunction::GreaterEqual)),
@@ -324,7 +330,7 @@ impl CathedralRenderer {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
                 ..Default::default()
             });
-            let (haze, haze_layout) = self.kit.builder.haze(device, tier.samples, tier.haze_steps);
+            let haze = self.kit.builder.haze(device, tier.samples, tier.haze_steps);
             let black = target(device, "no mirror", [1, 1], HDR, 1);
             let look = self.look.as_mut().filter(|_| tier.new_look).map(|l| {
                 l.bounce.rebind(device, &shadow_array, &self.compare);
@@ -334,8 +340,12 @@ impl CathedralRenderer {
                 tier,
                 look,
                 pipes: self.kit.builder.pass(device, tier.samples),
-                haze,
-                haze_layout,
+                bits: haze.dust.map(|dust| {
+                    let debris = Debris::new(device, self.shape.clone(), tier.bits);
+                    (self.kit.builder.chunks(device, tier.samples), dust, debris)
+                }),
+                haze: haze.haze,
+                haze_layout: haze.layout,
                 shadow_maps: std::array::from_fn(|i| {
                     shadow.create_view(&wgpu::TextureViewDescriptor {
                         dimension: Some(wgpu::TextureViewDimension::D2),
@@ -429,6 +439,9 @@ impl CathedralRenderer {
 
         // ---- this frame's data
         scene.update(queue, s, tier.detail, reflect);
+        if let Some((_, _, d)) = &mut tiered.bits {
+            d.update(queue, s, &scene.poses);
+        }
         scene.begin_lists();
         let main_pick = if stone { Pick::All } else { Pick::Floor };
         let main_list = scene.collect(&camera, main_pick, tier.lod_dist);
@@ -677,6 +690,10 @@ impl CathedralRenderer {
             }
             pass.set_pipeline(if dissolving { &p.stone_open } else { &p.stone });
             scene.draw(&mut pass, &main_list, false);
+            if let Some((chunks, _, d)) = tiered.bits.as_ref().filter(|b| b.2.live[0]) {
+                pass.set_pipeline(chunks);
+                d.draw(&mut pass, 0);
+            }
             self.world.draw(&mut pass, &self.main, tier.samples);
             church(&mut pass);
             pass.set_pipeline(&p.glass);
@@ -722,6 +739,10 @@ impl CathedralRenderer {
             };
             pass.set_bind_group(3, own, &[]);
             pass.draw(0..3, 0..1);
+            if let Some((_, dust, d)) = tiered.bits.as_ref().filter(|b| b.2.live[1]) {
+                pass.set_pipeline(dust);
+                d.draw(&mut pass, 1);
+            }
         }
         self.post
             .encode(encoder, &self.main, view, tier.new_look, &mut self.timer);

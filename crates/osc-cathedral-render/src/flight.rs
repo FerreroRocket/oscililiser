@@ -286,7 +286,7 @@ pub fn pose(
         (0.0, 0.0)
     } else {
         (
-            stagger(z.fall * arrived, 0.45, 1),
+            stagger(z.fall * arrived, if b.heavy { 0.8 } else { 0.45 }, 1),
             stagger(gathering * arrived, 0.5, 2),
         )
     };
@@ -297,6 +297,13 @@ pub fn pose(
         return home;
     }
     let r = |c| rnd(p.seed, i, c);
+    // With weight, stones set off one after the other.
+    let out = if b.heavy {
+        stagger(out / cap, 0.35, 41) * cap
+    } else {
+        out
+    };
+    let mass = smooth(0.4, 3.0, radius);
     let side = if p.pos[0].abs() > 0.3 {
         p.pos[0].signum()
     } else if r(3) < 0.5 {
@@ -329,7 +336,12 @@ pub fn pose(
     // they frame the view; the rest is flung far out sideways, so the sky ahead and above lies open.
     let axis = unit_or([p.pos[0], (p.pos[1] - 7.0) * 0.9, 0.0], [side, 0.3, 0.0]);
     let blast = unit_or(rel, axis);
-    let eased = 1.0 - (1.0 - (out / 0.8).min(1.0)).powf(1.9);
+    let eased = if b.heavy {
+        // From a standstill, the big ones last; the conductor's curve does the rest.
+        (out / 0.8).min(1.0).powf(1.2 + 0.4 * mass)
+    } else {
+        1.0 - (1.0 - (out / 0.8).min(1.0)).powf(1.9)
+    };
     let frames = radius > 1.1 && r(32) < 0.06;
     let aside = [side, 0.02 + 0.50 * r(9), 0.25 * wander[2]];
     let burst: V3 = std::array::from_fn(|k| axis[k] + 0.55 * blast[k] + 0.4 * wander[k]);
@@ -340,10 +352,17 @@ pub fn pose(
     );
     let far = if frames {
         13.0 + 9.0 * r(10) - 0.4 * p.pos[0].abs().min(14.0)
+    } else if b.heavy {
+        32.0 + 46.0 * r(10) + 0.35 * (p.pos[2] - eye[2]).abs()
     } else {
         70.0 + 110.0 * r(10) + 0.6 * (p.pos[2] - eye[2]).abs()
     };
     let mut pos = add(p.pos, dir, far * eased);
+    if b.heavy {
+        // It slips out of its joint first, then its weight bends the way down.
+        let slump = 0.30 * smooth(0.0, 0.2, loose) * (1.0 - 0.7 * b.blast);
+        pos[1] -= slump * (0.4 + 0.6 * mass) + 9.0 * eased * eased * (0.4 + 0.6 * r(42));
+    }
     if frames {
         // Not overhead: come down beside the nave.
         pos[1] = lerp(pos[1], 2.0 + 13.0 * r(33), 0.8 * bend);
@@ -361,7 +380,8 @@ pub fn pose(
         bob(15, 0.8) * 0.35,
     ];
     pos = add(pos, sway, hover);
-    pos = add(pos, dir, jolt * (0.6 + 1.6 * r(16)));
+    let kick = if b.heavy { 0.30 - 0.18 * mass } else { 1.0 };
+    pos = add(pos, dir, jolt * kick * (0.6 + 1.6 * r(16)));
 
     // Falling: slide out past the floor's edge, then drop, faster and faster.
     if fall > 0.0 {
@@ -377,7 +397,10 @@ pub fn pose(
     }
 
     // Tumbling. Bounded angles, so slow time never spins a stone that has just come loose.
-    let turn = eased * (2.0 + 5.0 * r(18)) + fall * fall * (4.0 + 6.0 * r(19));
+    let mut turn = eased * (2.0 + 5.0 * r(18)) + fall * fall * (4.0 + 6.0 * r(19));
+    if b.heavy {
+        turn *= 0.8 - 0.45 * mass;
+    }
     let rock = hover * (0.16 + 0.22 * eased) * bob(24, 0.9) + jolt * 0.12 * wander[0];
     let (s, c) = ((turn + rock) * 0.5).sin_cos();
     let spin_axis = rnd_unit(p.seed, i, 25);
@@ -417,6 +440,10 @@ pub fn pose(
         let k = smooth(0.0, 0.25, loose);
         pos = std::array::from_fn(|j| lerp(pos[j], pushed[j], k));
     }
+    if b.heavy && home.worn > 0.0 {
+        // In the air it goes on falling apart, brick by brick.
+        home.worn += (0.10 + 0.16 * r(43)) * smooth(0.05, 1.0, eased.max(fall));
+    }
     Pose {
         pos,
         loose,
@@ -451,7 +478,7 @@ mod tests {
     fn pose(p: &Piece, i: u32, radius: f32, b: &Break, eye: V3) -> Pose {
         super::pose(p, i, radius, Role::Loose, b, &FloorShow::default(), eye)
     }
-    fn all(z: ZoneBreak, formation: Formation) -> Break {
+    fn all(z: ZoneBreak, formation: Formation, heavy: bool) -> Break {
         Break {
             zones: [z; 12],
             epicentre: [0.0, 8.0, -30.0],
@@ -460,65 +487,71 @@ mod tests {
             drift: 412.3,
             turn: 3.7,
             jolt: 0.8,
+            heavy,
             ..Break::default()
         }
     }
 
     #[test]
     fn whole_or_unreached_is_exactly_at_rest() {
-        let eye = [0.0, 1.7, -4.0];
-        let mut b = all(ZoneBreak::default(), Formation::Rings);
-        for (i, p) in pieces().iter().enumerate() {
-            assert_eq!(pose(p, i as u32, 1.0, &b, eye), Pose::home(p));
-        }
-        b.zones = [ZoneBreak {
-            out: 1.0,
-            fall: 1.0,
-            float: 1.0,
-            gather: 1.0,
-            bones: 1.0,
-        }; 12];
-        b.shock = 0.0;
-        for (i, p) in pieces().iter().enumerate() {
-            assert_eq!(pose(p, i as u32, 1.0, &b, eye), Pose::home(p));
+        for heavy in [false, true] {
+            let eye = [0.0, 1.7, -4.0];
+            let mut b = all(ZoneBreak::default(), Formation::Rings, heavy);
+            for (i, p) in pieces().iter().enumerate() {
+                assert_eq!(pose(p, i as u32, 1.0, &b, eye), Pose::home(p));
+            }
+            b.zones = [ZoneBreak {
+                out: 1.0,
+                fall: 1.0,
+                float: 1.0,
+                gather: 1.0,
+                bones: 1.0,
+            }; 12];
+            b.shock = 0.0;
+            for (i, p) in pieces().iter().enumerate() {
+                assert_eq!(pose(p, i as u32, 1.0, &b, eye), Pose::home(p));
+            }
         }
     }
 
     #[test]
     fn stones_never_reach_the_eye_and_the_floor_stays() {
-        let eye = [1.0, 1.7, -20.0];
-        for f in [
-            Formation::Rings,
-            Formation::Helix,
-            Formation::Tunnel,
-            Formation::Sphere,
-        ] {
-            for step in 1..=20 {
-                let k = step as f32 / 20.0;
-                for (o, d, h, g) in [
-                    (k, 0., 0., 0.),
-                    (0.3, k, 0.2, 0.),
-                    (0.5, 0., 0.5, k),
-                    (0., 0., 1., 0.),
-                ] {
-                    let b = all(
-                        ZoneBreak {
-                            out: o,
-                            fall: d,
-                            float: h,
-                            gather: g,
-                            bones: 1.0,
-                        },
-                        f,
-                    );
-                    for (i, p) in pieces().iter().enumerate() {
-                        let q = pose(p, i as u32, 1.0, &b, eye);
-                        assert!(q.pos.iter().chain(&q.quat).all(|x| x.is_finite()));
-                        if p.zone == Zone::Floor as u32 {
-                            assert!(q.pos[1] <= p.pos[1] && p.pos[1] - q.pos[1] < 0.6);
-                        } else if q.loose >= 0.25 {
-                            let gap = len(add(q.pos, eye, -1.0));
-                            assert!(gap >= EYE_CLEAR + q.shrink - 1e-3, "{gap}");
+        for heavy in [false, true] {
+            let eye = [1.0, 1.7, -20.0];
+            for f in [
+                Formation::Rings,
+                Formation::Helix,
+                Formation::Tunnel,
+                Formation::Sphere,
+            ] {
+                for step in 1..=20 {
+                    let k = step as f32 / 20.0;
+                    for (o, d, h, g) in [
+                        (k, 0., 0., 0.),
+                        (0.3, k, 0.2, 0.),
+                        (0.5, 0., 0.5, k),
+                        (0., 0., 1., 0.),
+                    ] {
+                        let b = all(
+                            ZoneBreak {
+                                out: o,
+                                fall: d,
+                                float: h,
+                                gather: g,
+                                bones: 1.0,
+                            },
+                            f,
+                            heavy,
+                        );
+                        for (i, p) in pieces().iter().enumerate() {
+                            let q = pose(p, i as u32, 1.0, &b, eye);
+                            assert!(q.pos.iter().chain(&q.quat).all(|x| x.is_finite()));
+                            if p.zone == Zone::Floor as u32 {
+                                assert!(q.pos[1] <= p.pos[1] && p.pos[1] - q.pos[1] < 0.6);
+                            } else if q.loose >= 0.25 {
+                                let gap = len(add(q.pos, eye, -1.0));
+                                assert!(gap >= EYE_CLEAR + q.shrink - 1e-3, "{gap}");
+                            }
                         }
                     }
                 }
@@ -528,66 +561,74 @@ mod tests {
 
     #[test]
     fn motion_is_continuous() {
-        // One percent more of anything never teleports a stone.
-        let eye = [0.0, 1.7, -4.0];
-        for (i, p) in pieces().iter().enumerate() {
-            let mut last: Option<Pose> = None;
-            for step in 0..=400 {
-                let k = step as f32 / 400.0;
-                let z = ZoneBreak {
-                    out: k,
-                    fall: 0.0,
-                    float: k,
-                    gather: (k * 1.5 - 0.5).max(0.0),
-                    bones: k,
-                };
-                let q = pose(p, i as u32, 1.0, &all(z, Formation::Rings), eye);
-                if let Some(l) = last {
-                    let d = len(add(q.pos, l.pos, -1.0));
-                    assert!(d < 6.0, "stone {i} jumped {d} m at {k}");
+        for heavy in [false, true] {
+            // One percent more of anything never teleports a stone.
+            let eye = [0.0, 1.7, -4.0];
+            for (i, p) in pieces().iter().enumerate() {
+                let mut last: Option<Pose> = None;
+                for step in 0..=400 {
+                    let k = step as f32 / 400.0;
+                    let z = ZoneBreak {
+                        out: k,
+                        fall: 0.0,
+                        float: k,
+                        gather: (k * 1.5 - 0.5).max(0.0),
+                        bones: k,
+                    };
+                    let q = pose(p, i as u32, 1.0, &all(z, Formation::Rings, heavy), eye);
+                    if let Some(l) = last {
+                        let d = len(add(q.pos, l.pos, -1.0));
+                        assert!(d < 6.0, "stone {i} jumped {d} m at {k}");
+                    }
+                    last = Some(q);
                 }
-                last = Some(q);
             }
         }
     }
 
     #[test]
     fn everything_ends_in_the_depths() {
-        let b = all(
-            ZoneBreak {
-                fall: 1.0,
-                ..Default::default()
-            },
-            Formation::Rings,
-        );
-        for (i, p) in pieces().iter().enumerate() {
-            if p.zone != Zone::Floor as u32 {
-                let q = pose(p, i as u32, 1.0, &b, [0.0, 1.7, -4.0]);
-                assert!(q.pos[1] < -60.0 && q.shrink < 1e-3);
+        for heavy in [false, true] {
+            let b = all(
+                ZoneBreak {
+                    fall: 1.0,
+                    ..Default::default()
+                },
+                Formation::Rings,
+                heavy,
+            );
+            for (i, p) in pieces().iter().enumerate() {
+                if p.zone != Zone::Floor as u32 {
+                    let q = pose(p, i as u32, 1.0, &b, [0.0, 1.7, -4.0]);
+                    assert!(q.pos[1] < -60.0 && q.shrink < 1e-3);
+                }
             }
         }
     }
 
     #[test]
     fn standing_stone_does_not_stir() {
-        let eye = [0.0, 1.7, -4.0];
-        let z = ZoneBreak {
-            out: 0.3,
-            float: 0.5,
-            ..ZoneBreak::default()
-        };
-        let b = all(z, Formation::Rings);
-        let (mut left, mut worn) = (0, 0);
-        for (i, p) in pieces().iter().enumerate().filter(|(_, p)| p.zone < 10) {
-            let fly = |role| super::pose(p, i as u32, 1.0, role, &b, &FloorShow::default(), eye);
-            let rib = fly(Role::Bone);
-            assert_eq!((rib.pos, rib.quat), (p.pos, p.quat));
-            assert!(rib.worn < 0.0);
-            let panel = fly(Role::Panel);
-            left += u32::from(panel.pos != p.pos);
-            worn += u32::from(panel.worn > 0.0);
+        for heavy in [false, true] {
+            let eye = [0.0, 1.7, -4.0];
+            let z = ZoneBreak {
+                out: 0.3,
+                float: 0.5,
+                ..ZoneBreak::default()
+            };
+            let b = all(z, Formation::Rings, heavy);
+            let (mut left, mut worn) = (0, 0);
+            for (i, p) in pieces().iter().enumerate().filter(|(_, p)| p.zone < 10) {
+                let fly =
+                    |role| super::pose(p, i as u32, 1.0, role, &b, &FloorShow::default(), eye);
+                let rib = fly(Role::Bone);
+                assert_eq!((rib.pos, rib.quat), (p.pos, p.quat));
+                assert!(rib.worn < 0.0);
+                let panel = fly(Role::Panel);
+                left += u32::from(panel.pos != p.pos);
+                worn += u32::from(panel.worn > 0.0);
+            }
+            assert!(left > 50 && worn >= left, "{left} {worn}");
         }
-        assert!(left > 50 && worn >= left, "{left} {worn}");
     }
 
     #[test]
