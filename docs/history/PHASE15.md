@@ -50,3 +50,21 @@ Data flow: `Analyzer::voices() -> VoiceFrame` → `Director::set_voices` → `os
 | Breakdown | Slow orbits, long trails, drifting motes, ribbons |
 
 Safety: a lightning strike's bright onset needs a FlashLimiter permit. Without one the arc only crawls.
+
+## 15C results
+`osc-analysis/src/voices/` splits each hop's audio with a 2048 / 512 stereo STFT and soft masks that sum
+to 1 per bin. Tunables: `[analysis.voices]`. Lab: `osc-lab voices <track> --range a..b --out dir`.
+
+- **Cost:** about 2–3 % of one core at 48 kHz (per-stage timing on a loaded machine: 2.1 % at the 10th
+  percentile, 2.9 % median), nothing when disabled. The lab's own CPU line is wall-clock: it is only
+  meaningful on an idle machine.
+- **Latency:** `VoiceFrame::time` trails `MusicState::time` by 10.7–21 ms (the synthesis uses only the
+  newest two hops of each window). Presence takes about 0.5 s to come and go.
+- **Synthetic mixes:** energy share in its own voice: bass 1.00, kick 0.57, hats 0.99, vocal 0.90,
+  lead 0.75, pad 0.56 (its 220 Hz root also feeds bass).
+- **Real tracks:** drum voices flash on every analyser onset; presence drops out in intros and breaks.
+
+Weaknesses: the lead takes most ambiguous mid content (breaks, consonants, stabs), so it is nearly always
+present and the vocal orb gets little energy; a vocal without vibrato or syllables reads as lead or pad;
+toms and break body split between kick, snare and lead; the level normalisers are not reset on a song
+change. Nobody has listened to the voices yet: judged by numbers only.

@@ -5,6 +5,7 @@
 //! - `import-labels <labels.txt> --bpm <bpm>`: Audacity label export → annotation TOML.
 //! - `direct [<annotation.toml|dir>...] --out <dir>`: drive the Director with scripted MusicState (Phase 6a).
 //! - `show [--audio <dir>]`: the Phase 14B lighting desk over the reference tracks (aliveness metrics).
+//! - `voices <track> [--range a..b] --out dir`: Phase 15's voice split.
 //! - `render <wav|csv> --at <t> --out f.png` / `--clip a..b --out c.mp4`: offline frames and clips.
 
 mod analyze;
@@ -22,6 +23,7 @@ mod plot;
 mod render;
 mod scripted;
 mod show;
+mod voices;
 mod wav;
 
 use anyhow::{Context, Result};
@@ -223,6 +225,17 @@ enum Cmd {
         #[arg(long)]
         only: Option<String>,
     },
+    /// Phase 15: split a track into voices: voices.csv, one WAV per voice, shares, presence and CPU.
+    Voices {
+        /// Input WAV or FLAC.
+        track: PathBuf,
+        /// Report and write this time range, e.g. `50..80` (the analyser still runs from the start).
+        #[arg(long, value_parser = parse_range)]
+        range: Option<std::ops::Range<f64>>,
+        /// Output directory.
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Score Phase 4 (sections, drops, jitter/flow/harshness) against the annotations.
     EvalCharacter {
         /// Annotation folder.
@@ -366,6 +379,9 @@ fn import_labels(
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::Voices { track, range, out } => {
+            voices::run(&track, &load_config(cli.config.as_deref())?, range, &out)
+        }
         Cmd::EvalPatterns {
             annotations,
             tracks,

@@ -183,6 +183,67 @@ pub struct AnalysisConfig {
     /// song-change handling. Optional in user configs (defaults apply).
     #[serde(default)]
     pub impact: ImpactConfig,
+    /// Phase 15: the split into voices for the Oscilliscape. Optional in user configs.
+    #[serde(default)]
+    pub voices: VoicesConfig,
+}
+
+/// `[analysis.voices]` (Phase 15). Only used while the Oscilliscape style is showing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct VoicesConfig {
+    /// Frames of the median that finds steady (harmonic) content; 3..31.
+    pub median_time_frames: usize,
+    /// Bins of the median that finds broadband (percussive) content; 3..63.
+    pub median_freq_bins: usize,
+    /// Below this the low end is kick or bass. Hz.
+    pub kick_top_hz: f32,
+    /// Above this nothing is treated as low end. Hz.
+    pub bass_top_hz: f32,
+    /// Lowest steady content that can be vocal, lead or pad. Hz.
+    pub vocal_low_hz: f32,
+    /// Highest vocal content. Hz.
+    pub vocal_high_hz: f32,
+    /// Where hats and cymbals begin. Hz.
+    pub hats_low_hz: f32,
+    /// How long a kick or snare onset keeps its mask open. Milliseconds.
+    pub drum_gate_ms: f32,
+    /// How quickly a voice's presence comes and goes. Seconds.
+    pub presence_s: f32,
+    /// Added to every voice's presence threshold (higher = voices count as present less often). dB.
+    pub presence_offset_db: f32,
+    /// Release of a voice's level. Milliseconds.
+    pub level_release_ms: f32,
+    /// Decay of a voice's onset. Milliseconds.
+    pub onset_decay_ms: f32,
+    /// Weight of the vocal in the split of steady mid content.
+    pub vocal_bias: f32,
+    /// Weight of the lead in the same split.
+    pub lead_bias: f32,
+    /// Weight of the pad in the same split.
+    pub pad_bias: f32,
+}
+
+impl Default for VoicesConfig {
+    fn default() -> Self {
+        VoicesConfig {
+            median_time_frames: 11,
+            median_freq_bins: 21,
+            kick_top_hz: 150.0,
+            bass_top_hz: 250.0,
+            vocal_low_hz: 180.0,
+            vocal_high_hz: 5000.0,
+            hats_low_hz: 6000.0,
+            drum_gate_ms: 90.0,
+            presence_s: 1.0,
+            presence_offset_db: 0.0,
+            level_release_ms: 80.0,
+            onset_decay_ms: 100.0,
+            vocal_bias: 1.0,
+            lead_bias: 1.0,
+            pad_bias: 1.0,
+        }
+    }
 }
 
 /// `[analysis.impact]` (Phase 10E). All contrasts are relative dB of the raw (gain-compensated) band
@@ -1736,6 +1797,33 @@ impl Config {
         }
         if a.bass_fft_every == 0 {
             errs.push("analysis.bass_fft_every must be ≥ 1".into());
+        }
+        let v = &a.voices;
+        for (name, x, lo, hi) in [
+            ("median_time_frames", v.median_time_frames as f32, 3.0, 31.0),
+            ("median_freq_bins", v.median_freq_bins as f32, 3.0, 63.0),
+            ("kick_top_hz", v.kick_top_hz, 60.0, 250.0),
+            ("bass_top_hz", v.bass_top_hz, 100.0, 500.0),
+            ("vocal_low_hz", v.vocal_low_hz, 80.0, 400.0),
+            ("vocal_high_hz", v.vocal_high_hz, 1000.0, 9000.0),
+            ("hats_low_hz", v.hats_low_hz, 3000.0, 9000.0),
+            ("drum_gate_ms", v.drum_gate_ms, 10.0, 500.0),
+            ("presence_s", v.presence_s, 0.1, 5.0),
+            ("presence_offset_db", v.presence_offset_db, -20.0, 20.0),
+            ("level_release_ms", v.level_release_ms, 10.0, 1000.0),
+            ("onset_decay_ms", v.onset_decay_ms, 10.0, 1000.0),
+            ("vocal_bias", v.vocal_bias, 0.0, 4.0),
+            ("lead_bias", v.lead_bias, 0.0, 4.0),
+            ("pad_bias", v.pad_bias, 0.0, 4.0),
+        ] {
+            if !(lo..=hi).contains(&x) {
+                errs.push(format!(
+                    "analysis.voices.{name} must be in {lo}..{hi}, is {x}"
+                ));
+            }
+        }
+        if v.kick_top_hz >= v.bass_top_hz {
+            errs.push("analysis.voices: need kick_top_hz < bass_top_hz".into());
         }
         let t = &self.tree;
         for (name, v, lo, hi) in [
