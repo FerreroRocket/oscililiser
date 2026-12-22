@@ -330,7 +330,23 @@ fn rock_at(j: u32) -> vec4<f32> {
     p.y += 5.0 * sin(phase() * 0.10 + f32(j) * 2.1);
     return vec4<f32>(p, 14.0 + 20.0 * g.z * g.z);
 }
+// Eight ribs that close round the church like a hand: four a side, meeting high above the roof.
+const NEAR_RIBS: u32 = 8u;
+fn near_rib(k: u32, s: f32) -> Rib {
+    let h = seed3(k, 640u) - 0.5;
+    let left = select(1.0, -1.0, k < 4u);
+    let z = 16.0 - 37.0 * f32(k % 4u) + 13.0 * h.x;
+    let a = vec3<f32>(left * (90.0 + 14.0 * h.y), -125.0, z + 26.0 * h.z);
+    let m = vec3<f32>(left * (84.0 + 10.0 * h.z), 150.0 + 24.0 * h.y, z - 12.0 * h.z);
+    let b = vec3<f32>(left * (9.0 + 12.0 * h.x), 118.0 + 22.0 * h.z, z + 22.0 * h.y);
+    let p = mix(mix(a, m, s), mix(m, b, s), s);
+    let knuckle = 1.0 + 0.22 * exp(-sq((fract(s * 5.0 + h.y) - 0.5) * 7.0));
+    return Rib(p, mix(9.5, 3.6, s) * knuckle * smoothstep(1.0, 0.93, s), normalize(mix(m - a, b - m, s)));
+}
 fn rib(j: u32, s: f32) -> Rib {
+    if j >= STRUTS + ROCKS {
+        return near_rib(j - STRUTS - ROCKS, s);
+    }
     if j >= STRUTS {
         let r = rock_at(j - STRUTS);
         let x = s * 2.0 - 1.0;
@@ -377,7 +393,7 @@ fn vs_bones(@builtin(vertex_index) v: u32, @builtin(instance_index) j: u32) -> B
     let flute = 0.10 * sin(a * 3.0 + s * 5.0 + f32(j)) + 0.06 * sin(a * 5.0 - s * 9.0);
     let p = r.p + out * r.r * max(1.0 + 2.6 * lump + flute, 0.2);
     var n = out;
-    if j >= STRUTS {
+    if j >= STRUTS && j < STRUTS + ROCKS {
         n = normalize(out + r.t * (s * 2.0 - 1.0) * 1.2);
     }
     return BoneV(clip(p), p, n, r.t);
@@ -401,9 +417,15 @@ fn fs_bones(v: BoneV) -> @location(0) vec4<f32> {
     let b = n3(q * 3.7);
     let e = vec3<f32>(0.02, 0.0, 0.0);
     let g = vec3<f32>(n3(q + e.xyy).r, n3(q + e.yxy).r, n3(q + e.yyx).r) - a.r;
-    let n = normalize(v.n - g * 7.0 - (b.rgb - 0.5) * 0.5);
+    // Pores and hairline cracks, close by.
+    let d = distance(v.p, F.eye.xyz);
+    let fine = smoothstep(170.0, 50.0, d);
+    let f0 = n3(q * 13.0);
+    let f1 = n3(v.p / 3.1);
+    let n = normalize(v.n - g * 7.0 - (b.rgb - 0.5) * 0.5 - ((f0.rgb - 0.5) * 0.7 + (f1.rgb - 0.5) * 0.45) * fine);
     let pit = smoothstep(0.64, 0.76, a.g) * smoothstep(0.50, 0.60, a.b);
     var c = bone_color(a, b) * (1.0 - 0.75 * pit);
+    c *= mix(1.0, (0.55 + 0.9 * f0.r) * (0.75 + 0.5 * f1.g) * (1.0 - 0.6 * smoothstep(0.035, 0.0, abs(f0.b - 0.5))), fine);
     let to = normalize(v.p - F.eye.xyz);
     let rim = falloff(abs(dot(n, to)), 3.0);
     c = c * light_at(v.p, n) * 1.15 + fog(to) * rim * 0.8;
@@ -464,7 +486,49 @@ const DISTRICTS: array<vec3<f32>, 14> = array<vec3<f32>, 14>(
     vec3<f32>(0.78, 0.42, 0.42),
     vec3<f32>(-0.36, 0.04, -0.93),
 );
+// The first ones sit on the near ribs: three rows a side, then clusters hung from the tips over the roof.
+const NEAR_TOWNS: u32 = 32u;
+fn near_town(i: u32) -> Town {
+    let h = seed3(i, 140u);
+    let g = seed3(i, 143u);
+    let k = i % 8u;
+    let row = i / 8u;
+    let y = vec3<f32>(0.0, 1.0, 0.0);
+    var o: Town;
+    o.on = true;
+    o.up = y;
+    if row == 3u {
+        let r = near_rib(k, 0.72 + 0.22 * h.x);
+        o.rope = 9.0 + 20.0 * h.y;
+        o.p = r.p - y * o.rope;
+        o.size = 0.42 + 0.22 * g.x;
+        o.hangs = 1.0;
+        o.out = vec3<f32>(0.0, 0.0, 1.0);
+        o.side = vec3<f32>(1.0, 0.0, 0.0);
+        o.wide = 20.0;
+        return o;
+    }
+    let r = near_rib(k, array<f32, 3>(0.27, 0.375, 0.50)[row] + 0.05 * (h.x - 0.5));
+    o.out = vec3<f32>(select(-1.0, 1.0, k < 4u), 0.0, 0.0);
+    o.side = cross(y, o.out);
+    o.p = r.p + o.out * r.r * 0.75;
+    o.size = 0.58 + 0.20 * g.x;
+    o.wide = 24.0 + 9.0 * g.y;
+    o.tall = 20.0 + 12.0 * g.z;
+    return o;
+}
+// Where the gangway from a near town leads: along its side, up at the end, across over the nave in the top row.
+fn gangway(i: u32) -> u32 {
+    let row = i / 8u;
+    if row == 2u && i % 8u < 4u && i % 2u == 0u { return i + 4u; }
+    if i % 4u < 3u && row < 3u { return i + 1u; }
+    if row < 2u { return i + 8u; }
+    return i;
+}
 fn town(i: u32) -> Town {
+    if i < NEAR_TOWNS {
+        return near_town(i);
+    }
     let h = seed3(i, 100u);
     let g = seed3(i, 103u);
     let k = seed3(i, 106u);
@@ -676,6 +740,26 @@ fn city_box(i: u32) -> Box {
         pole(&b, t.p - vec3<f32>(0.0, 6.0, 0.0), t.p + vec3<f32>(6.0 * h.x, t.rope + 30.0, 6.0 * h.y), 2.2 * u);
         return b;
     }
+    if ti < NEAR_TOWNS && e >= 1u && e < 4u && gangway(ti) != ti {
+        // A gangway and its rails.
+        let to = town(gangway(ti));
+        let p0 = t.p + (t.out * 13.0 - t.up * 4.0) * u;
+        let p1 = to.p + (to.out * 13.0 - to.up * 4.0) * to.size;
+        let l = normalize(p1 - p0);
+        let x = normalize(cross(l, vec3<f32>(0.0, 1.0, 0.0)) + vec3<f32>(0.0, 0.0, 1e-4));
+        if e == 1u {
+            b.p = 0.5 * (p0 + p1);
+            b.x = x;
+            b.y = l;
+            b.z = cross(x, l);
+            b.half = vec3<f32>(1.25, 0.5 * distance(p0, p1), 0.14);
+            b.kind = DECK;
+        } else {
+            let o = x * select(-1.2, 1.2, e == 2u) + vec3<f32>(0.0, 1.15, 0.0);
+            pole(&b, p0 + o, p1 + o, 0.07);
+        }
+        return b;
+    }
     if e < 7u {
         // Props down to the bone, or pipes along the stacks.
         let a = foot + (t.side * (h.x - 0.5) * s.w * 1.6 - vec3<f32>(0.0, s.h, 0.0) * way + t.out * s.w * 0.5) * u;
@@ -824,6 +908,38 @@ fn fs_city(v: CityV) -> @location(0) vec4<f32> {
     paint *= 1.0 - 0.5 * smoothstep(0.55, 0.80, stain.a);
     let wave = 0.5 + 0.5 * sin(v.uv.x * 9.0);
     paint *= mix(0.85, 0.65 + 0.5 * wave, (1.0 - smoothstep(0.06, 0.22, px)) * step(0.3, h2));
+    // Close by: grime that has run down, and scratches.
+    let close = 1.0 - smoothstep(0.05, 0.16, px);
+    if close > 0.0 {
+        let run = n3(vec3<f32>(v.uv / vec2<f32>(2.6, 13.0), h + 0.2));
+        let spot = n3(vec3<f32>(v.uv / 1.9, h2));
+        paint *= mix(1.0, (0.50 + 1.0 * run.r) * (0.72 + 0.56 * spot.g), close);
+        paint = mix(paint, vec3<f32>(0.050, 0.024, 0.012), close * 0.7 * smoothstep(0.58, 0.72, run.b * 0.6 + spot.r * 0.4));
+    }
+    if n.y < -0.6 && kind != POLE && kind != MAST {
+        // From below. No two alike: planks, patched sheets or bare plate, on a few beams set by eye.
+        let seen = 1.0 - smoothstep(0.15, 0.7, px);
+        let sort = hash11(id * 3.1 + 4.0);
+        let wide = select(0.45, 2.7, sort > 0.45) * (0.8 + 0.5 * h);
+        let row = v.uv.y / wide + 0.25 * sin(v.uv.x * 0.21 + h * 9.0);
+        let r1 = hash21(vec2<f32>(floor(row), id));
+        let piece = hash21(vec2<f32>(floor(v.uv.x / (3.0 + 5.0 * r1) + r1 * 7.0), floor(row) + id));
+        var under_ = mix(vec3<f32>(0.036, 0.031, 0.029), vec3<f32>(0.092, 0.066, 0.046), piece * piece);
+        under_ = mix(under_, vec3<f32>(0.040, 0.070, 0.074), step(0.86, piece) * step(0.45, sort));
+        under_ = mix(under_, vec3<f32>(0.105, 0.042, 0.018), 0.7 * smoothstep(0.45, 0.70, stain.r));
+        let seam = (0.5 - abs(fract(row) - 0.5)) * wide;
+        under_ *= mix(1.0, smoothstep(0.01, 0.035 + px, seam), 0.7 * smoothstep(0.14, 0.04, px));
+        // Beams: here and there, each its own width and a little askew.
+        let bx = v.uv.x / 5.2 + 0.03 * v.uv.y * (h - 0.5);
+        let rb = hash21(vec2<f32>(floor(bx), id + 3.0));
+        let off = abs(fract(bx) - 0.3 - 0.4 * rb) * 5.2;
+        let half_w = (0.10 + 0.26 * rb * rb) * step(0.35, fract(rb * 7.3));
+        let girder = abs(v.uv.y - v.info.w * (h2 - 0.5) * 1.2);
+        under_ *= 0.45 + 0.55 * smoothstep(half_w, half_w + 0.9, off) * smoothstep(0.2, 1.3, girder);
+        let on_beam = max(smoothstep(half_w + px, half_w, off) * step(0.05, half_w), smoothstep(0.28 + px, 0.28, girder));
+        under_ = mix(under_, vec3<f32>(0.070, 0.050, 0.040) * (0.6 + 0.8 * stain.b), on_beam * 0.85);
+        paint = mix(paint * 0.45, under_, seen);
+    }
     var light = light_at(v.p, n);
     // Its neighbours' lamps.
     let d = v.lamp.xyz - v.p;
@@ -853,8 +969,8 @@ fn fs_city(v: CityV) -> @location(0) vec4<f32> {
         var hue = mix(amber(), vec3<f32>(1.0, 0.72, 0.42), r2);
         hue = mix(hue, neon(r2 * 7.0 - floor(r2 * 7.0)), step(0.80, hash11(id * 0.37 + 2.0 + floor(r2 * 3.0))));
         let shimmer = 0.80 + 0.20 * sin(ph * (0.4 + r2 * 2.0) + r2 * 90.0);
-        // Now and then a bad tube.
-        let bad = select(1.0, 0.35 + 0.65 * step(0.35, hash11(floor(ph * 7.0) * 0.17 + r2 * 31.0)), r2 > 0.965);
+        // Now and then a bad tube. Slowly: it may hang close by.
+        let bad = select(1.0, 0.35 + 0.65 * step(0.35, hash11(floor(ph * 1.7) * 0.17 + r2 * 31.0)), r2 > 0.965);
         c += hue * lit * shimmer * bad * (0.75 + 1.7 * chase) * (0.45 + 1.1 * r.y);
     }
     if kind == DECK || (kind == SHACK && h > 0.86) {
@@ -884,7 +1000,7 @@ fn fs_city(v: CityV) -> @location(0) vec4<f32> {
         }
         let frame = line_px(edge - half * 0.12, half * 0.05, px) * step(0.5, h2);
         let glow = 0.10 + mix(min(s, 1.3), 0.17, smoothstep(0.10, 0.30, m)) + 0.7 * frame;
-        let bad = select(1.0, 0.45 + 0.55 * step(0.4, hash11(floor(ph * 6.0) * 0.31 + h)), h2 > 0.86);
+        let bad = select(1.0, 0.45 + 0.55 * step(0.4, hash11(floor(ph * 1.3) * 0.31 + h)), h2 > 0.86);
         let pulse = 0.75 + 0.55 * exp(-4.0 * fract(beat + h)) * (0.4 + bass);
         c = c * 0.3 + neon(h) * glow * bad * pulse * 2.6;
     }
@@ -921,7 +1037,9 @@ fn vs_cables(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> 
     o.pos = NOWHERE;
     let h = seed3(i, 800u);
     let g = seed3(i, 803u);
-    let ti = u32(h.x * 0.999 * array<f32, 3>(50.0, 85.0, 130.0)[min(P.detail, 2u)]);
+    // Every other one between the near towns.
+    let near = i % 2u == 0u;
+    let ti = u32(h.x * 0.999 * select(array<f32, 3>(82.0, 117.0, 162.0)[min(P.detail, 2u)], f32(NEAR_TOWNS), near));
     let t = town(ti);
     if !t.on {
         return o;
@@ -932,7 +1050,7 @@ fn vs_cables(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> 
     var b = a;
     var best = 330.0;
     for (var k = 1u; k < 7u; k++) {
-        let u = town((ti + k * 7u + u32(h.z * 40.0)) % 50u);
+        let u = town(select(NEAR_TOWNS + (ti + k * 7u + u32(h.z * 40.0)) % 50u, (ti + k * 5u + u32(h.z * 31.0)) % NEAR_TOWNS, near));
         let l = distance(u.p, a);
         if u.on && l < best && l > 40.0 {
             best = l;
@@ -946,16 +1064,17 @@ fn vs_cables(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> 
     let l = distance(a, b);
     // Not through the church.
     let mid = 0.5 * (a + b);
-    if l < 8.0 || length((mid - CHURCH).xz) < 100.0 {
+    let sag = l * (0.10 + 0.16 * g.y) * select(1.0, 0.7, near);
+    let clear_ = select(length((mid - CHURCH).xz) >= 100.0, a.x * b.x > 0.0 && min(abs(a.x), abs(b.x)) > 40.0 || min(a.y, b.y) - sag > 50.0, near);
+    if l < 8.0 || !clear_ {
         return o;
     }
-    let sag = l * (0.10 + 0.16 * g.y);
     let e = f32(v / 6u) / f32(CABLE_STEPS);
     let e1 = e + 1.0 / f32(CABLE_STEPS);
     let sway = 0.03 * l * sin(phase() * 0.4 + g.z * TAU);
     let p0 = mix(a, b, e) + vec3<f32>(sway, -sag, 0.0) * 4.0 * e * (1.0 - e);
     let p1 = mix(a, b, e1) + vec3<f32>(sway, -sag, 0.0) * 4.0 * e1 * (1.0 - e1);
-    let bm = beam(p0, p1, 0.24, 0.42, v);
+    let bm = beam(p0, p1, select(0.24, 0.07, near), 0.42, v);
     let far = corner(v).x > 0.0;
     o.pos = bm.pos;
     o.q = bm.q;
@@ -987,7 +1106,7 @@ struct SmokeV {
 }
 @vertex
 fn vs_smoke(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> SmokeV {
-    let towns = array<u32, 3>(50u, 85u, 130u)[min(P.detail, 2u)];
+    let towns = array<u32, 3>(82u, 117u, 162u)[min(P.detail, 2u)];
     let puff = i >= towns;
     let ti = select(i, ((i - towns) / 9u * 7u + 3u) % towns, puff);
     let t = town(ti);
@@ -1087,7 +1206,7 @@ fn vs_lamps(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> D
         let flux = 0.10 + 0.5 * pow(h.x, 4.0) + 2.4 * pow(h.x, 40.0);
         return DotV(s.pos, s.q.xy, mix(vec3<f32>(1.0, 0.80, 0.65), vec3<f32>(0.7, 0.85, 1.0), h.y) * flux * on);
     }
-    let ti = u32(g.x * 0.9999 * array<f32, 3>(50.0, 85.0, 130.0)[min(P.detail, 2u)]);
+    let ti = u32(g.x * 0.9999 * array<f32, 3>(82.0, 117.0, 162.0)[min(P.detail, 2u)]);
     let t = town(ti);
     if !t.on {
         return nothing;
@@ -1105,13 +1224,17 @@ fn vs_lamps(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> D
     let dist = distance(p, F.eye.xyz);
     let fade = 1.0 - thickness(dist, p.y);
     let ph = phase();
+    // None close by: they flicker.
+    if weld && ti < NEAR_TOWNS {
+        return nothing;
+    }
     if weld {
         let busy = smoothstep(0.1, 0.4, sin(ph * 0.23 * (0.6 + h.x) + h.y * TAU));
         let spark = 0.25 + 0.75 * hash11(floor(ph * 11.0) * 0.137 + h.z * 51.0);
         let e = sprite(p, 5.5, 2.0, v);
         return DotV(e.pos, e.q.xy, vec3<f32>(0.65, 0.85, 1.0) * busy * spark * fade * 3.2 * on);
     }
-    let e = sprite(p, 0.42 + 0.35 * h.x, 0.62, v);
+    let e = sprite(p, (0.42 + 0.35 * h.x) * select(1.0, 0.5, ti < NEAR_TOWNS), 0.62, v);
     let chase = exp(-5.0 * fract(length(p.xz) / 170.0 + p.y / 240.0 - F.clock.x)) * (0.4 + F.world2.w);
     let tw = 0.8 + 0.2 * sin(ph * (0.6 + 2.0 * h.z) + g.x * 50.0);
     let hue = hash11(f32(ti) * 3.7 + floor(h.y * 6.0));

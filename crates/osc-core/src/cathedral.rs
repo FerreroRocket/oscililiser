@@ -262,7 +262,7 @@ pub enum World {
     Koi,
     /// Golden sunset under teal aurora; grass that dances.
     Aurora,
-    /// An endless vertical city of lights in fog, with a great ring portal.
+    /// A crooked smugglers' town inside a giant skull, with a ring portal in its nose.
     Undercity,
     /// Dawn clouds and stars crossed by beams and streaking ships.
     Armada,

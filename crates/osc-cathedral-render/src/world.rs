@@ -147,14 +147,14 @@ const ITEMS: &[Item] = &{
             Solid,
         ),
         item(3, "land", Free(72 * 144 * 6), [1; 3], AURORA, true, Solid),
-        // 13 struts and 13 floating rocks: 30 rings of 14 sides.
-        item(4, "bones", Free(30 * 14 * 6), [26; 3], CITY, true, Solid),
-        // 170 pieces of the portal, then towns of 96 boxes (50, 85 or 130 of them: the shader knows too).
+        // 13 struts, 13 floating rocks and 8 ribs round the church: 30 rings of 14 sides.
+        item(4, "bones", Free(30 * 14 * 6), [34; 3], CITY, true, Solid),
+        // 170 pieces of the portal, then towns of 96 boxes (82, 117 or 162 of them: the shader knows too).
         item(
             4,
             "city",
             Free(36),
-            [170 + 96 * 50, 170 + 96 * 85, 170 + 96 * 130],
+            [170 + 96 * 82, 170 + 96 * 117, 170 + 96 * 162],
             CITY,
             true,
             Solid,
@@ -190,13 +190,13 @@ const ITEMS: &[Item] = &{
         item(2, "petals", Free(6), [400, 800, 1200], KOI, true, Glow),
         item(3, "fireflies", Free(6), [250, 450, 700], AURORA, true, Glow),
         item(4, "portal", Free(6), [1; 3], CITY, true, Glow),
-        item(4, "cables", Free(12 * 6), [70, 120, 180], CITY, true, Glow),
+        item(4, "cables", Free(12 * 6), [110, 180, 260], CITY, true, Glow),
         // One glow per town, then puffs of smoke.
         item(
             4,
             "smoke",
             Free(6),
-            [50 + 63, 85 + 108, 130 + 171],
+            [82 + 63, 117 + 108, 162 + 171],
             CITY,
             true,
             Glow,

@@ -46,7 +46,11 @@ pub const WORLD_CHOICES: [Choice; 5] = [
     ("nebula", "Nebula", "a vast nebula with dancing scope orbs"),
     ("koi", "Koi", "a giant cyber koi under a crimson moon"),
     ("aurora", "Aurora", "golden plains under teal aurora"),
-    ("undercity", "Undercity", "an endless city of lights in fog"),
+    (
+        "undercity",
+        "Undercity",
+        "a smugglers' town inside a giant skull",
+    ),
     ("armada", "Armada", "dawn clouds crossed by streaking ships"),
 ];
 
