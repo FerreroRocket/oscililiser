@@ -77,14 +77,14 @@ fn tone(c: vec3<f32>) -> vec3<f32> {
 // Bright coloured light rolls off towards white, and the darks keep their detail.
 override FILM: bool = false;
 fn curve(x: vec3<f32>) -> vec3<f32> {
-    let y = pow(max(x, vec3<f32>(0.0)) * 1.42, vec3<f32>(1.10));
+    let y = pow(max(x, vec3<f32>(0.0)) * 1.78, vec3<f32>(1.24));
     return clamp((y * (y + 0.040)) / (y * (y + 0.66) + 0.085), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 fn film(c: vec3<f32>) -> vec3<f32> {
     let m = max(c.r, max(c.g, c.b));
     if m < 1e-5 { return vec3<f32>(0.0); }
     let hue = c / m * curve(vec3<f32>(m)).x;
-    var o = mix(hue, curve(c), 0.45);
+    var o = mix(hue, curve(c), 0.25);
     let burn = smoothstep(3.0, 22.0, m) * 0.8;
     o = mix(o, curve(vec3<f32>(m)), burn);
     // Cool shadows, warm lights: barely there.
@@ -126,7 +126,7 @@ fn fs_tone(i: Uv) -> @location(0) vec4<f32> {
     let q = (i.uv - 0.5) * vec2<f32>(1.0, 0.85);
     c *= 1.0 - 0.55 * dot(q, q);
     // A little extra saturation: this is a light show.
-    c = max(mix(vec3<f32>(luminance(c)), c, select(1.2, 1.12, FILM)), vec3<f32>(0.0));
+    c = max(mix(vec3<f32>(luminance(c)), c, select(1.2, 1.24, FILM)), vec3<f32>(0.0));
     c = min(c, vec3<f32>(1000.0)) * F.clock.z;
     if FILM { c = film(c); } else { c = tone(c); }
     // Film grain, strongest in the mid tones.

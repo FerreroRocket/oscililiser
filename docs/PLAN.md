@@ -307,7 +307,8 @@ turned to neon by the same analysis. Detail and results: `docs/history/PHASE16.m
 - **`osc-cathedral`** (pure): plan and model of the church, `Conductor` (music → `CathedralState`), `Walker` (camera).
 - **`osc-cathedral-render`**: draws a `CathedralState`. `strobe` comes from the `FlashLimiter`; all other brightening passes
   the renderer's guard, which limits how fast the picture can get brighter.
-- **Tunables:** `[cathedral]` in `config/default.toml`.
+- **Tunables:** `[cathedral]` in `config/default.toml`. `cathedral.look` = `new` (default: bounced light, scanned
+  materials) | `classic` (0.5.0's picture); key `G` switches it for the session.
 - The panel runs the visualiser or the Cathedral, never both.
 
 ### Twinkly tree (`[tree]`)

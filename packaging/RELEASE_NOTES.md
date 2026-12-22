@@ -1,3 +1,9 @@
+## Unreleased
+- **A new look for the Cathedral** (now the default): light bounces around the church, scanned stone, marble, metal and wood, soft and contact shadows, lit haze and a film-like picture.
+- **Prefer the old one?** Pick Classic under LOOK on the Cathedral tab, or press `G` to switch while you're inside. Classic is 0.5.0's picture.
+- The new look needs more from your graphics card. If it stutters, lower Quality or pick Classic.
+- The flash safety limits are unchanged, and cover both looks.
+
 ## New in 0.5.0: the Cathedral
 A second app in the same program: a giant Gothic church you walk around in, which plays the music. Start it from the panel's **Cathedral** tab (it and the visualiser take turns).
 - **A light show in stone:** every alcove has its own lamp in any colour, light runs through the veins of the stone, and quiet parts are lit by moonlight through the stained glass.

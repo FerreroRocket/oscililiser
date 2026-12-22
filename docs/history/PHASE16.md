@@ -65,7 +65,21 @@ They liked it ("very good") and asked for these:
 - **No invisible walls.** A `Collider` knows its zone and role and counts only while its stone stands. Stone that comes back
   round the visitor eases them out. A visitor outside through a hole is brought back in the same way.
 
+## The new look
+`cathedral.look` = `new` (default) | `classic`. Classic is release 0.5.0's picture, verified pixel-identical in 8 scenes. Panel:
+Cathedral tab > LOOK; key `G` switches live for the session; the F3 overlay shows the look; `osc-lab cathedral --look`,
+`church_preview --look`.
+- **Bounced light:** the church is voxelised at 0.5 m (`voxel.rs`); after the shadow maps, compute passes light it and a
+  43×34×81 grid of probes (`bounce.rs`, `gi.wgsl`). Quality sets the rays per probe (4/8/12).
+- **Surfaces** (`look_new.wgsl`): soft-edged shadows, GGX, scanned CC0 Poly Haven materials (`skins.rs`,
+  `assets/materials/README.md`), half-resolution contact shadows (`contact.wgsl`) from a depth prepass in its own pass.
+- **Air and image:** haze lit by the probes (`haze_new.wgsl`); `settle.wgsl` joins the MSAA samples and steadies standing
+  stone over time (no jitter); film tone curve in `post.wgsl`.
+- **Structure:** the shaders call `look_*` hooks, implemented by `look_classic.wgsl` / `look_new.wgsl`. The new look is built
+  lazily on first use. The flash guard is tested for both looks and for switching.
+
 ## Not checked yet
+- **The new look on a real GPU.** It costs more than classic and hasn't been measured. Target: above 90 fps at 3440×1440.
 - **Frame rate on a real GPU.** Everything here ran on a software renderer. If it is slow: `cathedral.quality`,
   then `cathedral.target_fps` (off by default: the user found the changing resolution soft and pixelated). Press `I` for a debug line; resolution changes are printed.
 - **Real recordings.** The songs were played from their annotations; only the demo song went through the analysis as audio.

@@ -18,6 +18,9 @@ its own lamp (any colour), light runs through the veins of the stone, and on dro
 show vast worlds outside. Start it from the control panel's **Cathedral** tab, or with `oscililiser.exe --cathedral`
 (it and the visualiser take turns). Left alone for a while, the camera tours by itself.
 
+It has two looks (**LOOK** on the Cathedral tab, or `G`). **New**, the default, bounces light around the church, with
+scanned materials, soft and contact shadows and lit haze. **Classic** is the 0.5.0 picture and is lighter on the GPU.
+
 | Keys | |
 |---|---|
 | click · Esc | look with the mouse · release it (again: quit) |
@@ -35,3 +38,6 @@ show vast worlds outside. Start it from the control panel's **Cathedral** tab, o
 ## Licence
 
 GPL-3.0, see [LICENSE](LICENSE).
+
+The Cathedral's scanned materials are from [Poly Haven](https://polyhaven.com), CC0; see
+[the list and authors](crates/osc-cathedral-render/assets/materials/README.md).

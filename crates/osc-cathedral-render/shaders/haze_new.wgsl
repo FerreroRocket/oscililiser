@@ -7,5 +7,5 @@
 const LOOK_AIR: bool = true;
 fn look_air(p: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     // Dust throws light forwards: more of what comes from ahead.
-    return toward(around_at(p), dir, 1.2) * (in_grid(p) * 0.0055);
+    return toward(around_at(p), dir, 1.2) * (in_grid(p) * 0.0024);
 }

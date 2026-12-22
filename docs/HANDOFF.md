@@ -10,8 +10,10 @@ Updated 2026-12-22: v0.5.0 is released with Phase 16 (the Cathedral), from its b
   one branch and one PR (base `main`) per phase.
 - **Phase 16** (the Cathedral: a walk-in church that plays the music, `osc-app --cathedral` or the panel's Cathedral tab) is on
   `claude/dazzling-mayer-8ji8k0`: released as v0.5.0, not merged to `main`, no PR. The user tried a first build and liked it; their six wishes are in
-  ("After the user's first try" in PHASE16.md). It runs at 140-180 fps at 3440x1440 on their PC. They find the
-  graphics dated ("2010") and want better light, textures and overall quality at a similar cost, with a way back to this look; see "Not checked yet" and "Known weak spots" in `docs/history/PHASE16.md` first.
+  ("After the user's first try" in PHASE16.md). The classic look runs at 140-180 fps at 3440x1440 on their PC.
+  They found it dated ("2010"), so there is now a new look (`cathedral.look`, default `new`; `classic` or key `G` for 0.5.0's
+  picture), not yet released: see "The new look" in PHASE16.md.
+- **Open (Phase 16):** measure the new look's fps on a real GPU at 3440x1440; target above 90.
 - **Licence:** GPL-3.0 (the user's choice). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
 - **Version:** root `Cargo.toml` is at 0.5.0. Bump it for the next release.

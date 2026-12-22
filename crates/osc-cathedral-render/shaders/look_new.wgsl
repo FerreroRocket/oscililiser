@@ -16,6 +16,8 @@ const TILES: array<f32, 5> = array<f32, 5>(0.55, 0.9, 0.42, 1.6, 0.8); // per me
 
 // ---------------------------------------------------------------- shadows
 
+var<private> pixel: vec2<f32>; // set by look_contact
+
 fn look_shadow(k: u32, p: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
     let q = F.key_vp[k] * vec4<f32>(p + n * 0.05 + l * 0.05, 1.0);
     if q.w <= 0.05 { return 0.0; }
@@ -29,7 +31,8 @@ fn look_shadow(k: u32, p: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
     let size = f32(textureDimensions(shadow_tex).x);
     // A lamp half a metre wide: what is far behind the edge that shades it gets a wide soft rim.
     let per_m = 0.5 / F.key_dir[k].w; // uv per metre, one metre from the light
-    let spin = fract(52.9829189 * fract(dot(p.xy + p.zz, vec2<f32>(37.711056, 41.583715)))) * TAU;
+    // Neighbouring pixels turn the pattern by different, evenly spread amounts, so it reads as a smooth rim.
+    let spin = fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715)))) * TAU;
     let wide = clamp(0.30 * per_m / q.w * 0.5, 1.5 / size, 0.012);
     var near = 0.0;
     var found = 0.0;
@@ -63,6 +66,7 @@ fn look_wrap(nl: f32, ao: f32) -> f32 {
 
 // Darkness in corners and under edges, from the picture's depth (contact.wgsl).
 fn look_contact(at: vec2<f32>, dist: f32) -> f32 {
+    pixel = at;
     if MIRROR { return 1.0; }
     let hs = vec2<i32>(textureDimensions(contact_tex));
     let hp = at * 0.5 - 0.5;
@@ -150,12 +154,16 @@ fn look_surface(s: ptr<function, Surface>, i: VsOut, nl: vec3<f32>, kind: u32, f
         // the edges, down to the rougher stone. Where it broke today it is all rough.
         let where_ = textureSampleLevel(cells_tex, repeat_samp, i.rest.xyz * 0.13, 0.0).a * 0.6
             + textureSampleLevel(grain_tex, repeat_samp, i.rest.xyz * 0.47, 0.0).a * 0.4;
-        let flaked = smoothstep(0.50, 0.62, where_ + 0.16 * (0.5 - t.form.y) + 0.10 * i.normal.w * i.normal.w);
-        let k = max(flaked * 0.80 + 0.20, fresh);
-        let r = wrapped(at * 0.85 + 0.37, dx * 0.85, dy * 0.85, nl, 1);
-        t.skin = mix(t.skin, r.skin * (1.0 - 0.18 * flaked), k);
-        t.form = mix(t.form, r.form, k);
-        t.bump = mix(t.bump, r.bump * 1.15, k);
+        let flaked = smoothstep(0.55, 0.66, where_ + 0.16 * (0.5 - t.form.y) + 0.10 * i.normal.w * i.normal.w);
+        let k = max(flaked * 0.95, fresh);
+        if k > 0.02 {
+            let r = wrapped(at * 0.85 + 0.37, dx * 0.85, dy * 0.85, nl, 1);
+            // The same stone inside, so mostly its light and dark, little of its colour.
+            let skin = mix(vec3<f32>(dot(r.skin, vec3<f32>(0.3, 0.59, 0.11))), r.skin, 0.35) * 0.75 + 0.115;
+            t.skin = mix(t.skin, skin, k);
+            t.form = mix(t.form, r.form, k);
+            t.bump = mix(t.bump, r.bump * 1.15, k);
+        }
         // The rim of a flake catches the light.
         t.skin *= 1.0 + 0.35 * flaked * (1.0 - flaked) * 4.0;
     }
@@ -188,6 +196,8 @@ fn look_surface(s: ptr<function, Surface>, i: VsOut, nl: vec3<f32>, kind: u32, f
             (*s).f0 = vec3<f32>(0.04);
         }
     }
+    // Paler, less yellow stone, so that coloured light stays the colour it is.
+    if layer < 2 { (*s).albedo *= vec3<f32>(0.94, 0.99, 1.20); }
     (*s).albedo *= mix(vec3<f32>(1.0), t.skin * 2.0, tint) * (0.72 + 0.42 * t.form.y);
     (*s).bump = (*s).bump * 0.55 + t.bump * strength;
     // Curvature and carving finer than a pixel make a surface look rougher, instead of sparkling.
@@ -207,7 +217,11 @@ fn look_ambient(p: vec3<f32>, n: vec3<f32>, flat_n: vec3<f32>, rest: vec3<f32>, 
     let base = F.ambient.rgb * (0.55 + 0.35 * n.y + 0.3 * abs(n.x));
     // Bounced light inside a crease keeps some of its strength: pale stone passes it on.
     let open = mix(ao, 1.0, 0.18);
-    return bounced * (2.35 * k * open) + base * mix(1.0, 0.22, k) * ao;
+    // Light that has been round the walls keeps its colour here: real stone would grey it, and the show would
+    // lose its punch.
+    let grey = vec3<f32>(dot(bounced, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let vivid = max(mix(grey, bounced, 1.3), vec3<f32>(0.0));
+    return vivid * (1.45 * k * open * ao) + base * mix(1.0, 0.10, k) * ao;
 }
 fn look_gleam(p: vec3<f32>, n: vec3<f32>, flat_n: vec3<f32>, v: vec3<f32>, gloss: f32, f0: vec3<f32>, ao: f32) -> vec3<f32> {
     let a2 = 2.0 / (gloss + 2.0);
