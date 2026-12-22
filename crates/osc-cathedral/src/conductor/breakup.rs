@@ -30,6 +30,13 @@ const WALLS_FALLS: Amounts = [
 const WALLS_FLOAT: Amounts = [
     0.3, 0.25, 0.25, 0.2, 0.2, 0.1, 0.25, 0.15, 0.05, 0.2, 0.0, 0.5,
 ];
+// A gentle opening: the vault lifts, the walls part.
+const GENTLE_OUT: Amounts = [
+    0.45, 0.3, 0.3, 0.12, 0.12, 0.0, 0.3, 0.15, 0.0, 0.15, 0.0, 0.2,
+];
+const GENTLE_FLOAT: Amounts = [
+    0.5, 0.3, 0.3, 0.2, 0.2, 0.08, 0.35, 0.25, 0.08, 0.25, 0.0, 0.6,
+];
 const VAULT_OUT: Amounts = [
     0.9, 0.75, 0.75, 0.65, 0.65, 0.15, 0.6, 0.5, 0.1, 0.65, 0.05, 0.7,
 ];
@@ -42,10 +49,13 @@ const VAULT_DELAY: Amounts = [
 enum Phase {
     Closed,
     Open,
+    /// Opened gently: hovering until called home.
+    Gentle,
     /// Stones flying home, to land at `land`; `again` = burst once more a bar later.
     Returning {
         land: f64,
         again: bool,
+        gentle: bool,
     },
     /// Whole for a bar between two bursts.
     Held {
@@ -109,6 +119,66 @@ impl Breakup {
         self.phase != Phase::Closed
     }
 
+    /// Broken open by a blast (not merely opened gently).
+    pub fn is_blasted(&self) -> bool {
+        !matches!(
+            self.phase,
+            Phase::Closed | Phase::Gentle | Phase::Returning { gentle: true, .. }
+        )
+    }
+
+    /// Lift and part the stone over `secs`, without a shock.
+    pub fn hover(&mut self, at: f64, secs: f64, amount: f32, eye: [f32; 3]) {
+        if self.phase != Phase::Closed {
+            return;
+        }
+        self.aim(eye);
+        self.amount = amount.clamp(0.0, 1.0);
+        let a = self.amount;
+        for (i, z) in self.zones.iter_mut().enumerate() {
+            z[OUT].go(GENTLE_OUT[i] * a, at, secs, Ease::Smooth);
+            z[FLOAT].go(GENTLE_FLOAT[i] * a, at, secs, Ease::Smooth);
+        }
+        self.phase = Phase::Gentle;
+    }
+
+    /// The hovering stones take a calm shape, or let go of it.
+    pub fn drift_shape(&mut self, ear: &Ear, n: u32) {
+        if self.phase != Phase::Gentle {
+            return;
+        }
+        let dur = ear.beats_s(2.0 * BAR);
+        let gathered = self.zones[0][GATHER].to > 0.0;
+        if !gathered && self.loose_gather(ear.t) == 0.0 {
+            const SHAPES: [Formation; 3] = [Formation::Rings, Formation::Helix, Formation::Sphere];
+            self.formation = SHAPES[(hash(n, 83) * 3.0) as usize % 3];
+        }
+        let to = if gathered { 0.0 } else { 0.6 * self.amount };
+        for zone in [Zone::NaveVault, Zone::NaveWallL, Zone::NaveWallR] {
+            self.zones[zone as usize][GATHER].go(to, ear.t, dur, Ease::Smooth);
+        }
+    }
+
+    /// Close a gentle opening, landing at `land`.
+    pub fn drift_home(&mut self, now: f64, land: f64) {
+        if self.phase == Phase::Gentle {
+            self.call_home(now, land, false, Ease::Smooth);
+            self.phase = Phase::Returning {
+                land,
+                again: false,
+                gentle: true,
+            };
+        }
+    }
+
+    /// Where a burst starts: ahead of the eye, inside the church.
+    fn aim(&mut self, eye: [f32; 3]) {
+        let finite = |x: f32, or: f32| if x.is_finite() { x } else { or };
+        let x = finite(eye[0], 0.0).clamp(-TRANSEPT_END, TRANSEPT_END) * 0.3;
+        let z = (finite(eye[2], -10.0) - 16.0).clamp(APSE_Z, -14.0);
+        self.epicentre = [x, 6.0, z];
+    }
+
     /// The neon-skeleton burst is showing.
     pub fn neon(&self) -> bool {
         self.phase == Phase::Open && self.variant == NEON
@@ -151,7 +221,7 @@ impl Breakup {
         amount: f32,
         bar: u32,
     ) {
-        let fresh = !self.is_open();
+        let fresh = !self.is_blasted();
         self.variant = variant;
         self.bursts = self.bursts.wrapping_add(1);
         self.amount = amount;
@@ -174,10 +244,7 @@ impl Breakup {
             .any(|z| z.iter().any(|tw| tw.value(at) > 0.05));
         if !loose {
             self.shock_from = at;
-            let finite = |x: f32, or: f32| if x.is_finite() { x } else { or };
-            let x = finite(eye[0], 0.0).clamp(-TRANSEPT_END, TRANSEPT_END) * 0.3;
-            let z = (finite(eye[2], -10.0) - 16.0).clamp(APSE_Z, -14.0);
-            self.epicentre = [x, 6.0, z];
+            self.aim(eye);
         }
         self.settle_to(at, ear, self.variant);
     }
@@ -219,7 +286,11 @@ impl Breakup {
                 tw.go(0.0, now, land - now, ease);
             }
         }
-        self.phase = Phase::Returning { land, again };
+        self.phase = Phase::Returning {
+            land,
+            again,
+            gentle: false,
+        };
     }
 
     /// Start home on the next downbeat that leaves time to fly.
@@ -229,8 +300,16 @@ impl Breakup {
                 let land = ear.t + ear.to_downbeat(3.0);
                 self.call_home(ear.t, land, again, Ease::In);
             }
-            Phase::Returning { land, again: true } if !again => {
-                self.phase = Phase::Returning { land, again: false };
+            Phase::Returning {
+                land,
+                again: true,
+                gentle,
+            } if !again => {
+                self.phase = Phase::Returning {
+                    land,
+                    again: false,
+                    gentle,
+                };
             }
             Phase::Held { .. } if !again => self.phase = Phase::Closed,
             _ => {}
@@ -271,8 +350,12 @@ impl Breakup {
             };
             if !soon {
                 self.call_home(t, t + OVERRIDE_HOME_S, false, Ease::Smooth);
-            } else if let Phase::Returning { land, .. } = self.phase {
-                self.phase = Phase::Returning { land, again: false };
+            } else if let Phase::Returning { land, gentle, .. } = self.phase {
+                self.phase = Phase::Returning {
+                    land,
+                    again: false,
+                    gentle,
+                };
             }
         }
     }
@@ -343,6 +426,12 @@ impl Breakup {
 
     pub fn kick(&mut self, at: f64, strength: f32, period: f32) {
         if self.is_open() {
+            // Barely a nudge when it was opened gently.
+            let strength = if self.is_blasted() {
+                strength
+            } else {
+                0.25 * strength
+            };
             self.jolt.hit(at, strength, 0.012, 0.35 * period);
         }
     }
@@ -364,8 +453,13 @@ impl Breakup {
         let t = ear.t;
         self.landed = false;
         match self.phase {
-            Phase::Returning { land, again } if t >= land => {
-                self.landed = true;
+            Phase::Returning {
+                land,
+                again,
+                gentle,
+            } if t >= land => {
+                // A gentle closing lands softly.
+                self.landed = !gentle;
                 self.home_bar = bar;
                 self.phase = if again {
                     Phase::Held {
