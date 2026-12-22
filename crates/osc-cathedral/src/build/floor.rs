@@ -37,8 +37,11 @@ pub fn build(c: &mut Church) {
     let h = S / 2.0;
     let body = |m: &mut Mesh| {
         m.with(material::MARBLE, |m| {
-            let h = h + 0.003;
             m.block(v(-h, -0.25, -h), v(h, 0.0, h), Y, 0.9, 0.0);
+            // Wider below, so that neighbours close the joint without sharing a surface.
+            for x in m.verts.iter_mut().filter(|x| x.p.1 < -0.2) {
+                x.p = x.p.mul(v(1.004, 1.0, 1.004));
+            }
         });
     };
     let e = h - 0.10;

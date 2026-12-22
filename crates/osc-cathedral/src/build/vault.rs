@@ -77,6 +77,7 @@ impl Cell {
 type Web<'a> = &'a dyn Fn(f32, f32) -> V;
 
 /// A web in stones: `bands` from springing to ridge, the upper ones split in two. `g` mirrors it in z.
+#[allow(clippy::too_many_arguments)]
 pub fn web(
     c: &mut Church,
     name: &'static str,
@@ -225,7 +226,6 @@ pub fn boss(c: &mut Church, r: f32, flow: f32) -> Id {
             .collect();
         m.wire_y(&rim);
         m.flow(k, |_| flow);
-        let _ = &m;
     })
 }
 

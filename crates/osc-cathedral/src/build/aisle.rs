@@ -10,7 +10,7 @@ use super::mesh::Mesh;
 use super::piers::{Plan, cut};
 use super::profile::{Arch, Prof, Shaft, cluster, reveal, rib};
 use super::vault::{Cell, Vault};
-use super::wall::{arch_wall, colonnette, face, string_part, surround};
+use super::wall::{arch_wall, colonnette, face, surround};
 use super::{Bay, OUTER, Walls};
 use crate::model::material;
 use crate::plan;
@@ -371,8 +371,6 @@ pub fn build(c: &mut Church, w: &Walls) {
         let a = 100f32.to_radians();
         capital(m, &p, 6.4, SPRING + 0.03, 0.13, 8, (PI - a, PI + a), true);
     });
-    let string = string_part(c, "aisle string", OUTER, 2.35, 3.5, 0.3, 0.16);
-    let _ = string;
     let centre = (OUTER + INNER) / 2.0;
     let mid = v(centre, 0.0, 0.0);
     let shut = shut_wall(c);

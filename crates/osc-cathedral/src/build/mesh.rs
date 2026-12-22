@@ -249,8 +249,8 @@ impl Mesh {
             }
         }
         let n = path.len();
-        for i in 0..if ring { n } else { n - 1 } {
-            if path[i].brk {
+        for (i, q) in path.iter().enumerate().take(if ring { n } else { n - 1 }) {
+            if q.brk {
                 continue;
             }
             let (a, b) = (first + i as u32 * k, first + ((i + 1) % n) as u32 * k);
@@ -484,9 +484,8 @@ impl Mesh {
         if full {
             // Face (smooth) and bevels (flat).
             let first = self.verts.len() as u32;
-            for i in 1..nu - 1 {
-                for j in 1..nv - 1 {
-                    let (a, b) = (gu[i], gv[j]);
+            for (i, a) in gu.iter().enumerate().take(nu - 1).skip(1) {
+                for (j, b) in gv.iter().enumerate().take(nv - 1).skip(1) {
                     let k = self.push(at(i, j), nrm(front, back, a.0, b.0));
                     let x = &mut self.verts[k as usize];
                     x.uv = (a.0, b.0);

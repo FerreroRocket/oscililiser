@@ -71,6 +71,8 @@ fn stones_face_outwards_and_turn_about_their_middle() {
 /// Triangles in a coarse grid, for rays.
 struct Rays {
     tris: Vec<[V; 3]>,
+    /// Which stone each belongs to.
+    owner: Vec<(&'static str, u32)>,
     cells: std::collections::HashMap<[i32; 3], Vec<u32>>,
 }
 
@@ -80,21 +82,26 @@ impl Rays {
     fn new(m: &Model) -> Rays {
         let mut r = Rays {
             tris: vec![],
+            owner: vec![],
             cells: Default::default(),
         };
         for x in &m.modules {
-            for p in &m.pieces[x.first_piece as usize..][..x.piece_count as usize] {
+            for (i, p) in m.pieces[x.first_piece as usize..][..x.piece_count as usize]
+                .iter()
+                .enumerate()
+            {
                 for t in
                     m.indices[x.first_index as usize..][..x.index_count as usize].chunks_exact(3)
                 {
                     let q = [t[0], t[1], t[2]].map(|i| place(p, m.vertices[i as usize].pos));
-                    let at = |f: fn(f32, f32) -> f32| {
+                    // A little wider: the rays move in steps.
+                    let at = |f: fn(f32, f32) -> f32, pad: f32| {
                         [0, 1, 2].map(|k| {
                             let c = q.map(|v| v.arr()[k]);
-                            (f(f(c[0], c[1]), c[2]) / CELL).floor() as i32
+                            ((f(f(c[0], c[1]), c[2]) + pad) / CELL).floor() as i32
                         })
                     };
-                    let (lo, hi) = (at(f32::min), at(f32::max));
+                    let (lo, hi) = (at(f32::min, -0.016), at(f32::max, 0.016));
                     let id = r.tris.len() as u32;
                     for i in lo[0]..=hi[0] {
                         for j in lo[1]..=hi[1] {
@@ -104,15 +111,16 @@ impl Rays {
                         }
                     }
                     r.tris.push(q);
+                    r.owner.push((x.name, i as u32));
                 }
             }
         }
         r
     }
-    /// Nearest hit: distance and whether its front faces the eye.
-    fn hit(&self, o: V, d: V) -> Option<(f32, bool)> {
+    /// The hits up to about a metre behind the nearest one: distance, front or back, triangle.
+    fn all_hits(&self, o: V, d: V) -> Vec<(f32, bool, u32)> {
         let mut last = [i32::MAX; 3];
-        let mut best: Option<(f32, bool)> = None;
+        let mut best: Vec<(f32, bool, u32)> = vec![];
         let mut s = 0.0;
         while s < 90.0 {
             let c = (o + d * s).arr().map(|x| (x / CELL).floor() as i32);
@@ -130,21 +138,18 @@ impl Rays {
                     let t = ao.dot(n) / det;
                     let dao = ao.cross(d);
                     let (u, w) = (f.dot(dao) / det, -e.dot(dao) / det);
-                    if t > 1e-3
-                        && u >= 0.0
-                        && w >= 0.0
-                        && u + w <= 1.0
-                        && best.is_none_or(|b| t < b.0)
-                    {
-                        best = Some((t, det > 0.0));
+                    if t > 1e-3 && u >= 0.0 && w >= 0.0 && u + w <= 1.0 {
+                        best.push((t, det > 0.0, i));
                     }
                 }
-                if best.is_some_and(|b| b.0 < s) {
+                if best.iter().any(|b| b.0 < s) {
                     break;
                 }
             }
             s += 0.015;
         }
+        best.sort_by(|a, b| a.0.total_cmp(&b.0));
+        best.dedup_by_key(|h| h.2);
         best
     }
 }
@@ -167,14 +172,25 @@ fn closed_from_inside() {
         V(1.0, 1.7, -71.5),
     ];
     let (mut open, mut inside_out) = (vec![], vec![]);
-    let n = 1500;
+    let mut fights = std::collections::BTreeMap::new();
+    let n = 2500;
     for e in eyes {
         for i in 0..n {
             let y = 1.0 - 2.0 * (i as f32 + 0.5) / n as f32;
             let r = (1.0 - y * y).sqrt();
             let (s, c) = (i as f32 * 2.399_963).sin_cos();
             let d = V(r * c, y, r * s);
-            match rays.hit(e, d) {
+            let hits = rays.all_hits(e, d);
+            if let Some(a) = hits.first() {
+                for b in &hits[1..] {
+                    let own = |h: &(f32, bool, u32)| rays.owner[h.2 as usize];
+                    if b.0 - a.0 < 1e-3 && b.1 && a.1 && own(a) != own(b) {
+                        *fights.entry((own(a).0, own(b).0)).or_insert(0) += 1;
+                        break;
+                    }
+                }
+            }
+            match hits.first().map(|h| (h.0, h.1)) {
                 None => open.push((e, d)),
                 Some((t, false)) => inside_out.push((e + d * t, t)),
                 _ => {}
@@ -187,6 +203,9 @@ fn closed_from_inside() {
         open.len(),
         &open[..open.len().min(12)]
     );
+    // Where forms cross, two fronts are close for a hair's breadth; over an area they would flicker.
+    let total: i32 = fights.values().sum();
+    assert!(total < 75, "stones share a surface: {total} {fights:?}");
     assert!(
         inside_out.len() < eyes.len() * n / 1000,
         "{} rays meet a back: {:?}",

@@ -25,17 +25,13 @@ pub fn build(c: &mut Church) {
     let z = Zone::Altar;
     let mid = Frame::at(v(0.0, 0.0, plan::ALTAR_Z));
     // Three steps, each in four stones round a core.
-    for (i, (half, y)) in [(3.3f32, 0.3f32), (2.95, 0.6), (2.6, 0.9)]
-        .into_iter()
-        .enumerate()
-    {
+    for (half, y) in [(3.3f32, 0.3f32), (2.95, 0.6), (2.6, 0.9)] {
         let id = c.part("altar step", |m| {
             m.with(material::MARBLE, |m| {
                 m.block(v(-half, y - 0.42, 0.0), v(0.0, y, half), Y, 0.7, 0.035);
             });
             m.wire_y(&[v(-half, y, 0.0), v(-half, y, half), v(0.0, y, half)]);
         });
-        let _ = i;
         for k in 0..4 {
             c.put(
                 id,

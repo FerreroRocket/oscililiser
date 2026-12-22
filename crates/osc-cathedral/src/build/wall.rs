@@ -2,8 +2,8 @@
 
 use super::church::{Church, Id};
 use super::gothic::{
-    ArchWall, Plane, Tracery, arc, arch_path, corbel, foils, glass, jamb_path, leaf, ring, sites,
-    stroke, window_outline,
+    ArchWall, Plane, Tracery, arc, arch_path, foils, glass, jamb_path, leaf, ring, sites, stroke,
+    window_outline,
 };
 use super::math::{Frame, V, Y, steps, v};
 use super::mesh::{Mesh, Pt};
@@ -535,7 +535,6 @@ pub fn build(c: &mut Church, w: &Walls) {
     let string2 = string_part(c, "string course", FACE, 15.36, 3.5, 0.42, 0.24);
     let tri = triforium(c);
     let cler = clerestory(c);
-    let _ = corbel;
 
     let upper = |c: &mut Church, bay: &Bay, deep: bool| {
         for z in [-3.5, 0.0] {

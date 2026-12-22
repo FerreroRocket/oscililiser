@@ -595,9 +595,8 @@ pub fn cluster_with(core: f32, shafts: &[Shaft], per: f32, plain: bool) -> (Vec<
                 j != i && (p.0 - c.0).hypot(p.1 - c.1) < s.r - 1e-5
             })
     };
-    let n = sh.len();
-    for i in 0..n {
-        let (s, c) = (sh[i], ctr(&sh[i]));
+    for (i, &s) in sh.iter().enumerate() {
+        let c = ctr(&s);
         let at = |a: f32| {
             let t = (s.at + a).to_radians();
             (c.0 + s.r * t.cos(), c.1 + s.r * t.sin())

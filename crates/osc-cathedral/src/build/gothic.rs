@@ -154,6 +154,7 @@ fn cusp(m: &mut Mesh, pl: &Plane, pts: &[P2], w: f32, d: f32) {
 }
 
 /// `n` foils inside a circle.
+#[allow(clippy::too_many_arguments)]
 pub fn foils(m: &mut Mesh, pl: &Plane, c: P2, r: f32, n: usize, turn: f32, w: f32, d: f32) {
     let h = PI / n as f32;
     let rf = r * h.sin() / (1.0 + h.sin()) * 1.03;
@@ -531,8 +532,6 @@ pub fn pinnacle(m: &mut Mesh, at: V, r: f32, shaft: f32, spire: f32) {
     ]);
     m.lathe(at, &p, 4, true);
     for i in 0..4 {
-        let (s, c) = (TAU * (i as f32 + 0.5) / 4.0).sin_cos();
-        let _ = (s, c);
         let a = TAU * i as f32 / 4.0;
         let n = v(a.cos(), 0.0, a.sin());
         let pl = Plane::new(at + n * (r * 1.02), n.cross(Y), n);
@@ -730,8 +729,8 @@ pub fn figure(m: &mut Mesh, at: Frame, h: f32, kind: Kind, seed: u32) {
     m.skin(&body, &|i, _| if i == 0 { 1.0 } else { 0.0 });
     // A mantle over it: hanging in swags from the shoulders, higher on one side.
     if !m.lod {
-        let side = if seed.is_multiple_of(2) { 1.0 } else { -1.0 };
-        let mantle: Vec<Vec<V>> = steps(0.0, 1.0, 6)
+        let side = if seed % 2 == 0 { 1.0 } else { -1.0 };
+        let mantle: Vec<Vec<V>> = [0.0, 0.015, 0.2, 0.4, 0.6, 0.8, 1.0]
             .into_iter()
             .map(|r| {
                 (0..n)
@@ -750,7 +749,9 @@ pub fn figure(m: &mut Mesh, at: Frame, h: f32, kind: Kind, seed: u32) {
                         }
                         // Swags: folds run across the body, not down.
                         let f = (y * 17.0 + side * 2.6 * t.cos() + turn).sin().abs();
-                        let k = 1.06 + 0.07 * f * (1.0 - r * 0.8) + 0.05 * (1.0 - r);
+                        let k = 1.03
+                            + 0.06 * f * (1.0 - r * 0.8)
+                            + if r == 0.0 { -0.09 } else { 0.03 * (1.0 - r) };
                         p(
                             a * k * t.cos() + lean(y),
                             y,
@@ -760,28 +761,49 @@ pub fn figure(m: &mut Mesh, at: Frame, h: f32, kind: Kind, seed: u32) {
                     .collect()
             })
             .collect();
-        m.skin(&mantle, &|i, _| if i == 0 { 1.0 } else { 0.0 });
+        m.skin(&mantle, &|i, _| if i == 1 { 1.0 } else { 0.0 });
     }
     let hx = sway * 0.5;
     let tilt = if kind == Kind::Praying { 0.05 } else { 0.015 };
-    m.ball(p(hx, 1.67, 0.02 + tilt), v(0.088, 0.118, 0.10) * s, 10);
+    m.ball(
+        p(hx, 1.665, 0.02 + tilt),
+        v(0.080, 0.118, 0.095) * s,
+        if h > 1.3 { 12 } else { 8 },
+    );
     // Hair or hood.
-    m.ball(p(hx, 1.695, -0.02 + tilt), v(0.106, 0.122, 0.105) * s, 8);
+    m.ball(p(hx, 1.70, -0.03 + tilt), v(0.100, 0.118, 0.098) * s, 8);
+    m.limb(
+        &[
+            (p(hx, 1.70, -0.05 + tilt), 0.085 * s),
+            (p(hx, 1.55, -0.07), 0.095 * s),
+            (p(hx, 1.40, -0.09), 0.07 * s),
+        ],
+        6,
+    );
     if !m.lod && h > 1.3 {
         // Nose and brow catch the light.
         m.limb(
             &[
-                (p(hx, 1.70, 0.105 + tilt), 0.012 * s),
-                (p(hx, 1.655, 0.128 + tilt), 0.018 * s),
-                (p(hx, 1.64, 0.112 + tilt), 0.012 * s),
+                (p(hx, 1.70, 0.108 + tilt), 0.010 * s),
+                (p(hx, 1.655, 0.124 + tilt), 0.014 * s),
+                (p(hx, 1.64, 0.110 + tilt), 0.010 * s),
             ],
             5,
         );
-        m.ball(p(hx, 1.712, 0.088 + tilt), v(0.062, 0.014, 0.03) * s, 6);
+        for g in [-1.0, 1.0] {
+            m.limb(
+                &[
+                    (p(hx + g * 0.012, 1.70, 0.107 + tilt), 0.008 * s),
+                    (p(hx + g * 0.058, 1.702, 0.078 + tilt), 0.010 * s),
+                ],
+                4,
+            );
+        }
+        m.ball(p(hx, 1.612, 0.093 + tilt), v(0.026, 0.009, 0.016) * s, 6);
     }
     // Beard or veil.
     if seed % 2 == 0 {
-        m.ball(p(hx, 1.565, 0.075 + tilt), v(0.055, 0.075, 0.045) * s, 8);
+        m.ball(p(hx, 1.545, 0.065 + tilt), v(0.050, 0.080, 0.045) * s, 8);
     }
     let mut arm = |pts: &[(f32, f32, f32, f32)]| {
         let q: Vec<(V, f32)> = pts
@@ -1054,9 +1076,9 @@ pub fn capital(
         .collect();
     for w in rows.windows(2) {
         let first = m.verts.len() as u32;
-        for (i, &t) in angles.iter().enumerate() {
+        for &t in angles.iter() {
             let e = 0.05;
-            for (j, r) in w.iter().enumerate() {
+            for r in w {
                 let along = at(t + e, *r) - at(t - e, *r);
                 let nn = (at(t, w[1]) - at(t, w[0])).cross(along).unit();
                 let p = at(t, *r);
@@ -1068,7 +1090,6 @@ pub fn capital(
                 let q = m.push(p, nn);
                 // The abacus edges glint.
                 m.verts[q as usize].edge = f32::from(u8::from(r.1 > 0.8 && r.1 < 0.96));
-                let _ = (i, j);
             }
         }
         let c = angles.len() as u32;

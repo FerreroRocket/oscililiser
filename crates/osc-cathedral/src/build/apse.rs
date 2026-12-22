@@ -2,8 +2,7 @@
 
 use super::church::{Church, Id};
 use super::gothic::{
-    ArchWall, Kind, Plane, Tracery, arch_path, capital, figure, foils, leaf, ring, stroke,
-    window_outline,
+    ArchWall, Kind, Plane, Tracery, arch_path, capital, figure, foils, ring, stroke, window_outline,
 };
 use super::math::{Frame, V, Y, steps, v};
 use super::piers::{Plan, cut};
@@ -11,7 +10,6 @@ use super::profile::{Arch, Shaft, cluster, reveal, rib};
 use super::vault::{Cell, T, boss, rib_half, web};
 use super::wall::{arch_wall, colonnette, face, panes, string_part, surround};
 use super::{Bay, RIB_FLOW};
-use crate::model::material;
 use crate::plan;
 use osc_core::cathedral::Zone;
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -423,7 +421,6 @@ pub fn build(c: &mut Church) {
         Frame::at(v(0.0, plan::SPRING + T.h - 0.05, plan::APSE_Z)),
         z,
     );
-    let _ = (material::STONE, leaf);
 }
 
 /// The five sides, left to right.

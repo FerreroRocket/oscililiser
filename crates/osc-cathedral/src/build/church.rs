@@ -131,10 +131,8 @@ impl Church {
         // Each part on its own, so the result doesn't depend on who does it.
         let todo = std::sync::Mutex::new(self.parts.iter_mut());
         parallel(|_| {
-            loop {
-                let Some(p) = todo.lock().ok().and_then(|mut t| t.next()) else {
-                    break;
-                };
+            let next = || todo.lock().ok().and_then(|mut t| t.next());
+            while let Some(p) = next() {
                 shade(p, &solid);
             }
         });
