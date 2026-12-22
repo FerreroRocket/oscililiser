@@ -1731,7 +1731,7 @@ pub struct DeskConfig {
     /// Wash and uplight level (washes light large areas: keep them deep and low), 0..1.
     pub wash_level: f32,
     /// Phase 14G: blinders: a snare (or hat / onset / pattern hit in a busy passage) at least this strong
-    /// flashes a lamp, 0..1.
+    /// flashes a lamp, where no runs or beat patterns play (calm or quiet music), 0..1.
     pub blinder_accent: f32,
     /// Phase 14G: blinder flash level, 0..1 (impacts flash at 1; the FlashLimiter's `max_level` caps both).
     pub blinder_level: f32,
@@ -1750,6 +1750,21 @@ pub struct DeskConfig {
     /// Phase 14G-1b: blinders ask less often in calm music and quiet sections: the gap between asks is
     /// multiplied by 1 + this × calm (and by 1 + this in intros, breakdowns and outros). ≥ 0.
     pub blinder_calm_slow: f32,
+    /// Phase 15B: runs (lamps lit in quick succession) start when the drums get busier than usual and
+    /// reach this many weighted hits a second (a snare counts 1, a kick or hat half). Lower = more runs.
+    pub blinder_run_density: f32,
+    /// Phase 15B: a run lasts at most this many bars. 0 = no runs.
+    pub blinder_run_bars: u32,
+    /// Phase 15B: blinders play along with the drums while the bass level is at least this, 0..1.
+    pub blinder_beat_bass: f32,
+    /// Phase 15B: a beat pattern lasts at most this many bars. 0 = no beat patterns.
+    pub blinder_beat_bars: u32,
+    /// Phase 15B: bars of rest after a beat pattern (a drop or a returning bassline cuts it short).
+    pub blinder_rest_bars: u32,
+    /// Phase 15B: no runs or beat patterns in music calmer than this (1 = calmest), 0..1.
+    pub blinder_calm_max: f32,
+    /// Phase 15B: a run or beat pattern holds its lamps lit this long for the next hit, then they fade. ms.
+    pub blinder_hold_ms: f32,
     /// Phase 14G-1b: a lit head move holds lit this many beats after it lands, then fades.
     pub head_hold_beats: f32,
     /// Phase 14G-1b: level of a lit head move, 0..1.
@@ -1818,6 +1833,13 @@ impl Default for DeskConfig {
             blinder_min_drive: 0.2,
             blinder_color: [1.0, 0.8, 0.55],
             blinder_calm_slow: 5.0,
+            blinder_run_density: 3.6,
+            blinder_run_bars: 4,
+            blinder_beat_bass: 0.5,
+            blinder_beat_bars: 8,
+            blinder_rest_bars: 8,
+            blinder_calm_max: 0.3,
+            blinder_hold_ms: 600.0,
             head_hold_beats: 1.25,
             head_glow: 0.8,
             head_lit_share: 0.6,
@@ -2290,6 +2312,13 @@ impl Config {
             ("blinder_gap_ms", d.blinder_gap_ms, 0.0, 10000.0),
             ("blinder_min_drive", d.blinder_min_drive, 0.0, 1.0),
             ("blinder_calm_slow", d.blinder_calm_slow, 0.0, 20.0),
+            ("blinder_run_density", d.blinder_run_density, 1.0, 20.0),
+            ("blinder_run_bars", d.blinder_run_bars as f32, 0.0, 64.0),
+            ("blinder_beat_bass", d.blinder_beat_bass, 0.0, 1.5),
+            ("blinder_beat_bars", d.blinder_beat_bars as f32, 0.0, 64.0),
+            ("blinder_rest_bars", d.blinder_rest_bars as f32, 0.0, 256.0),
+            ("blinder_calm_max", d.blinder_calm_max, 0.0, 1.0),
+            ("blinder_hold_ms", d.blinder_hold_ms, 50.0, 2000.0),
             ("head_hold_beats", d.head_hold_beats, 0.0, 8.0),
             ("head_glow", d.head_glow, 0.0, 1.0),
             ("head_lit_share", d.head_lit_share, 0.0, 1.0),

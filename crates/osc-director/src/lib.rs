@@ -34,7 +34,7 @@ mod sweeps;
 
 use osc_core::VoiceFrame;
 use osc_core::config::{DirectorConfig, FlashConfig, Palettes, RenderConfig};
-use osc_core::rig::{RigState, ShowStyle};
+use osc_core::rig::{FixtureKind, RigState, ShowStyle};
 use osc_core::scape::{ScapeGate, ScapeState};
 use osc_core::scene::{
     BassBody, Beam, Echo, Harsh, Lasers, Lissajous, MoodWeights, Phosphor, Post, Scope, Spawn,
@@ -1326,6 +1326,12 @@ impl Director {
                 ..sweeps
             };
             sweeps = sweeps_off;
+            // Phase 15B: which lamps a run may step onto this frame.
+            let runtime = self.controls.strobe_enabled;
+            let dirs: Vec<[f32; 3]> = self.desk.blinder_dirs();
+            let room = self.limiter.chase_room(runtime, &dirs);
+            let ready = self.limiter.impact_ready(runtime, &dirs);
+            self.desk.set_chase_room(&room, ready);
             // Phase 14E: the show colours follow the active palette (or the preset's base).
             self.desk
                 .set_palette(self.color_state.base_palette(self.controls.palette));
@@ -1334,8 +1340,14 @@ impl Director {
                     .update(time, &s, &self.due, &scene_colors, self.controls.edge_mode);
             // Phase 14G: a blinder flash is a flash (rule 6): each onset needs a permit from the
             // FlashLimiter, sharing the strobe's rate budget; strobe off darkens every blinder.
-            let granted = self.desk.blinder_request().is_some()
-                && self.limiter.permit_blinder(self.controls.strobe_enabled);
+            // Phase 15B: accents and run starts leave room for an all-lamp hit.
+            let granted = self.desk.blinder_request().is_some_and(|r| {
+                if r.impact {
+                    self.limiter.permit_blinder(runtime)
+                } else {
+                    self.limiter.permit_blinder_spare(runtime)
+                }
+            });
             self.desk.resolve_blinders(
                 &mut rig,
                 osc_show::BlinderGate {
@@ -1344,6 +1356,26 @@ impl Director {
                     ceiling: self.limiter.blinder_ceiling(),
                 },
             );
+            // Phase 15B: the limiter has the last word on every lamp, every frame.
+            let lit = |f: &&mut osc_core::rig::Fixture| f.kind == FixtureKind::Blinder;
+            let mut lamps: Vec<flash::Lamp> = rig
+                .fixtures
+                .iter_mut()
+                .filter(lit)
+                .zip(&dirs)
+                .map(|(f, &dir)| flash::Lamp {
+                    level: f.intensity,
+                    luma: flash::lamp_luma(f.color),
+                    dir,
+                })
+                .collect();
+            let ok = self.limiter.limit_lamps(runtime, &mut lamps);
+            // A lamp the limiter didn't see (there should be none) stays dark.
+            let shown = lamps.iter().map(|l| l.level).chain(std::iter::repeat(0.0));
+            for (f, level) in rig.fixtures.iter_mut().filter(lit).zip(shown) {
+                f.intensity = level;
+            }
+            self.desk.blinders_shown(&rig, ok);
             rig.style = self.style;
             rig
         };

@@ -269,6 +269,10 @@ Spawned "PNG" accents are replaced by a **persistent 3D rig** run by a **lightin
 - **Safety (rule 6):**
   - Blinders: the Director reads `Desk::blinder_request()` and asks `FlashLimiter::permit_blinder`, which shares the strobe's rate
     budget, allows one onset per frame and none with strobe off. It then calls `Desk::resolve_blinders`.
+    Phase 15B: runs and beat patterns. Before `update` the Director passes `FlashLimiter::chase_room` and `impact_ready` to
+    `Desk::set_chase_room`; accents and run starts use `permit_blinder_spare` (impacts keep `permit_blinder`); after
+    `resolve_blinders` every lamp goes through `FlashLimiter::limit_lamps`, which has the last word, and the result goes back
+    with `Desk::blinders_shown`. A desk that never gets `set_chase_room` never runs the lamps. Lab: `osc-lab blinders`.
   - Glare: the renderer's `stage_luminance()` feeds `Director::set_stage_luminance`, and `cap_master` can only lower the rig
     master.
 - **Renderers (`osc-render`):** `stage.rs` is volumetric. It runs a scattering pass at tiered resolution (Low ¼, Medium ½, High),

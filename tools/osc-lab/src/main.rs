@@ -10,6 +10,7 @@
 
 mod analyze;
 mod annotation;
+mod blinders;
 mod direct;
 mod eval;
 mod eval_character;
@@ -224,6 +225,22 @@ enum Cmd {
         /// Only tracks whose file name contains this.
         #[arg(long)]
         only: Option<String>,
+    },
+    /// Phase 15B: what the blinders do (runs, all-lamp hits, timing), the annotated blinder moments, and
+    /// the most flash onsets in any second.
+    Blinders {
+        /// Folder with the reference tracks.
+        #[arg(long, default_value = "testdata/tracks")]
+        audio: PathBuf,
+        /// Simulated frame rate. Hz.
+        #[arg(long, default_value_t = 60.0)]
+        fps: f64,
+        /// Only tracks whose file name contains this.
+        #[arg(long)]
+        only: Option<String>,
+        /// List every step.
+        #[arg(long)]
+        steps: bool,
     },
     /// Phase 15: split a track into voices: voices.csv, one WAV per voice, shares, presence and CPU.
     Voices {
@@ -516,6 +533,15 @@ fn main() -> Result<()> {
         } => {
             let config = load_config(cli.config.as_deref())?;
             show::run(&config, &audio, &out, fps, only.as_deref())
+        }
+        Cmd::Blinders {
+            audio,
+            fps,
+            only,
+            steps,
+        } => {
+            let config = load_config(cli.config.as_deref())?;
+            blinders::run(&config, &audio, fps, only.as_deref(), steps)
         }
         Cmd::Render(args) => render::render(args, load_config(cli.config.as_deref())?),
     }
