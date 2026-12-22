@@ -667,6 +667,7 @@ destruction = 1.0              # how readily the building breaks apart, 0..1.5 (
 skeleton = 1.0                 # how often it turns into its neon skeleton, 0..1.5 (0 = never)
 majesty = 1.0                  # how much of the show is quiet, whole architecture, 0..1.5
 worlds = ["nebula", "koi", "aurora", "undercity", "armada"]  # worlds outside, in order; [] = only the night sky
+reactive_world = false           # the landscape outside changes shape and colour and dances with the music
 alcove_colors = []             # one "#rrggbb" per alcove lamp (36); "" = the theme's colour
 quality = "auto"               # auto | low | medium | high
 target_fps = 0.0               # 0 = always the full resolution of the window; else lower it (softer) to hold this frame rate

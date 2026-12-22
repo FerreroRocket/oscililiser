@@ -2,7 +2,9 @@
 
 use bytemuck::{Pod, Zeroable};
 use osc_cathedral::plan;
-use osc_core::cathedral::{CathedralState, KeyLight, NUM_ALCOVES, NUM_KEYS, NUM_PULSES, NUM_ZONES};
+use osc_core::cathedral::{
+    CathedralState, KeyLight, LAND_SHOCKS, NUM_ALCOVES, NUM_KEYS, NUM_PULSES, NUM_ZONES,
+};
 use osc_core::{NUM_VOICES, VOICE_WAVE_LEN, VoiceFrame};
 
 /// Colour target of the scene passes.
@@ -178,6 +180,10 @@ pub struct FrameUniform {
     world: [f32; 4],
     world2: [f32; 4],
     world3: [f32; 4],
+    land: [f32; 4],
+    land2: [f32; 4],
+    bands: [[f32; 4]; 2],
+    shocks: [[f32; 4]; LAND_SHOCKS],
     voices: [[f32; 4]; NUM_VOICES],
 }
 
@@ -230,6 +236,11 @@ impl FrameUniform {
         u.world = [o.kind as u32 as f32, o.next as u32 as f32, o.mix, o.level];
         u.world2 = [o.reveal, o.phase, o.energy, o.bass];
         u.world3 = [o.treble, o.kick, o.snare, (o.strike % 4096) as f32];
+        let l = &s.land;
+        u.land = [l.a as u32 as f32, l.b as u32 as f32, l.mix, l.amount];
+        u.land2 = [l.height, l.travel, l.hue, l.glow];
+        u.bands = [0, 4].map(|k| std::array::from_fn(|i| l.bands[k + i]));
+        u.shocks = l.shocks.map(|x| [x.radius, x.level, x.width, x.hue]);
         u.voices = v
             .voices
             .map(|x| [x.level, x.onset, x.presence, x.brightness]);

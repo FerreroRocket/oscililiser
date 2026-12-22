@@ -103,6 +103,8 @@ pub struct CathedralConfig {
     pub majesty: f32,
     /// The worlds outside, in the order they come round. Empty = only the night sky.
     pub worlds: Vec<crate::cathedral::World>,
+    /// Reactive environments: the landscape outside changes shape and colour and dances.
+    pub reactive_world: bool,
     /// Colour per alcove lamp as "#rrggbb"; "" or missing = the theme's.
     pub alcove_colors: Vec<String>,
     /// Render quality.
@@ -141,6 +143,7 @@ impl Default for CathedralConfig {
                 World::Undercity,
                 World::Armada,
             ],
+            reactive_world: false,
             alcove_colors: Vec::new(),
             quality: ShowQuality::Auto,
             target_fps: 0.0,

@@ -31,7 +31,7 @@ pub use lamps::CALM;
 use lamps::{Keys, Organ, Stroke};
 use looks::{Look, Looks, Outside, calm};
 use osc_core::cathedral::{
-    AlcoveLight, CathedralCamera, CathedralState, NUM_ALCOVES, Rgb, World, Zone,
+    AlcoveLight, CathedralCamera, CathedralState, LandShow, NUM_ALCOVES, Rgb, World, Zone,
 };
 use osc_core::color::Color;
 use osc_core::config::{CathedralConfig, CathedralLook, CathedralTheme, FlashConfig};
@@ -119,6 +119,8 @@ pub struct Conductor {
     hits: Hits,
     skeleton: Tween,
     ground: Ground,
+    /// Reactive environments are on.
+    reactive: bool,
     /// Neon over the standing stone.
     overlay: Tween,
     /// The gentle openings of music that doesn't drop.
@@ -176,6 +178,7 @@ impl Conductor {
             hits: Hits::default(),
             skeleton: Tween::at(0.0),
             ground: Ground::default(),
+            reactive: false,
             overlay: Tween::at(0.0),
             drift: Drift::default(),
             drift_neon: false,
@@ -211,6 +214,16 @@ impl Conductor {
         self.breakup.heavy = look == CathedralLook::New;
     }
 
+    /// Reactive environments: the land outside plays its own part (`CathedralState::land`).
+    pub fn set_reactive(&mut self, on: bool) {
+        self.reactive = on;
+    }
+
+    /// Whether they are on.
+    pub fn reactive(&self) -> bool {
+        self.reactive
+    }
+
     /// Apply changed settings without restarting the show.
     pub fn set_config(&mut self, config: &Config) {
         let k = &config.cathedral;
@@ -223,6 +236,7 @@ impl Conductor {
         };
         self.cfg = k.clone();
         self.set_look(k.look);
+        self.set_reactive(k.reactive_world);
         self.cfg.brightness = fix(k.brightness, 0.2, 1.5, 1.0);
         self.cfg.pulse = fix(k.pulse, 0.0, 1.5, 1.0);
         self.cfg.destruction = fix(k.destruction, 0.0, 1.5, 1.0);
@@ -1119,6 +1133,7 @@ impl Conductor {
             broken,
             floor: self.ground.state(&self.ear),
             world: self.outside.state(kick, snare),
+            land: LandShow::default(),
             haze: haze.clamp(0.0, 1.0),
             exposure: self.state.exposure,
             strobe,

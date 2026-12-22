@@ -1,0 +1,54 @@
+# Phase 17: reactive environments
+
+**Wish (user):** a toggle in the control panel. With it on, the whole landscape outside the Cathedral shifts in shape, changes
+colour and dances, as the church does, but as a thing of its own. It matters most when the church has broken away and only
+fragments and pillars are left.
+
+## Rules
+- Off = the picture of 0.6.1, pixel for pixel. No quality is traded for speed anywhere.
+- The land has its own mind: its own shapes, timing and colour cycle, on the same beat. When the church explodes the land
+  answers a moment later; when the church is whole, it moves only gently behind the windows.
+- Everything is a closed-form function of the state (rule 2). Nothing reaches into the church: the ground stays below the
+  floor inside the footprint and keeps clear of the walker, except Aurora's meadow, which already may.
+- Brightness goes through the renderer's `max_rise` guard; colour changes glide. No strobing (rule 6).
+- Off costs nothing. On: at most about 1.5 ms at 3440x1440 on the user's RTX 4060 Ti (to be measured by them).
+
+## Contract: `CathedralState::land: LandShow` (osc-core)
+| Field | Meaning |
+|---|---|
+| `amount` | 0 off .. 1 on; glides over 1.5 s when toggled, and scales everything |
+| `a`, `b`, `mix` | shape now, shape next, cross-fade (`LandShape`) |
+| `height` | how high the shapes stand, 0..1.5: energy, builds raise it, drops slam it |
+| `travel` | continuous phase of what moves; faster with energy |
+| `hue` | turns of the colour cycle, continuous |
+| `glow` | light in the land's veins and crests, 0..1 |
+| `bands` | 8 bands, low to high, 0..1, smoothed (fast up, slow down) |
+| `shocks` | 4 rings running outwards: radius m, strength, width m, hue offset |
+
+Shapes: **Calm** (as the world is), **Swell** (long rolling waves), **Peaks** (mountains as an equaliser: one band per bearing),
+**Canyon** (walls rise either side and rush past), **Rings** (terraces round the church, stepping to the beat), **Vortex** (the
+land winds into a spiral bowl). A new shape every 8 or 16 bars and on drops; breakdowns go to Calm or Swell; silence to Calm.
+
+## What each world does
+- **Night, Nebula, Koi, Armada** have no ground today. They get one shared morphing terrain, in the world's own material:
+  moonlit glass dunes, dust and crystal, a black lake with neon crests, a deck of cloud peaks.
+- **Aurora:** the plain and hills themselves take the shapes, with the grass riding on them; light runs through the grass.
+- **Undercity:** houses pump and shift by band, rows light up in turn, the portal and ribs answer the shocks.
+- **Skies:** colour cycles with `hue`, and each sky answers the shocks.
+- **Big things** (orbs, koi, ships): follow the shape in formation where that is cheap.
+
+## Work split
+| Task | Who | Files |
+|---|---|---|
+| Contract, uniform, shared WGSL (`world_react.wgsl`) | lead | osc-core, frame.rs, frame.wgsl |
+| A: the land's mind | light model | osc-cathedral `conductor/land.rs` + tests |
+| B: toggle, key, lab flag, schema | light model | config, panel, app, lab |
+| C: shared terrain, 4 worlds | strong model | `world_land.wgsl`, world.rs, their shaders |
+| D: Aurora and Undercity | strong model | their two shaders |
+| Join, look at clips, tune, performance, flash tests | lead | all |
+
+## Done when
+- `cathedral.reactive_world` toggles live from the panel and with a key, both looks, all six worlds.
+- Toggle off: pixel-identical to 0.6.1 in stills of every world. On: clips watched for every world and every shape.
+- The land never pokes through the standing church; flash guard tests cover the toggle, on, off and switching.
+- fmt, clippy, all tests, Windows build.

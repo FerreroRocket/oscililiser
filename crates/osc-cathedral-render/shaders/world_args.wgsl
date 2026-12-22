@@ -3,7 +3,7 @@ struct Row {
     n: u32,      // vertices or indices
     first: u32,  // first index
     worlds: u32, // bit per world
-    reveal: u32, // 1 = only when revealed
+    reveal: u32, // 1 = only when revealed, 2 = and only with reactive environments
     count: vec4<u32>, // instances by detail
 }
 @group(1) @binding(0) var<storage, read> table: array<Row>;
@@ -26,7 +26,7 @@ fn cs_args(@builtin(workgroup_id) id: vec3<u32>, @builtin(num_workgroups) n: vec
     }
     for (var i = 0u; i < arrayLength(&table); i++) {
         let t = table[i];
-        let on = (t.worlds & shown) != 0u && (t.reveal == 0u || F.world2.x > 0.003);
+        let on = (t.worlds & shown) != 0u && (t.reveal == 0u || F.world2.x > 0.003) && (t.reveal < 2u || F.land.w > 0.001);
         args[i * 5u] = t.n;
         args[i * 5u + 1u] = select(0u, t.count[id.y], on);
         args[i * 5u + 2u] = t.first;

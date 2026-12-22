@@ -84,6 +84,15 @@ fn main() {
             s.world.next = s.world.kind;
         }
         let mut pixels = Vec::new();
+        // Reactive environments: --land calm|swell|peaks|canyon|rings|vortex, with --height, --travel, --hue.
+        if let Some(l) = flag("--land") {
+            s.land = land(
+                &l,
+                num("--height").unwrap_or(1.0),
+                num("--travel").unwrap_or(20.0),
+                num("--hue").unwrap_or(0.0),
+            );
+        }
         for i in 0..num("--repeat").map_or(1, |n| n as usize) {
             // Repeats show the steady cost (shadow maps are kept).
             let start = std::time::Instant::now();
@@ -181,6 +190,41 @@ fn pulses(s: &mut CathedralState) {
             origin_z: -10.0,
             zones: !0,
         };
+    }
+}
+
+fn land(shape: &str, height: f32, travel: f32, hue: f32) -> LandShow {
+    let a = match shape {
+        "calm" => LandShape::Calm,
+        "swell" => LandShape::Swell,
+        "peaks" => LandShape::Peaks,
+        "canyon" => LandShape::Canyon,
+        "rings" => LandShape::Rings,
+        "vortex" => LandShape::Vortex,
+        _ => panic!("--land {shape}?"),
+    };
+    let shock = |radius, level, width, hue| LandShock {
+        radius,
+        level,
+        width,
+        hue,
+    };
+    LandShow {
+        amount: 1.0,
+        a,
+        b: a,
+        mix: 0.0,
+        height,
+        travel,
+        hue,
+        glow: 0.7,
+        bands: [0.95, 0.7, 0.5, 0.8, 0.45, 0.6, 0.35, 0.55],
+        shocks: [
+            shock(90.0, 0.9, 14.0, 0.2),
+            shock(210.0, 0.5, 26.0, -0.2),
+            LandShock::default(),
+            LandShock::default(),
+        ],
     }
 }
 

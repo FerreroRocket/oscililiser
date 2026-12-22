@@ -43,6 +43,10 @@ struct Frame {
     world: vec4<f32>,     // kind, next, mix, level  (osc_core::cathedral::World)
     world2: vec4<f32>,    // reveal, phase (s), energy, bass
     world3: vec4<f32>,    // treble, kick, snare, strike count
+    land: vec4<f32>,      // shape, next, mix, amount (osc_core::cathedral::LandShow)
+    land2: vec4<f32>,     // height, travel (s), hue (turns), glow
+    bands: array<vec4<f32>, 2>, // the music, low to high
+    shocks: array<vec4<f32>, 4>, // radius (m), level, width (m), hue
     voices: array<vec4<f32>, 7>, // level, onset, presence, brightness (order: osc_core::VoiceKind)
 }
 

@@ -32,6 +32,8 @@ struct Mesh {
 
 /// WGSL files: (label, source).
 const COMMON: &str = include_str!("../shaders/world_common.wgsl");
+/// Reactive environments: shapes, shocks and colours every land shares.
+const REACT: &str = include_str!("../shaders/world_react.wgsl");
 const NOISE: &str = include_str!("../shaders/world_noise.wgsl");
 const ARGS: &str = include_str!("../shaders/world_args.wgsl");
 const SOURCES: [(&str, &str); 7] = [
@@ -88,7 +90,18 @@ struct Item {
     worlds: u32,
     /// Only once the walls open.
     reveal: bool,
+    /// Only with reactive environments on (`LandShow::amount`).
+    reactive: bool,
     blend: Blend,
+}
+
+/// The same item, only for reactive environments.
+#[allow(dead_code)]
+const fn reactive(it: Item) -> Item {
+    Item {
+        reactive: true,
+        ..it
+    }
 }
 
 const fn item(
@@ -107,6 +120,7 @@ const fn item(
         count,
         worlds,
         reveal,
+        reactive: false,
         blend,
     }
 }
@@ -534,7 +548,7 @@ impl World {
 
         let modules: Vec<_> = SOURCES
             .iter()
-            .map(|(label, src)| shader(device, label, &[COMMON, src]))
+            .map(|(label, src)| shader(device, label, &[COMMON, REACT, src]))
             .collect();
         let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("world sky"),
@@ -635,7 +649,16 @@ impl World {
                     .map_or((0, 0), |r| (r.2, r.1)),
             };
             let [a, b, c] = it.count;
-            table.push([n, first, it.worlds, u32::from(it.reveal), a, b, c, 0]);
+            table.push([
+                n,
+                first,
+                it.worlds,
+                u32::from(it.reveal) + u32::from(it.reactive),
+                a,
+                b,
+                c,
+                0,
+            ]);
         }
         let table_buffer = buffer(
             device,

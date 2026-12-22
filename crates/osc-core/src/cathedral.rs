@@ -314,6 +314,68 @@ pub struct WorldState {
     pub strike: u32,
 }
 
+/// Shapes the land outside can take ([`LandShow`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[repr(u32)]
+pub enum LandShape {
+    /// As the world is by itself.
+    #[default]
+    Calm = 0,
+    /// Long rolling waves.
+    Swell,
+    /// Mountains as an equaliser: a band per bearing.
+    Peaks,
+    /// Walls rise on both sides and rush past.
+    Canyon,
+    /// Terraces round the church, taking turns.
+    Rings,
+    /// The land winds into a spiral bowl.
+    Vortex,
+}
+
+/// Bands of [`LandShow::bands`].
+pub const LAND_BANDS: usize = 8;
+/// Shocks running through the land at once.
+pub const LAND_SHOCKS: usize = 4;
+
+/// A ring running outwards through the land.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LandShock {
+    /// Metres from the middle of the church.
+    pub radius: f32,
+    /// 0 = slot unused .. 1.
+    pub level: f32,
+    /// Half its width. Metres.
+    pub width: f32,
+    /// Its colour: turns from the land's `hue`. -0.5..0.5.
+    pub hue: f32,
+}
+
+/// Reactive environments (Phase 17): the landscape's own show. All 0 = the land lies as it always did.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LandShow {
+    /// 0 off .. 1 on. Scales everything.
+    pub amount: f32,
+    /// Shape now.
+    pub a: LandShape,
+    /// The shape it changes to.
+    pub b: LandShape,
+    /// 0 = `a`, 1 = `b`.
+    pub mix: f32,
+    /// How high the shapes stand. 0..1.5.
+    pub height: f32,
+    /// Phase of what moves. Seconds, continuous, faster with the energy (wraps at 4096, unseen).
+    pub travel: f32,
+    /// Turns of the colour cycle. Continuous (wraps at 64).
+    pub hue: f32,
+    /// Light in crests and veins. 0..1.
+    pub glow: f32,
+    /// The music from low to high. 0..1.
+    pub bands: [f32; LAND_BANDS],
+    /// See [`LandShock`].
+    pub shocks: [LandShock; LAND_SHOCKS],
+}
+
 /// Everything the renderer needs for one frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CathedralState {
@@ -353,6 +415,8 @@ pub struct CathedralState {
     pub floor: FloorShow,
     /// The world outside.
     pub world: WorldState,
+    /// What the land out there does by itself.
+    pub land: LandShow,
     /// Light shafts and haze. 0..1.
     pub haze: f32,
     /// Overall exposure (dynamics). About 0.3..1.3.
@@ -407,6 +471,7 @@ impl Default for CathedralState {
                 level: 0.6,
                 ..WorldState::default()
             },
+            land: LandShow::default(),
             haze: 0.4,
             exposure: 1.0,
             strobe: 0.0,
