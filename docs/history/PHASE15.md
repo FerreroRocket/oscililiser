@@ -176,8 +176,15 @@ other half, on the kick and snare; the same slot of the bar lights the same half
 
 Runs step 4.8–6.3 times a second, and 99–100 % of steps are within 25 ms of a hit or grid point (before: 92–100 %).
 
-**Selecta's labels:** 7 of 10 on this branch. Both `all` entries (59.46, 97.35) have no drop event here, and the beat at 75.67 starts late for
-the same reason. In a trial merge with `phase-15-drops` (335f5de) all ten happen, and flash onsets stay at 3 a second or less.
+**Selecta's labels:** 10 of 10 on the merged branch (7 of 10 before 15A was merged in: both `all` entries and the beat at 75.67 need its
+drop events). Merged figures: Selecta 199 lamp flashes/min, 57 % of the time any lamp lit, at most 3 onsets a second; every lamp fires on 12 of 12
+drop events (Liqour 9 of 15, Thunder 12 of 14).
+
+**Drop flashes:** `osc-lab impact` gives the same hit counts with and without the busier blinders on seven tracks (Halcyon not run), so
+they don't take the budget the labelled drops need. Selecta scores 3 of 4 there: the last flash comes at 161.98 s, 117 ms before the
+label at 162.10, just outside the ±80 ms window.
 
 **Render** (65–67 s, 720p, with and without blinders): they add at most 3.7 % of full luminance to the frame mean, with no rise of 10 % or
 more. Lamps are small: this measures the frame mean, not the light next to a lamp. Nobody has judged the feel yet.
+
+With both flash limits switched off and the arena rig: Selecta 226 lamp flashes/min, Halcyon 40, still at most 3 onsets a second.

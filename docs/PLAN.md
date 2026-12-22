@@ -283,6 +283,19 @@ Spawned "PNG" accents are replaced by a **persistent 3D rig** run by a **lightin
 - **Lab:** `osc-lab show` writes the desk metrics (lit/duty, wobble, coordination, repetition, on_grid, hold_still, hit_sync,
   lit_moves, blinders/min). `osc-lab render --style/--layout/--quality` renders clips, with pre-roll from 0 s.
 
+### Phase 15: Oscilliscape, drops in dense mixes, blinder runs
+Detail and results are in `docs/history/PHASE15.md`. Contract additions:
+- **`osc-core/src/voice.rs`:** `VoiceFrame` (7 voices: bass, kick, snare, hats, vocal, lead, pad; level, presence, onset,
+  pitch, stereo position and 512 stereo points of audio each). `Analyzer::set_voices_enabled` / `voices()`. It travels beside
+  `Waveform` in the app's snapshot and reaches the Director through `Director::set_voices`. Only the Oscilliscape enables it.
+- **`osc-core/src/scape.rs`:** `ScapeState { active, master, camera, strokes, glows }` in `SceneParams::scape`. `osc-scape` (pure)
+  makes it and `osc-render/src/scape.rs` projects it into beam segments. `ShowStyle::Oscilliscape` selects it; there is no rig
+  and no scope trace in that style. Config: `[show.scape]`, `[analysis.voices]`.
+- **Drops:** `osc-analysis/src/drops.rs` finds a low-end cut followed by a slam, on raw dB (`[analysis.impact.drops]`).
+- **Safety (rule 6):** a lightning strike needs a `permit_blinder` onset. `FlashLimiter::limit_lamps` has the last word on every
+  blinder, every frame: a run may move light from lamp to lamp only while the total stays within ±10 %, and no spot gets more
+  than `max_per_second` onsets.
+
 ### Twinkly tree (`[tree]`)
 `TreeConfig` is an additive `Config` section. The render thread hands `SceneParams` to a `tree` thread with `try_send` (never
 waits); `osc_show::tree` (pure) maps it to LED colours. Its only full-tree flash is `strobe.level`, after the FlashLimiter.

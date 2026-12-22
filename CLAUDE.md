@@ -17,6 +17,7 @@ TOML config (serde) hot-reloaded with notify.
 - osc-analysis: PURE, samples to MusicState.
 - osc-director: PURE, MusicState to SceneParams. It owns the FlashLimiter and the Desk.
 - osc-show: PURE, the lighting desk (RigState).
+- osc-scape: PURE, the Oscilliscape (VoiceFrame to ScapeState).
 - osc-render: wgpu: phosphor, bloom, CRT, stage.rs (volumetric), vector.rs.
 - osc-settings: layered settings.
 - osc-panel: egui control panel.
@@ -31,8 +32,8 @@ TOML config (serde) hot-reloaded with notify.
 - `osc-lab eval [--detail]`
 - `osc-lab direct --audio <dir>`
 - `osc-lab latency`
-- `osc-lab show --audio <dir> [--only name]` (desk metrics)
-- `osc-lab render <track> --at t --out f.png`, or `--clip a..b --out c.mp4`, with `[--style stage|hybrid|scope|classic]
+- `osc-lab show --audio <dir> [--only name]` (desk metrics), `osc-lab blinders [--only name]`, `osc-lab voices <track> --out dir`
+- `osc-lab render <track> --at t --out f.png`, or `--clip a..b --out c.mp4`, with `[--style stage|hybrid|scope|classic|oscilliscape]
   [--quality low|medium|high] [--edge]`. Without a GPU, set `WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless`.
 - `cargo run -p osc-app --release` opens the panel (Windows), which runs the visualiser as a child. Flags: `--visualise`,
   `--edge`, `--fullscreen`, `--windowed`, `--sync-out`, `--settings <file>`, `--list-devices`.

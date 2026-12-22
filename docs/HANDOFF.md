@@ -1,6 +1,6 @@
 # Handoff: read this first
 
-Updated 2026-12-21, after the v0.3.1 release.
+Updated 2026-12-22, after Phase 15 (on branch `phase-15-oscilliscape`, not released).
 
 ## Where things stand
 - **Latest release:** v0.3.1 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.3.1
@@ -22,15 +22,24 @@ that into an oscilloscope scope plus a 3D light show (Phase 14). That light show
 - volumetric fog.
 
 Around that:
-- **Styles:** Stage (default), Hybrid, Scope and Classic (the old effects).
+- **Styles:** Stage (default), Hybrid, Scope, Classic (the old effects) and Oscilliscape (Phase 15: XY-scope orbs, one per
+  voice of the music, linked by lightning, strands and ribbons).
 - **Control panel** (egui, Win98 × green CRT): Simple, Show, Colours, Advanced and About tabs. Settings are live-reloaded.
 - **Sync-out mode:** delays the audio through VB-Cable so visuals land on the sound.
 - **Twinkly tree** (`[tree]`, off by default; a personal extra): `osc-app/src/tree.rs` streams the show to Twinkly lights over
   the LAN, and `osc-show/src/tree.rs` maps `SceneParams` to LED colours. Tested against a fake device only.
 
-Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `docs/history/` (PHASE14G.md is the latest).
+Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `docs/history/` (PHASE15.md is the latest).
 
 ## Open issues and ideas (none in progress)
+- **Phase 15 (docs/history/PHASE15.md):**
+  - Drops: 17 of 22 annotated drops found, 5 false. Missed: Omen (both), Liquor & Cigarettes 88.2 and 165.0, Disconnect 107.0.
+    Thresholds were chosen on these eight tracks; try them on new ones. No drop is reported in a song's first 20 bars.
+  - Voices: heuristic masks, judged by numbers only. The lead takes too much of the mid range, the vocal too little.
+  - Blinders: some lamp is lit about half the time on dnb. If that is too much, raise `show.desk.blinder_rest_bars`.
+  - Oscilliscape and the busier blinders have not been judged by the user. The live app was only started in
+    silence (style switched live, no errors), not played with music.
+  - The Twinkly tree has no rig to follow in Oscilliscape, so it shows only its glow and the strobe.
 - **Untested on real hardware:**
   - MX450 frame time. The estimate is about 6 ms at Medium, 1080p. If it stutters, use Low quality.
   - Windows-only paths: the edge-mode stage path, quality auto-switching, F1 opening the panel.
