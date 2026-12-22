@@ -34,7 +34,11 @@ land winds into a spiral bowl). A new shape every 8 or 16 bars and on drops; bre
   moonlit glass dunes, dust and crystal, a black lake with neon crests, a deck of cloud peaks.
 - **Aurora:** the plain and hills themselves take the shapes, with the grass riding on them; light runs through the grass.
 - **Undercity:** houses pump and shift by band, rows light up in turn, the portal and ribs answer the shocks.
-- **Skies:** colour cycles with `hue`, and each sky answers the shocks.
+- **Skies react as fully as the land** (the user's second wish): they change shape, change colour and dance, not just a tint.
+  Nebula: clouds billow, wind into the land's shape and split open, the towers of dust grow by band, galaxies spin up. Night: the
+  Milky Way bends and flows, the cloud sea heaves. Koi: the moon's halo and clouds ripple. Aurora: curtains stand as an equaliser
+  and fold with the shape. Undercity: light and fog pour through the holes. Armada: cloud decks part and roll. Shocks cross every
+  sky as soft fronts of light, a little after they cross the land.
 - **Big things** (orbs, koi, ships): follow the shape in formation where that is cheap.
 
 ## Work split
