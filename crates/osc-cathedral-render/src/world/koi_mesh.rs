@@ -179,17 +179,20 @@ fn eyes(m: &mut Mesh, n: u32) {
 fn barbels(m: &mut Mesh, along: u32) {
     const ROUND: u32 = 6;
     for (side, s, a, len, seed) in [
-        (-1.0f32, 0.020, 1.55, 17.0, 0.1),
-        (1.0, 0.020, 1.55, 17.0, 0.6),
-        (-1.0, 0.034, 1.95, 9.5, 0.3),
-        (1.0, 0.034, 1.95, 9.5, 0.8),
+        (-1.0f32, 0.020, 1.55, 25.0, 0.1),
+        (1.0, 0.020, 1.55, 25.0, 0.6),
+        (-1.0, 0.034, 1.95, 14.0, 0.3),
+        (1.0, 0.034, 1.95, 14.0, 0.8),
     ] {
         let root = skin(s, a * side);
         let line = |t: f32| -> V3 {
+            // Out past the cheek at once, then back along the body in a long wave.
+            let z = len * t;
+            let clear = 4.6 * (1.0 - (-z / 3.6).exp());
             [
-                root[0] + side * len * (0.42 * t + 0.10 * (t * 5.0).sin() * t),
-                root[1] - len * (0.55 * t - 0.45 * t * t),
-                root[2] + len * (-0.45 * t + 0.95 * t * t),
+                root[0] + side * (clear + 0.05 * z + 0.7 * (t * 6.0 + seed * 9.0).sin() * t),
+                root[1] - 0.10 * z + 0.9 * (t * 5.0 + seed * 5.0).sin() * t,
+                root[2] - 0.8 * (t * 12.0).min(PI).sin() + z,
             ]
         };
         let base = m.verts.len() as u32;

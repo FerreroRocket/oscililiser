@@ -97,12 +97,6 @@ impl Mesh {
             x.flow = f(x.uv.0, x.uv.1);
         }
     }
-    /// Everything since `m` lights up as a vein by at least `level`.
-    pub fn veined(&mut self, m: Mark, level: f32) {
-        for x in &mut self.verts[m.0..] {
-            x.vein = x.vein.max(level);
-        }
-    }
     /// Build with `f` in another place: scaled, turned and moved. Flow stays as `f` set it, shifted by the
     /// height for parts that use the default (their height).
     pub fn placed(&mut self, at: Frame, scale: V, f: impl FnOnce(&mut Mesh)) {
@@ -121,12 +115,6 @@ impl Mesh {
             );
             (s.a, s.b, s.flow_a, s.flow_b) = (a.arr(), b.arr(), a.1, b.1);
         }
-    }
-    /// Draw tracery that lies on a wall.
-    pub fn on_wall(&mut self, f: impl FnOnce(&mut Mesh)) {
-        let old = std::mem::replace(&mut self.relief, true);
-        f(self);
-        self.relief = old;
     }
     /// Build with another material.
     pub fn with(&mut self, mat: u8, f: impl FnOnce(&mut Mesh)) {
@@ -261,8 +249,8 @@ impl Mesh {
             }
         }
         let n = path.len();
-        for i in 0..if ring { n } else { n - 1 } {
-            if path[i].brk {
+        for (i, q) in path.iter().enumerate().take(if ring { n } else { n - 1 }) {
+            if q.brk {
                 continue;
             }
             let (a, b) = (first + i as u32 * k, first + ((i + 1) % n) as u32 * k);
@@ -328,7 +316,7 @@ impl Mesh {
         // rows: (outwards, height), from the bottom up.
         let thin;
         let rows = if self.lod {
-            thin = thin_rows(rows, 0.035);
+            thin = thin_rows(rows, 0.06);
             &thin[..]
         } else {
             rows
@@ -448,7 +436,7 @@ impl Mesh {
         let full = !self.lod && ch > 0.0;
         // Rim, bevel, glint, inner lines.
         let lines = |l: &[f32], len: f32| -> Vec<(f32, bool, f32)> {
-            let e = if ch > 0.0 { 0.004 / len } else { 0.0 };
+            let e = if ch > 0.0 { 0.010 / len } else { 0.0 };
             let mut o = Vec::new();
             for (i, &x) in l.iter().enumerate() {
                 let (a, z) = (i == 0, i + 1 == l.len());
@@ -496,9 +484,8 @@ impl Mesh {
         if full {
             // Face (smooth) and bevels (flat).
             let first = self.verts.len() as u32;
-            for i in 1..nu - 1 {
-                for j in 1..nv - 1 {
-                    let (a, b) = (gu[i], gv[j]);
+            for (i, a) in gu.iter().enumerate().take(nu - 1).skip(1) {
+                for (j, b) in gv.iter().enumerate().take(nv - 1).skip(1) {
                     let k = self.push(at(i, j), nrm(front, back, a.0, b.0));
                     let x = &mut self.verts[k as usize];
                     x.uv = (a.0, b.0);
@@ -610,7 +597,7 @@ impl Mesh {
         }
         // Back: only as fine as its curve needs.
         let ends = |l: &[f32], len: f32| {
-            let e = if ch > 0.0 { 0.004 / len } else { 0.0 };
+            let e = if ch > 0.0 { 0.010 / len } else { 0.0 };
             let mut l = l.to_vec();
             let n = l.len();
             l[0] -= e;
@@ -650,7 +637,10 @@ impl Mesh {
                     q = -q;
                 }
                 let k = self.push(f(a, b), q);
-                self.verts[k as usize].edge = f32::from(u8::from(a <= 0.0 || a >= 1.0));
+                let x = &mut self.verts[k as usize];
+                x.edge = f32::from(u8::from(a <= 0.0 || a >= 1.0));
+                // The midrib carries a little light.
+                x.vein = if a == 0.5 { 0.6 * (1.0 - b) } else { 0.0 };
             }
         }
         let w = vs.len() as u32;
@@ -685,7 +675,9 @@ impl Mesh {
         let near = a + axis * if pos { d.dot(axis) } else { 0.0 };
         let far = a + axis * if pos { 0.0 } else { d.dot(axis) };
         let (lx, ly) = (d.dot(x), d.dot(y));
-        let l = |len: f32| super::math::steps(0.0, 1.0, ((len / grid).round() as usize).max(1));
+        let l = |len: f32| {
+            super::math::steps(0.0, 1.0, ((len / (grid * 1.35)).round() as usize).max(1))
+        };
         self.slab(
             &l(lx),
             &l(ly),

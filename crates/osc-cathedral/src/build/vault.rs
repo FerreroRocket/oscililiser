@@ -77,6 +77,7 @@ impl Cell {
 type Web<'a> = &'a dyn Fn(f32, f32) -> V;
 
 /// A web in stones: `bands` from springing to ridge, the upper ones split in two. `g` mirrors it in z.
+#[allow(clippy::too_many_arguments)]
 pub fn web(
     c: &mut Church,
     name: &'static str,
@@ -106,7 +107,7 @@ pub fn web(
                     p + (p - centre).unit() * 0.24
                 };
                 let k = m.mark();
-                let nt = if t1 - t0 > 0.9 { 5 } else { 3 };
+                let nt = if t1 - t0 > 0.9 { 4 } else { 2 };
                 m.slab(
                     &steps(0.0, 1.0, 3),
                     &steps(0.0, 1.0, nt),
@@ -144,12 +145,23 @@ pub fn rib_half(
                     a,
                     spring,
                     (w[0], w[1]),
-                    4,
+                    if n == 4 && w[1] > 0.6 { 2 } else { 4 },
                     true,
                     spring,
                     flow / a.len(),
                 );
                 m.sweep(prof, &p, false);
+                // The neon line is finer than the stone.
+                let p = arch_path(
+                    &pl,
+                    a,
+                    spring,
+                    (w[0], w[1]),
+                    7,
+                    true,
+                    spring,
+                    flow / a.len(),
+                );
                 for q in nose {
                     m.wire_path(&p, q.0, q.1);
                 }
@@ -195,7 +207,7 @@ pub fn boss(c: &mut Church, r: f32, flow: f32) -> Id {
                 (r * 0.8, 0.1),
                 (0.0, 0.1),
             ]);
-            m.lathe(V::default(), &p, 20, false);
+            m.lathe(V::default(), &p, if r > 0.7 { 24 } else { 14 }, false);
             for (n, a, y, w, h) in [(8, 0.12, -0.90, 0.36, 0.46), (12, 0.50, -0.74, 0.36, 0.52)] {
                 for i in 0..n {
                     let t = TAU * i as f32 / n as f32;
@@ -214,7 +226,6 @@ pub fn boss(c: &mut Church, r: f32, flow: f32) -> Id {
             .collect();
         m.wire_y(&rim);
         m.flow(k, |_| flow);
-        let _ = &m;
     })
 }
 
@@ -285,7 +296,7 @@ impl Vault {
         let mut ridge = vec![];
         for along in [false, true] {
             ridge.push(c.part("ridge rib", |m| {
-                let pts: Vec<(V, f32)> = steps(0.0, 1.0, 6)
+                let pts: Vec<(V, f32)> = steps(0.0, 1.0, 4)
                     .into_iter()
                     .map(|t| {
                         (

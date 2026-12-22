@@ -72,3 +72,10 @@ pub const SHAKE_M: f32 = 0.07;
 pub const SHAKE_ROLL: f32 = 0.012;
 /// See [`SHAKE_M`].
 pub const SHAKE_FOV: f32 = 3.0;
+
+/// Bars without a big event before the stone opens gently (least, most).
+pub const DRIFT_GAP_BARS: (f32, f32) = (32.0, 48.0);
+/// The same without a beat lock. s.
+pub const DRIFT_GAP_S: f32 = 60.0;
+/// Bars a gentle opening takes to close.
+pub const DRIFT_FALL_BARS: u32 = 4;
