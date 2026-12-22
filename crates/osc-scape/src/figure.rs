@@ -1,5 +1,6 @@
-//! What an orb looks like: a closed curve on a sphere-like volume (each voice has its own family, like
-//! the figures of an XY scope), carrying the voice's real wave as ripples along it.
+//! What an orb looks like: a messy splat of trace, as on an XY scope fed with the voice. It is a Lissajous
+//! figure drawn several times over while its phase drifts, so the passes never line up, with the voice's
+//! real wave on both axes. Every beat or hit throws a new one: another ratio, stretch, size and tangle.
 
 use crate::math::*;
 use osc_core::rig::Vec3;
@@ -7,16 +8,24 @@ use osc_core::{NUM_VOICES, VOICE_WAVE_LEN, VoiceFrame, VoiceKind};
 
 /// Points of the wave wrapped along a figure.
 pub const SHAPE: usize = 256;
-/// Curve points per voice (all rings together).
+/// Curve points per voice.
 pub const POINTS: [usize; NUM_VOICES] = [640, 340, 420, 216, 460, 460, 560];
-/// Separate closed curves per voice.
-pub const RINGS: [usize; NUM_VOICES] = [4, 1, 1, 2, 1, 1, 1];
-/// How many times the wave repeats along each curve.
-const REPEATS: [f32; NUM_VOICES] = [3.0, 7.0, 5.0, 2.0, 5.0, 6.0, 7.0];
-/// How far a full-scale wave moves the curve, × radius.
-const DEPTH: [f32; NUM_VOICES] = [0.085, 0.045, 0.20, 0.17, 0.085, 0.085, 0.05];
-/// Figure variants per voice (pitch picks one).
-pub const VARIANTS: u32 = 6;
+/// How many times the wave repeats along the trace.
+const REPEATS: [f32; NUM_VOICES] = [5.0, 7.0, 5.0, 3.0, 6.0, 7.0, 7.0];
+/// How far a full-scale wave moves the trace, × radius.
+const DEPTH: [f32; NUM_VOICES] = [0.16, 0.12, 0.26, 0.24, 0.15, 0.16, 0.10];
+/// Passes over the figure.
+const PASSES: [f32; NUM_VOICES] = [3.3, 3.6, 1.6, 1.15, 2.4, 1.6, 2.6];
+/// Frequency ratios (x : y) each voice picks from: low and fat for the bass, fine and spiky for the hats.
+const RATIOS: [[(f32, f32); 5]; NUM_VOICES] = [
+    [(1.0, 2.0), (2.0, 1.0), (2.0, 3.0), (1.0, 3.0), (3.0, 2.0)],
+    [(1.0, 1.0), (1.0, 2.0), (2.0, 1.0), (3.0, 2.0), (1.0, 3.0)],
+    [(5.0, 4.0), (5.0, 3.0), (4.0, 3.0), (6.0, 5.0), (3.0, 5.0)],
+    [(4.0, 5.0), (7.0, 3.0), (5.0, 2.0), (3.0, 7.0), (5.0, 6.0)],
+    [(2.0, 3.0), (3.0, 4.0), (3.0, 2.0), (4.0, 3.0), (1.0, 2.0)],
+    [(3.0, 5.0), (4.0, 5.0), (5.0, 3.0), (3.0, 4.0), (5.0, 2.0)],
+    [(1.0, 2.0), (2.0, 3.0), (1.0, 3.0), (3.0, 2.0), (3.0, 1.0)],
+];
 
 /// A voice's wave, triggered (it starts on a rising crossing and spans whole periods, so it stands still
 /// on the phosphor), joined into a loop and eased from frame to frame. `m` is mid, `q` a quarter period
@@ -135,194 +144,125 @@ impl Shape {
     }
 }
 
-/// The bare curve of `kind`'s figure at `u` (0..1 along ring `ring`), about unit size.
-fn carrier(kind: VoiceKind, variant: u32, ring: usize, u: f32) -> Vec3 {
-    let t = u * TAU;
-    let v = (variant % VARIANTS) as usize;
-    match kind {
-        // Four gimbal rings, each a circular scope.
-        VoiceKind::Bass => {
-            // Their axes are a cube's four diagonals: from any side it is a ball, never edge-on.
-            let axis = [
-                [1.0, 1.0, 1.0],
-                [-1.0, 1.0, 1.0],
-                [1.0, -1.0, 1.0],
-                [1.0, 1.0, -1.0],
-            ];
-            let k = 0.577_35;
-            let (a, b) = frame(mul(axis[ring % 4], k));
-            // The note leans the outer rings and sizes the inner ones.
-            let lean = [0.0, 0.30, -0.25, 0.45, -0.40, 0.15][v] * (ring as f32 - 1.5);
-            let r = 1.0 - 0.05 * ((ring + v) % 4) as f32;
-            let (s, c) = t.sin_cos();
-            Rot::new(lean, 0.5 * lean, 0.0).apply(mul(mad(mul(a, c), b, s), r))
+/// One throw of a voice's figure.
+#[derive(Debug, Clone, Copy)]
+struct Splat {
+    freq: (f32, f32),
+    /// Starting phases: x, y, the two overtones, depth, the envelope.
+    phase: [f32; 6],
+    /// Overtone share: 0 is a clean Lissajous figure.
+    mess: f32,
+    /// How far the phase drifts from the first pass to the last. Radians.
+    drift: f32,
+    stretch: (f32, f32),
+    /// Lobes of the size along the trace, and how deep they cut.
+    lobes: (f32, f32),
+    /// Spikes a hit throws out along the trace.
+    spikes: f32,
+}
+
+impl Splat {
+    /// `calm` 0..1: 1 is cleaner, rounder and closer to full size.
+    fn new(kind: VoiceKind, seed: u32, calm: f32) -> Splat {
+        let i = kind as usize;
+        let r = |n: u32| h01(seed, n);
+        let wild = 1.0 - 0.7 * calm;
+        let size = 1.0 - 0.34 * wild * r(1);
+        let lean = 0.36 * wild * h11(seed, 2);
+        Splat {
+            freq: RATIOS[i][(r(3) * 4.999) as usize],
+            phase: [r(4), r(5), r(6), r(7), r(8), r(9)].map(|x| x * TAU),
+            mess: (0.12 + 0.34 * r(10)) * wild,
+            drift: 0.5 + (0.5 + 1.6 * r(11)) * wild,
+            stretch: (size * (1.0 + lean), size * (1.0 - lean)),
+            lobes: (0.7 + 2.0 * r(12), (0.25 + 0.4 * r(13)) * wild),
+            spikes: 3.0 + (r(14) * 6.0).floor(),
         }
-        // A coil wound over a ball, pole to pole.
-        VoiceKind::Kick => {
-            let (sp, cp) = (u * std::f32::consts::PI).sin_cos();
-            let (s, c) = (t * 7.0).sin_cos();
-            [sp * c, cp, sp * s]
-        }
-        // A many-petalled rose folded over the ball.
-        VoiceKind::Snare => {
-            let (a, b) = [
-                (5.0, 4.0),
-                (7.0, 3.0),
-                (5.0, 3.0),
-                (7.0, 4.0),
-                (5.0, 2.0),
-                (7.0, 5.0),
-            ][v];
-            let (sl, cl) = (1.15 * (t * a).sin()).sin_cos();
-            let (s, c) = (t * b).sin_cos();
-            [cl * c, sl, cl * s]
-        }
-        // Two star polygons, crossed.
-        VoiceKind::Hats => {
-            let (n, k) = [(5, 2), (7, 3), (7, 2), (8, 3), (5, 2), (9, 4)][v];
-            let x = u * n as f32;
-            let (i, g) = (x.floor(), x - x.floor());
-            let corner = |i: f32| (i * k as f32 / n as f32 * TAU).sin_cos();
-            let ((s0, c0), (s1, c1)) = (corner(i), corner(i + 1.0));
-            let p = [mix(c0, c1, g), mix(s0, s1, g), 0.0];
-            Rot::new(1.57 * ring as f32, 0.0, 0.3 * ring as f32).apply(p)
-        }
-        // A true Lissajous figure in three axes, inflated towards a ball.
-        VoiceKind::Vocal => {
-            let (a, b, c) = [
-                (1.0, 2.0, 3.0),
-                (2.0, 3.0, 1.0),
-                (3.0, 4.0, 1.0),
-                (3.0, 2.0, 5.0),
-                (2.0, 5.0, 3.0),
-                (4.0, 3.0, 5.0),
-            ][v];
-            let p = [
-                (a * t + 0.9).sin(),
-                (b * t).sin(),
-                (c * t + 0.4).sin() * 0.8,
-            ];
-            let l = len(p).max(0.2);
-            mul(p, 0.98 / l.powf(0.62))
-        }
-        // A torus knot.
-        VoiceKind::Lead => {
-            let (p, q) = [
-                (2.0, 3.0),
-                (2.0, 5.0),
-                (3.0, 4.0),
-                (3.0, 5.0),
-                (3.0, 7.0),
-                (4.0, 7.0),
-            ][v];
-            let (sq, cq) = (q * t).sin_cos();
-            let (s, c) = (p * t).sin_cos();
-            let r = 0.66 + 0.36 * cq;
-            [r * c, 0.5 * sq, r * s]
-        }
-        // A great circle whose plane turns as it goes: a woven ball.
-        VoiceKind::Pad => {
-            let (m, n) = [
-                (5.0, 2.0),
-                (7.0, 2.0),
-                (6.0, 1.0),
-                (7.0, 3.0),
-                (8.0, 3.0),
-                (9.0, 2.0),
-            ][v];
-            let (s, c) = (m * t).sin_cos();
-            Rot::new(n * t, 0.0, 0.0).apply([c, s * 0.88, s * 0.47])
-        }
+    }
+
+    /// The trace at `u` (0..1 along it), `live` radians into its slow roll. Within about 1.36.
+    fn at(&self, passes: f32, u: f32, live: f32) -> Vec3 {
+        let t = u * TAU * passes;
+        let (a, b) = self.freq;
+        let [px, py, qx, qy, pz, pe] = self.phase;
+        let slip = (u - 0.5) * self.drift;
+        let x =
+            (a * t + px + slip + live).sin() + self.mess * ((a + b) * t + qx - 2.0 * live).sin();
+        let y = (b * t + py - 0.6 * slip).sin() + self.mess * ((b + 2.0) * t + qy + live).sin();
+        let env = 1.0 - self.lobes.1 * (0.5 + 0.5 * (self.lobes.0 * u * TAU + pe).sin());
+        let k = env / (1.0 + self.mess);
+        [
+            x * k * self.stretch.0,
+            y * k * self.stretch.1,
+            0.30 * k * (t * 0.5 + pz + live).sin(),
+        ]
     }
 }
 
-/// A figure's curve points, and the one it is changing from.
+/// The figure on show, and the one it is snapping from.
 #[derive(Debug, Clone)]
 pub struct Figure {
     kind: VoiceKind,
-    /// Current points and their coil direction, ring after ring; the last point of a ring is its first.
-    base: Vec<Vec3>,
-    from: Vec<Vec3>,
-    to: Vec<Vec3>,
-    variant: u32,
-    /// 0..1 through the change.
+    from: Splat,
+    to: Splat,
+    /// 0..1 through the change, and its speed. Per second.
     morph: f32,
+    speed: f32,
 }
 
 impl Figure {
     pub fn new(kind: VoiceKind) -> Figure {
-        let base = curve(kind, 0);
+        let s = Splat::new(kind, 77 + kind as u32, 0.5);
         Figure {
             kind,
-            from: base.clone(),
-            to: base.clone(),
-            base,
-            variant: 0,
+            from: s,
+            to: s,
             morph: 1.0,
+            speed: 1.0,
         }
     }
 
-    /// The variant shown or being changed to.
-    pub fn variant(&self) -> u32 {
-        self.variant
-    }
-
-    /// Points per ring.
-    pub fn ring_len(&self) -> usize {
-        POINTS[self.kind as usize] / RINGS[self.kind as usize]
-    }
-
-    /// Glide towards `variant` (a change under way finishes first).
-    pub fn update(&mut self, variant: u32, dt: f32, time: f32) {
-        let variant = variant % VARIANTS;
-        if self.morph >= 1.0 {
-            if variant == self.variant {
-                return;
-            }
-            self.variant = variant;
-            self.from.clone_from(&self.to);
-            self.to = curve(self.kind, variant);
-            self.morph = 0.0;
+    /// Change to the splat of `seed` (the same seed is the same splat) within `time` seconds.
+    pub fn throw(&mut self, seed: u32, calm: f32, time: f32) {
+        // Mid-change, go on from whichever is nearer.
+        if self.morph > 0.5 {
+            self.from = self.to;
         }
-        self.morph = (self.morph + dt / time.max(0.05)).min(1.0);
-        let w = smooth(0.0, 1.0, self.morph);
-        for ((b, &f), &t) in self.base.iter_mut().zip(&self.from).zip(&self.to) {
-            *b = mix3(f, t, w);
-        }
+        self.to = Splat::new(self.kind, seed, calm);
+        self.morph = 0.0;
+        self.speed = 1.0 / time.max(0.02);
     }
 
-    /// The figure with the wave on it, `amp` 0..~1.5, sliding `slide` turns along the curve. Unit size.
-    pub fn points(&self, shape: &Shape, amp: f32, slide: f32, squash: f32, out: &mut Vec<Vec3>) {
+    pub fn update(&mut self, dt: f32) {
+        self.morph = (self.morph + dt * self.speed).min(1.0);
+    }
+
+    /// The figure with the wave on it, `amp` 0..~1.5, its phase rolled by `slide` turns, `kick` 0..1
+    /// throwing spikes out. About unit size.
+    pub fn points(&self, shape: &Shape, amp: f32, slide: f32, kick: f32, out: &mut Vec<Vec3>) {
         out.clear();
         let i = self.kind as usize;
-        let n = self.ring_len();
+        let n = POINTS[i];
         let a = DEPTH[i] * amp;
-        for ring in self.base.chunks_exact(n) {
-            for (k, &p) in ring.iter().enumerate() {
-                // Neighbours around the loop (first == last).
-                let next = ring[if k + 1 < n { k + 1 } else { 1 }];
-                let along = unit(sub(next, p), [1.0, 0.0, 0.0]);
-                let outward = unit(p, [0.0, 1.0, 0.0]);
-                let across = cross(along, outward);
-                let u = k as f32 / (n - 1) as f32;
-                let (m, q) = shape.at(u * REPEATS[i] + slide);
-                let p = mad(mad(p, outward, a * m), across, a * q);
-                out.push([
-                    p[0] * (1.0 + 0.5 * squash),
-                    p[1] * (1.0 - squash),
-                    p[2] * (1.0 + 0.5 * squash),
-                ]);
+        // Fast off the mark, easing in.
+        let w = 1.0 - (1.0 - self.morph) * (1.0 - self.morph);
+        let live = slide * TAU;
+        for k in 0..n {
+            let u = k as f32 / (n - 1) as f32;
+            let mut p = self.to.at(PASSES[i], u, live);
+            if w < 1.0 {
+                p = mix3(self.from.at(PASSES[i], u, live), p, w);
             }
+            let spike = (self.to.spikes * u * TAU + self.to.phase[5])
+                .sin()
+                .max(0.0)
+                .powi(24);
+            let (m, q) = shape.at(u * REPEATS[i] + slide);
+            let out_by = 1.0 + 0.55 * kick * spike;
+            let q3 = [p[0] * out_by + a * m, p[1] * out_by + a * q, p[2]];
+            // A soft limit, so nothing leaves the orb's own room.
+            let l = len(q3);
+            out.push(mul(q3, if l > 1.0 { (2.0 - 1.0 / l) / l } else { 1.0 }));
         }
     }
-}
-
-fn curve(kind: VoiceKind, variant: u32) -> Vec<Vec3> {
-    let rings = RINGS[kind as usize];
-    let n = POINTS[kind as usize] / rings;
-    let mut v = Vec::with_capacity(n * rings);
-    for r in 0..rings {
-        v.extend((0..n).map(|k| carrier(kind, variant, r, k as f32 / (n - 1) as f32)));
-    }
-    v
 }

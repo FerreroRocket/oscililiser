@@ -355,6 +355,7 @@ impl SceneColors {
             E::SplitLaser,
             E::Spotlight,
             E::SpotBeam,
+            E::Blinders,
             E::Sweeps,
             E::Accent,
         ] {

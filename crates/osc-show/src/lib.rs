@@ -2390,7 +2390,9 @@ impl Desk {
             };
             let mut base = match s.group {
                 Group::Blinders => {
-                    if ov(ElementSlot::Spotlight) {
+                    if ov(ElementSlot::Blinders) {
+                        slot_color(ElementSlot::Blinders)
+                    } else if ov(ElementSlot::Spotlight) {
                         slot_color(ElementSlot::Spotlight)
                     } else {
                         c.blinder_color

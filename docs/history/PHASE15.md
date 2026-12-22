@@ -111,11 +111,11 @@ toms and break body split between kick, snare and lead. Nobody has listened to t
 
 ## 15D results: the Oscilliscape
 `osc-scape` (pure) does the choreography; `osc-render/src/scape.rs` only projects it into beam segments. Stills in
-`docs/img/phase15/`: drop strike (Breathe), harsh (Selecta), soft (Halcyon), edge mode over grey and white (Selecta).
+`docs/img/phase15/`: drop strike, harsh (Selecta), soft (Halcyon), edge mode over grey and white (Selecta).
 
 | Effect | What it does | Driven by | Knob |
 |---|---|---|---|
-| Orbs (`figure.rs`) | Bass: four gimbal rings. Kick: wound coil. Snare: folded rose. Hats: star polygons. Vocal: 3-axis Lissajous. Lead: torus knot. Pad: woven ball. The voice's wave (triggered on a rising crossing, whole periods, mid plus quarter-period/stereo copy) coils along the curve. The same note always draws the same figure; notes morph it | voice wave, level, onset, pitch | `brightness`, `orb_size` |
+| Orbs (`figure.rs`) | A messy splat of trace (15F): each voice's Lissajous ratios drawn over several passes with drifting phase and overtones, the real wave on both axes, spikes on hits. Each hit (drums) or beat and attack (the rest) throws a new ratio, stretch, size and tangle within 70 ms; floating music changes once a bar over about a second. The same note on the same beat repeats its figure | voice wave, level, onset, pitch, beat | `brightness`, `orb_size` |
 | Dance (`dance.rs`) | Stage, ring, wedge, helix, constellation, cluster: a new one every 8 bars (4 when harsh) or with a section. A step per beat, then hold. The louder of vocal and lead comes forward. Settled orbs keep clear of each other on screen (`settle`); only the pre-drop gather and changes of formation overlap | beat clock, sections | `motion` |
 | Lightning (`links.rs`) | Up to 3 forked arcs crawl between lively orbs (rise ≥ 0.35 s). A **strike** joins an orb to several others and fades | harshness, density; kick, snare, crash, drop | `lightning` |
 | Harmony strands | Standing waves between pitched orbs, node count from the interval (octave 2, fifth 3, fourth 4 …) | pitch, `harmony` | `softness` |
@@ -126,10 +126,13 @@ toms and break body split between kick, snare and lead. Nobody has listened to t
 - **Drop:** tension gathers the orbs; the drop strikes all six from the bass orb and flings them wide, then 0.8 s later
   they take the next formation. `SubReturn` is a smaller one.
 - **Harsh ↔ soft** is one slow value (flow, harshness, jitter, density, section). The Director also sets the phosphor by
-  it: `tau_slow` 0.15 s (harsh) to 0.8 s (soft). In this style the beam width and bloom do not pump with kicks.
+  it: `tau_slow` 0.08 s (harsh) to 0.6 s (soft). In this style the beam width and bloom do not pump with kicks.
 - **No voices** (`valid = false`): `synth.rs` makes stand-ins from `MusicState`. One `if` in `Scape::voices` switches.
 - **Colours:** hues spread from the scope colour, pulled towards the palette's own. Amber and mono stay in family. A preset
   colour on Lissajous, Zigzag, SplitLaser, Spotlight, SpotBeam, Lasers or Sweeps sets bass, kick, snare, hats, vocal, lead or pad.
+- **Beat flash (15F):** the orbs flash together every second beat (every beat below 100 BPM). It asks the FlashLimiter
+  through the same request as a strike; no permit or strobe off means no flash. None while a build
+  pulls in, the low end is cut, or a drop's strike is waiting. That strike may wait up to 1 s for a permit.
 - **Safety:** a strike lights only in a granted frame and then only fades; strobe off ends it at once (unit tests). Mean
   linear frame luminance over nine 4–12 s clips (default settings): at most 3 rises of ≥ 0.10 in any second, all on
   drops with the strobe. Without strobe flashes the largest frame-to-frame step was about 0.01.
@@ -188,3 +191,13 @@ label at 162.10, just outside the ±80 ms window.
 more. Lamps are small: this measures the frame mean, not the light next to a lamp. Nobody has judged the feel yet.
 
 With both flash limits switched off and the arena rig: Selecta 226 lamp flashes/min, Halcyon 40, still at most 3 onsets a second.
+
+## 15F: user feedback (blinders, orbs)
+- **Blinders looked murky.** Their fog glow was marched with a few jittered samples, which showed as a screen of dots over a wide brown
+  haze. It is now closed form: smooth, tighter and dimmer, with a brighter middle, a defined rim and crisper star points.
+- **Blinder colour:** new element `blinders` in the Colours tab. Unset, it follows the preset's Spotlight colour as before, else
+  `show.desk.blinder_color`.
+- **Orbs were too much like wire balls:** replaced by the splats above, with a beat flash and shorter afterglow.
+- **Flash check** (6-8 s Oscilliscape clips): rises of 0.10 or more in any second, whole frame / worst quarter of the frame: Selecta 1/1, Breathe 0/1,
+  Disconnect 2/2, Halcyon 0/0. Blinders on Selecta (arena): run 1/2, all-lamp hit at 97 s 2/3.
+- **Cost** at 720p on the MX450: about 8-11 ms a frame, varying from run to run.

@@ -292,7 +292,8 @@ Detail and results are in `docs/history/PHASE15.md`. Contract additions:
   makes it and `osc-render/src/scape.rs` projects it into beam segments. `ShowStyle::Oscilliscape` selects it; there is no rig
   and no scope trace in that style. Config: `[show.scape]`, `[analysis.voices]`.
 - **Drops:** `osc-analysis/src/drops.rs` finds a low-end cut followed by a slam, on raw dB (`[analysis.impact.drops]`).
-- **Safety (rule 6):** a lightning strike needs a `permit_blinder` onset. `FlashLimiter::limit_lamps` has the last word on every
+- **Colour:** `ElementSlot::Blinders` / `elements.blinders` (unset: the preset's Spotlight colour, else `show.desk.blinder_color`).
+- **Safety (rule 6):** a lightning strike, or the orbs' flash on the beat, needs a `permit_blinder` onset. `FlashLimiter::limit_lamps` has the last word on every
   blinder, every frame: a run may move light from lamp to lamp only while the total stays within ±10 %, and no spot gets more
   than `max_per_second` onsets.
 

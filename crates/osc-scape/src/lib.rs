@@ -2,7 +2,7 @@
 //! per part of the music, that dance and link up. See `docs/history/PHASE15.md` for the design.
 //!
 //! The Director owns one [`Scape`]. Each frame it calls [`Scape::update`], asks its FlashLimiter for the
-//! strike in [`Scape::strike_request`] (rule 6), then calls [`Scape::resolve`].
+//! flash (a strike, or the orbs flashing on the beat) in [`Scape::strike_request`] (rule 6), then calls [`Scape::resolve`].
 //!
 //! - [`synth`]: stand-in voices from `MusicState` when there are no separated ones.
 //! - [`figure`]: the XY figures and the voice's wave on them.
@@ -77,6 +77,10 @@ const STRIKE_LIGHT: f32 = 1.5;
 const RESERVE: usize = 5400;
 /// A strike that gets no permit within this time is dropped.
 const STRIKE_WAIT_S: f32 = 0.12;
+/// A drop's strike is worth waiting for: the FlashLimiter may still be counting the beats before it. The
+/// orbs' beat flash stands back meanwhile. Seconds, and the level from which a strike counts as a drop's.
+const DROP_WAIT_S: f32 = 1.0;
+const DROP_STRIKE: f32 = 0.75;
 
 /// One orb.
 #[derive(Debug, Clone)]
@@ -104,6 +108,12 @@ struct Orb {
     radius: f32,
     /// Since the figure last changed. Seconds.
     settled: f32,
+    /// Throw a new figure: a hit came, or the beat.
+    due: bool,
+    /// Figures thrown so far by a drum (they come round again, like the pattern).
+    throws: u32,
+    /// Size of this throw, × radius.
+    size: f32,
 }
 
 impl Orb {
@@ -136,6 +146,9 @@ impl Orb {
             slide: 0.0,
             radius: 0.1,
             settled: 9.0,
+            due: false,
+            throws: 0,
+            size: 1.0,
         }
     }
 
@@ -143,9 +156,9 @@ impl Orb {
         add(self.place.x, self.step.x)
     }
 
-    /// Light of the figure: a dim ember when silent, bright on the note.
+    /// Light of the figure without the beat's flash (that needs a permit): a dim ember when silent, bright on the note.
     fn light(&self) -> f32 {
-        0.17 + 0.20 * self.open + 0.55 * self.level * (0.4 + 0.6 * self.open) + 0.35 * self.punch
+        0.15 + 0.20 * self.open + 0.55 * self.level * (0.4 + 0.6 * self.open) + 0.35 * self.punch
     }
 }
 
@@ -258,6 +271,14 @@ pub struct Scape {
     wanted: Option<Wanted>,
     strike_quiet: f32,
     strike: Strike,
+    /// The orbs' flash on the beat: wanted (level, age), and lit (granted by the FlashLimiter, then fading).
+    beat_flash: Option<(f32, f32)>,
+    flash: f32,
+    /// The last beat seen, and the beat of the last flash asked for.
+    beat: i64,
+    flash_beat: i64,
+    /// Low end heard lately, 0..1: gone in the cut before a drop.
+    low: f32,
     /// For drawing the lightning again in `resolve`.
     bodies: [Body; NUM_VOICES],
     colors: Colors,
@@ -302,6 +323,11 @@ impl Scape {
             wanted: None,
             strike_quiet: 0.0,
             strike: Strike::default(),
+            beat_flash: None,
+            flash: 0.0,
+            beat: 0,
+            flash_beat: 0,
+            low: 0.0,
             bodies: [Body::default(); NUM_VOICES],
             colors: Colors::new(&SceneColors::default()),
             mark: (0, 0),
@@ -381,6 +407,7 @@ impl Scape {
         }
         self.colors = Colors::new(input.colors);
         self.clocks(s, dt);
+        self.on_beat(s, dt);
         self.character(s, dt);
         self.voices(input, dt);
         self.events(input.events, dt);
@@ -390,13 +417,26 @@ impl Scape {
         self.draw()
     }
 
-    /// The strike (a flash onset) wanted this frame, as a level 0..1.
+    /// The flash onset wanted this frame (a strike, the orbs' flash on the beat, or both), as a level 0..1.
     pub fn strike_request(&self) -> Option<f32> {
-        self.wanted.as_ref().map(|w| w.level)
+        let strike = self.wanted.as_ref().map(|w| w.level);
+        let beat = self.beat_flash.map(|b| b.0);
+        match (strike, beat) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     /// Finish the frame returned by the last [`Scape::update`] with the FlashLimiter's decision.
     pub fn resolve(&mut self, state: &mut ScapeState, gate: ScapeGate) {
+        // The orbs' flash: up only with a grant (it shows from the next frame), gone with strobe off.
+        if !gate.enabled {
+            (self.flash, self.beat_flash) = (0.0, None);
+        } else if gate.granted {
+            let beat = self.beat_flash.take().map_or(0.0, |b| b.0);
+            let strike = self.wanted.as_ref().map_or(0.0, |w| w.level);
+            self.flash = self.flash.max(beat.max(strike) * unit01(gate.ceiling));
+        }
         let wanted = if gate.enabled && !gate.granted {
             None
         } else {
@@ -443,6 +483,50 @@ impl Scape {
                 next += off * f64::from(ease(dt, 0.06));
             }
             *clock = next.max(*clock);
+        }
+    }
+
+    /// The beat: new figures all round, and a flash every beat or two.
+    fn on_beat(&mut self, s: &MusicState, dt: f32) {
+        self.flash *= (-dt / 0.11).exp();
+        follow(
+            &mut self.low,
+            unit01(s.bands[Band::Sub as usize].fast),
+            dt,
+            0.01,
+            0.12,
+        );
+        self.beat_flash = self
+            .beat_flash
+            .map(|(level, age)| (level, age + dt))
+            .filter(|b| b.1 < 0.05);
+        let beat = self.beats.floor() as i64;
+        if beat == self.beat {
+            return;
+        }
+        self.beat = beat;
+        if s.silent {
+            return;
+        }
+        // Floating music changes once a bar, and gently.
+        if self.soft < 0.55 || beat % 4 == 0 {
+            for (i, o) in self.orbs.iter_mut().enumerate() {
+                o.due |= !VoiceKind::ALL[i].is_drum() && o.presence > 0.1;
+            }
+        }
+        // Far enough apart to leave the FlashLimiter room for a drop's strike; none while a build pulls in
+        // or the low end is cut, as it is just before a drop.
+        let bpm = if s.tempo_conf > 0.25 {
+            s.tempo_bpm
+        } else {
+            0.0
+        };
+        let every = if bpm > 100.0 { 2 } else { 1 };
+        let free = self.gather < 0.2 && self.low > 0.15 && self.wanted.is_none();
+        if bpm > 30.0 && beat - self.flash_beat >= every && self.soft < 0.6 && free {
+            self.flash_beat = beat;
+            let level = (0.45 + 0.55 * self.energy) * (1.0 - self.soft);
+            self.beat_flash = Some((level, 0.0));
         }
     }
 
@@ -528,27 +612,29 @@ impl Scape {
             }
             o.shape
                 .update(f, i, if v.pitch_conf > 0.2 { pitch } else { 0.0 }, dt);
-            // The figure's ratio follows the note; drums change theirs with the phrase.
+            // A new figure: a drum's on its hit, the others' on the beat or on their own attack. The same
+            // note on the same beat of the bar draws the same one, so a riff has its own dance.
             o.settled += dt;
-            let variant = if drum {
-                (self.bars / 4.0) as u32
-            } else if o.pitch > 1.0 {
-                // Semitone → figure, so the same note always draws the same figure.
-                let note = (12.0 * (o.pitch / 55.0).log2()).round() as i32;
-                hash(note.rem_euclid(12) as u32, i as u32 + 11) >> 7
-            } else {
-                0
-            };
-            let hold = mix(0.35, 1.6, self.soft);
-            let variant = if o.settled > hold {
-                variant
-            } else {
-                o.figure.variant()
-            };
-            if variant % figure::VARIANTS != o.figure.variant() {
+            let attack = !drum && self.soft < 0.55 && unit01(v.onset) > 0.6;
+            if (o.due && o.settled > 0.09) || (attack && o.settled > 0.2) {
+                let seed = if drum {
+                    o.throws += 1;
+                    hash(o.throws % 8, i as u32 + 40)
+                } else {
+                    let note = if o.pitch > 1.0 {
+                        (12.0 * (o.pitch / 55.0).log2()).round() as i32
+                    } else {
+                        0
+                    };
+                    let step = (self.beats * 2.0).rem_euclid(8.0) as u32;
+                    hash(hash(note.rem_euclid(12) as u32, i as u32 + 11), step)
+                };
+                o.figure.throw(seed, self.soft, mix(0.07, 1.1, self.soft));
+                o.size = 1.0 + (0.22 - 0.16 * self.soft) * h11(seed, 21);
                 o.settled = 0.0;
             }
-            o.figure.update(variant, dt, mix(0.16, 0.9, self.soft));
+            o.due = false;
+            o.figure.update(dt);
         }
         // Harmony: which singers are in a simple interval.
         let harmony = unit01(f.harmony);
@@ -590,7 +676,12 @@ impl Scape {
         self.formation_age += dt;
         if let Some(w) = &mut self.wanted {
             w.age += dt;
-            if w.age > STRIKE_WAIT_S {
+            let wait = if w.level >= DROP_STRIKE {
+                DROP_WAIT_S
+            } else {
+                STRIKE_WAIT_S
+            };
+            if w.age > wait {
                 self.wanted = None;
             }
         }
@@ -672,6 +763,7 @@ impl Scape {
     fn drum(&mut self, i: usize, k: f32) {
         let o = &mut self.orbs[i];
         o.hit = o.hit.max(0.35 + 0.65 * k);
+        o.due = true;
         let (at, c) = (self.spot(i), self.colors.voice[i]);
         if i != HATS && k > 0.15 {
             let calm = 1.0 - 0.45 * self.soft;
@@ -715,6 +807,7 @@ impl Scape {
         self.gather *= 1.0 - k;
         for (i, o) in self.orbs.iter_mut().enumerate() {
             o.hit = o.hit.max(k);
+            o.due = true;
             let away = sub(o.place.x, CENTRE);
             let dir = unit(away, hvec(i as u32, 5));
             let push = if i == BASS { 0.8 } else { 5.0 };
@@ -857,13 +950,15 @@ impl Scape {
             let fling = 0.32 * self.burst * motion.min(1.0);
             p = mad(p, sub(p, CENTRE), if i == BASS { 0.0 } else { fling });
             target[i] = p;
-            let grow = mix(mix(0.54, 0.72, soft), 1.0, o.open)
-                * (1.0 + 0.16 * o.punch + 0.12 * solo)
+            let grow = mix(mix(0.50, 0.70, soft), 0.92, o.open)
+                * o.size
+                * (1.0 + (0.42 - 0.24 * soft) * o.punch + 0.12 * solo)
                 * (1.0 - 0.18 * gather);
-            let want = RADIUS[i] * size * grow;
-            follow(&mut o.radius, want, dt, 0.03, 0.12);
+            // The biggest swells stop short of the neighbours.
+            let want = RADIUS[i] * size * grow.min(1.24 + 0.12 * solo);
+            follow(&mut o.radius, want, dt, 0.018, 0.10);
             // Settled, each keeps the room it needs at its largest, so nothing moves aside for a note.
-            let room = 1.05 + 0.12 * solo;
+            let room = 1.14 + 0.12 * solo;
             radii[i] = RADIUS[i] * size * mix(room, mix(0.75, 1.0, o.open), gather);
         }
         if self.edge {
@@ -1108,50 +1203,50 @@ impl Scape {
             if let Some(band) = &band {
                 body.at = band.bend(body.at, 1.0);
             }
-            let e =
-                (o.light() + 0.10 * self.soft) * bright * if self.edge { EDGE_GAIN } else { 1.0 };
+            let e = (o.light() + 0.10 * self.soft + 2.0 * self.flash * (0.25 + 0.75 * o.open))
+                * bright
+                * if self.edge { EDGE_GAIN } else { 1.0 };
             let amp =
                 0.12 + (0.55 + 0.45 * self.hard) * o.level * (0.3 + 0.7 * o.open) + 0.6 * o.punch;
-            let squash = if i == KICK { 0.28 * o.punch } else { 0.0 };
             o.figure
-                .points(&o.shape, amp, fract(o.slide), squash, &mut points);
+                .points(&o.shape, amp, fract(o.slide), o.punch, &mut points);
             let rot = Rot::new(
-                fract(o.spin[0]) * TAU,
+                // Rocking, never edge-on: the figure faces the viewer like a scope's screen.
+                0.6 * (fract(o.spin[2]) * TAU).sin(),
                 (o.spin[1] as f32) * TAU,
-                fract(o.spin[2]) * TAU,
+                fract(o.spin[0]) * TAU,
             );
             for p in &mut points {
                 *p = rot.apply(*p);
             }
-            // Depth: the near side burns, the far side is a ghost; hot where the wave throws it outward.
+            // The newest pass burns, the older ones are ghosts; hot where the wave throws it outward.
             let hot = mix3(body.color, [1.0; 3], 0.35);
-            let shade = |p: Vec3| {
-                let near = unit01(0.5 - 0.5 * p[2]);
-                let k = 0.10 + 0.90 * near * near;
-                let out = smooth(0.98, 1.3, len(p));
-                mul(mix3(body.color, hot, 0.7 * out + 0.35 * o.punch), k)
+            let last = (points.len() - 1) as f32;
+            let shade = |(k, p): (usize, &Vec3)| {
+                let age = 1.0 - k as f32 / last;
+                let lit = (0.28 + 0.72 * (1.0 - age) * (1.0 - age)) * (0.8 - 0.6 * p[2]);
+                let out = smooth(0.85, 1.25, len(*p));
+                let heat = unit01(0.5 * out + 0.35 * o.punch + 0.5 * self.flash);
+                mul(mix3(body.color, hot, heat), lit)
             };
-            let cols: Vec<_> = points.iter().map(|&p| shade(p)).collect();
+            let cols: Vec<_> = points.iter().enumerate().map(shade).collect();
             for p in &mut points {
                 *p = mad(body.at, *p, body.r);
             }
-            let ring = o.figure.ring_len();
             let width = [1.35, 1.05, 0.95, 0.85, 1.05, 1.05, 0.85][i];
-            for (c, k) in points.chunks_exact(ring).zip(cols.chunks_exact(ring)) {
-                light.shaded(c, 0.95 * e, width, |j| k[j]);
-            }
-            // The glow inside.
+            light.shaded(&points, 0.95 * e, width, |j| cols[j]);
+            // The glow behind it.
             light.glow(
                 body.at,
                 body.r * 0.62,
                 body.color,
-                0.06 * e * (0.3 + 0.7 * o.open),
+                0.045 * e * (0.3 + 0.7 * o.open),
             );
             light.glow(
                 body.at,
                 body.r * 0.10,
                 hot,
-                0.8 * e * (0.15 + 0.85 * o.punch.max(0.5 * o.level)),
+                0.5 * e * (0.15 + 0.85 * o.punch.max(0.5 * o.level)),
             );
         }
         self.mark = (state.strokes.len(), state.glows.len());

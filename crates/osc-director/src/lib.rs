@@ -1409,7 +1409,8 @@ impl Director {
                 colors: &scene_colors,
                 master,
             });
-            // A lightning strike is a flash (rule 6): its onset needs a permit, like a blinder's.
+            // A lightning strike or the orbs flashing on the beat is a flash (rule 6): its onset needs a
+            // permit, like a blinder's.
             let granted = self.scape.strike_request().is_some()
                 && self.limiter.permit_blinder(self.controls.strobe_enabled);
             self.scape.resolve(
@@ -1426,8 +1427,8 @@ impl Director {
             // Crisp lines with a short afterglow when it is harsh, long trails when it floats. The beam and
             // the bloom hold still: a kick moves its orb, it does not pump the picture.
             let soft = self.scape.softness();
-            phosphor.tau_slow = lerp(0.15, 0.80, soft).max(phosphor.tau_fast);
-            phosphor.slow_mix = lerp(0.50, 0.62, soft);
+            phosphor.tau_slow = lerp(0.08, 0.60, soft).max(phosphor.tau_fast);
+            phosphor.slow_mix = lerp(0.32, 0.55, soft);
             beam.width_px = (self.render.beam_width_px * 0.85).max(0.1);
             beam.jitter = 0.0;
             post.bloom = (self.render.post.bloom * lerp(0.75, 1.05, soft)).max(0.0);

@@ -179,7 +179,7 @@ fn hostile_input_stays_finite() {
         }
         voices.harmony = x;
         let mut colors = SceneColors::default();
-        colors.elements[n % 14] = [x, y, x];
+        colors.elements[n % osc_core::ElementSlot::COUNT] = [x, y, x];
         // The Director sanitises MusicState, but huge numbers get through.
         let mut state = music(n as f64 / 60.0, n % 2 == 0);
         state.tempo_bpm = if n % 3 == 0 { 1e30 } else { 0.0 };
@@ -275,6 +275,81 @@ fn strikes_need_a_grant_and_then_only_fade() {
     }
 }
 
+/// Rule 6: the orbs flash on the beat, but only in a granted frame, and then only fade.
+#[test]
+fn orbs_flash_on_the_beat_only_with_a_grant() {
+    let mut s = Scape::new(&ScapeConfig::default(), 16.0 / 9.0);
+    run(&mut s, 8.0, 60.0, true, refused, |t, s, _| {
+        assert_eq!(s.flash, 0.0, "a flash without a permit at {t}");
+    });
+    let mut s = Scape::new(&ScapeConfig::default(), 16.0 / 9.0);
+    let (mut before, mut ups) = (0.0, 0);
+    let granted = std::cell::Cell::new(false);
+    let gate = |_: f64, wants: bool| {
+        granted.set(wants);
+        ScapeGate {
+            enabled: true,
+            granted: wants,
+            ceiling: 0.6,
+        }
+    };
+    run(&mut s, 8.0, 60.0, true, gate, |t, s, _| {
+        if s.flash > before {
+            assert!(granted.get(), "rose without a grant at {t}");
+            ups += 1;
+        }
+        assert!(s.flash <= 0.6);
+        before = s.flash;
+    });
+    assert!(ups >= 6, "{ups} flashes");
+}
+
+/// A budget of two onsets a second, one of them taken by the drop's strobe: the drop still gets its strike.
+#[test]
+fn beat_flashes_leave_the_drop_its_strike() {
+    let mut s = Scape::new(&ScapeConfig::default(), 16.0 / 9.0);
+    let onsets = std::cell::RefCell::new(Vec::<f64>::new());
+    let gate = |t: f64, wants: bool| {
+        let mut o = onsets.borrow_mut();
+        // `run` drops at 3.0 and 9.4 s.
+        if [3.0, 9.4].iter().any(|d| (t - d).abs() < 1.0 / 120.0) {
+            o.push(t);
+        }
+        let ok = wants && o.iter().filter(|x| t - **x < 1.0).count() < 2;
+        if ok {
+            o.push(t);
+        }
+        ScapeGate {
+            enabled: true,
+            granted: ok,
+            ceiling: 0.85,
+        }
+    };
+    let mut hit = [false; 2];
+    run(&mut s, 11.0, 60.0, true, gate, |t, s, _| {
+        for (h, d) in hit.iter_mut().zip([3.0, 9.4]) {
+            *h |= (d..d + 0.85).contains(&t) && s.strike.level > 0.6;
+        }
+    });
+    assert_eq!(hit, [true; 2]);
+}
+
+/// The figures change with the beat, in size and in shape.
+#[test]
+fn orbs_change_on_the_beat() {
+    let mut s = Scape::new(&ScapeConfig::default(), 16.0 / 9.0);
+    let (mut least, mut most, mut throws) = (f32::MAX, 0.0f32, 0);
+    run(&mut s, 8.0, 60.0, true, open, |t, s, _| {
+        if t > 2.0 {
+            let o = &s.orbs[KICK];
+            (least, most) = (least.min(o.radius), most.max(o.radius));
+            throws = o.throws;
+        }
+    });
+    assert!(most > 1.4 * least, "{least}..{most}");
+    assert!(throws >= 15, "{throws}");
+}
+
 /// Strobe off: a strike under way goes dark at once.
 #[test]
 fn strobe_off_kills_strikes_at_once() {
@@ -289,7 +364,7 @@ fn strobe_off_kills_strikes_at_once() {
         let mut struck = false;
         run(&mut s, 5.0, 60.0, true, gate, |t, s, _| {
             struck |= t < 3.05 && s.strike.level > 0.3;
-            assert!(t < 3.05 || s.strike.level == 0.0);
+            assert!(t < 3.05 || (s.strike.level == 0.0 && s.flash == 0.0));
         });
         assert!(struck);
     }

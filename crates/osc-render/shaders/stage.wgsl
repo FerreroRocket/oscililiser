@@ -59,11 +59,12 @@ const HAZE_VOID: f32 = 0.015;
 // the in-scattered fog glow and its reach (m), the isotropic spill share, and the edge-mode reductions
 // (glint and fog, on top of rig.master = show.edge_intensity).
 const BLINDER_LENS_K: f32 = 5.0;
-const BLINDER_HALO_K: f32 = 0.5;
-const BLINDER_STAR_K: f32 = 2.0;
+const BLINDER_HALO_K: f32 = 0.35;
+const BLINDER_STAR_K: f32 = 3.5;
 const BLINDER_STAR_LEN: f32 = 4.5;
-const BLINDER_FOG_K: f32 = 1.6;
-const BLINDER_REACH: f32 = 0.65;
+const BLINDER_FOG_K: f32 = 0.2;
+const BLINDER_FOG_BILLOW: f32 = 0.35;
+const BLINDER_REACH: f32 = 0.5;
 const BLINDER_SPILL: f32 = 0.06;
 // Share of the lamp (disc, halo, glint) that feeds the bloom; its fog glow never does.
 const BLINDER_BLOOM: f32 = 0.3;
@@ -184,8 +185,7 @@ fn hash11(x: f32) -> f32 {
 // - a 4- or 6-point diffraction glint, rotating slowly (seeded per lamp), its length ∝ the flash level,
 //   with a tiny deterministic per-frame sparkle (±10 %, the glint only: never large-area);
 // - a short, wide cone of light through the haze towards the camera plus a gentle isotropic spill, both
-//   gathered from the real haze (equiangular samples inside a sphere around the lamp), so the fog around
-//   the lamp glows with its billows instead of a flat sprite.
+//   in closed form inside a sphere around the lamp: a clean, smooth glow the haze only gently shapes.
 fn blinder_light(c: Cone, ro: vec3<f32>, rd: vec3<f32>, t0: f32, t1: f32, jit: f32, pix: f32) -> vec3<f32> {
     let p = c.pos.xyz;
     let d = c.dir.xyz;
@@ -215,7 +215,9 @@ fn blinder_light(c: Cone, ro: vec3<f32>, rd: vec3<f32>, t0: f32, t1: f32, jit: f
         let disc = 1.0 - smoothstep(rr * 0.8, rr + aa, ang);
         let core = exp(-ang * ang / (2.0 * rr * rr * 0.12));
         let hot = mix(col, vec3(max3(col)), 0.5);   // the filament burns towards white
-        L += (col * disc * 0.6 + hot * core) * S.gains.z * BLINDER_LENS_K * view;
+        // Bright through the middle and falling to a defined rim, so it reads as a lamp and not a flat disc.
+        let bowl = 0.3 + 0.7 * exp(-ang * ang / (rr * rr * 0.45));
+        L += (col * disc * bowl + hot * core) * S.gains.z * BLINDER_LENS_K * view;
         // Glare in the eye: a tight halo (the fog cone below gives the wide glow).
         let x = ang / rr;
         // Bounded (it ends ~14 lens radii out): a 1/θ² tail summed over a row of lamps veils the screen.
@@ -261,27 +263,14 @@ fn blinder_light(c: Cone, ro: vec3<f32>, rd: vec3<f32>, t0: f32, t1: f32, jit: f
     if (tb <= ta) {
         return L;
     }
-    let h = max(hv, 0.015);
-    let th_a = atan((ta - tp) / h);
-    let th_b = atan((tb - tp) / h);
-    // The glow is soft and short: two samples fewer than a beam (equiangular samples crowd the lamp anyway).
-    let n = max(S.haze.z - 2.0, 2.0);
-    var sum = 0.0;
-    for (var i = 0.0; i < n; i += 1.0) {
-        let th = mix(th_a, th_b, (i + jit) / n);
-        let x = ro + rd * (tp + h * tan(th));
-        let v = x - p;
-        let r = length(v);
-        let w = v / max(r, 1e-4);
-        let cone = smoothstep(c.dir.w, c.color.w, dot(w, d));
-        let reach = 1.0 - smoothstep(rs * 0.25, rs, r);
-        let near = r * r / (r * r + 0.004);
-        let wgt = reach * near * (cone * phase(dot(w, -rd)) + BLINDER_SPILL);
-        if (wgt > 1e-3) {
-            sum += haze_lod(x, false) * wgt;
-        }
-    }
-    let fog = col * (sum / n) * (th_b - th_a) / h * S.gains.x * BLINDER_FOG_K * mix(1.0, BLINDER_EDGE_FOG, S.misc.y);
+    // Closed form, not marched: a few jittered samples of the hot 1/r² light showed as a screen of dots over
+    // the lamp. The haze is read once, where the ray passes closest, and only gently shapes the glow.
+    let h = max(hv, c.extra.w * 0.6);
+    let chord = (atan((tb - tp) / h) - atan((ta - tp) / h)) / h;
+    let edge = 1.0 - hv / rs;
+    let haze = mix(S.haze.x, haze_lod(ro + rd * clamp(tp, t0, t1), false), BLINDER_FOG_BILLOW);
+    let fog = col * haze * chord * edge * edge * (view + BLINDER_SPILL) * S.gains.x * BLINDER_FOG_K
+        * mix(1.0, BLINDER_EDGE_FOG, S.misc.y);
     diffuse += fog;
     return L + fog;
 }

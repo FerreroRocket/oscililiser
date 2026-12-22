@@ -1744,8 +1744,8 @@ pub struct DeskConfig {
     pub blinder_gap_ms: f32,
     /// Phase 14G: blinders flash only while the show's drive is at least this, 0..1 (impacts excepted).
     pub blinder_min_drive: f32,
-    /// Phase 14G: blinder colour (linear RGB; warm tungsten white). A custom preset's Spotlight colour
-    /// overrides it.
+    /// Phase 14G: blinder colour (linear RGB; warm tungsten white). A custom preset's Blinders
+    /// colour, else its Spotlight colour, overrides it.
     pub blinder_color: [f32; 3],
     /// Phase 14G-1b: blinders ask less often in calm music and quiet sections: the gap between asks is
     /// multiplied by 1 + this × calm (and by 1 + this in intros, breakdowns and outros). ≥ 0.

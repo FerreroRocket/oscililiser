@@ -543,7 +543,7 @@ blinder_decay_ms = 120.0       # a blinder flash fades to black over about this 
 blinder_twinkle = 0.15         # a lit lamp shimmers by up to ± this share (a small sparkle, never a flicker), 0..0.15
 blinder_gap_ms = 450.0         # at least this long between blinder flashes the desk asks for (impacts excepted), ms
 blinder_min_drive = 0.2        # blinders flash only while the show is driven at least this hard, 0..1
-blinder_color = [1.0, 0.8, 0.55]  # blinder colour, warm tungsten white (linear RGB; a preset's Spotlight colour overrides it)
+blinder_color = [1.0, 0.8, 0.55]  # blinder colour, warm tungsten white (linear RGB; a preset's Blinders colour, else its Spotlight colour, overrides it)
 blinder_calm_slow = 5.0        # calm music / quiet sections: the gap between blinder flashes grows by 1 + this × calm (× (1 + this) in intros, breakdowns, outros)
 # Phase 15B: runs and beat patterns. The light moves from lamp to lamp at a steady total, so it isn't a new flash
 # at each step; the FlashLimiter checks every step and keeps each lamp under max_per_second by itself.

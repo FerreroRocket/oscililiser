@@ -157,6 +157,8 @@ pub enum ElementSlot {
     Spotlight,
     /// Spot beams (Phase 9).
     SpotBeam,
+    /// Blinders (flash lamps). Unset: the preset's Spotlight colour, else `show.desk.blinder_color`.
+    Blinders,
     /// Sweeping beams.
     Sweeps,
     /// Flares.
@@ -175,7 +177,7 @@ pub enum ElementSlot {
 
 impl ElementSlot {
     /// Number of slots.
-    pub const COUNT: usize = 14;
+    pub const COUNT: usize = 15;
     /// Every slot, in index order.
     pub const ALL: [ElementSlot; ElementSlot::COUNT] = [
         ElementSlot::Scope,
@@ -185,6 +187,7 @@ impl ElementSlot {
         ElementSlot::SplitLaser,
         ElementSlot::Spotlight,
         ElementSlot::SpotBeam,
+        ElementSlot::Blinders,
         ElementSlot::Sweeps,
         ElementSlot::Flares,
         ElementSlot::Ghosts,
@@ -206,6 +209,7 @@ impl ElementSlot {
             ElementSlot::SplitLaser => "split_laser",
             ElementSlot::Spotlight => "spotlight",
             ElementSlot::SpotBeam => "spot_beam",
+            ElementSlot::Blinders => "blinders",
             ElementSlot::Sweeps => "sweeps",
             ElementSlot::Flares => "flares",
             ElementSlot::Ghosts => "ghosts",
@@ -240,6 +244,8 @@ pub struct ElementColors {
     pub spotlight: Option<Color>,
     /// Spot beams.
     pub spot_beam: Option<Color>,
+    /// Blinders (flash lamps). Unset: the Spotlight colour if set, else `show.desk.blinder_color`.
+    pub blinders: Option<Color>,
     /// Sweeping beams.
     pub sweeps: Option<Color>,
     /// Flares.
@@ -267,6 +273,7 @@ impl ElementColors {
             ElementSlot::SplitLaser => self.split_laser.as_ref(),
             ElementSlot::Spotlight => self.spotlight.as_ref(),
             ElementSlot::SpotBeam => self.spot_beam.as_ref(),
+            ElementSlot::Blinders => self.blinders.as_ref(),
             ElementSlot::Sweeps => self.sweeps.as_ref(),
             ElementSlot::Flares => self.flares.as_ref(),
             ElementSlot::Ghosts => self.ghosts.as_ref(),
