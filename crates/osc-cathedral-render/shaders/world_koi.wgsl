@@ -73,35 +73,37 @@ struct Swimmer {
     dir: f32,
     beat: f32,   // phase of the tail
 }
+const COLOSSUS: f32 = 1.8; // the great one is 125 m long
 fn swimmer(i: u32) -> Swimmer {
     let ph = phase();
     if i == 0u {
-        return Swimmer(ph * 0.105 + 2.2, 1.0, 1.0 + 1.6 * (1.0 - reveal()), vec3<f32>(0.0, 0.0, -78.0), 1.0, ph * 1.35);
+        return Swimmer(ph * 0.165 + 2.2, COLOSSUS, 1.0 + 1.6 * (1.0 - reveal()), vec3<f32>(0.0, 0.0, -112.0), 1.0, ph * 1.15);
     }
     let h = seed3(i, 40u);
-    let s = 0.18 + 0.30 * h.x;
+    let s = 0.22 + 0.34 * h.x;
     let low = select(1.0, -1.0, i % 2u == 0u);
-    return Swimmer(ph * (0.05 + 0.05 * h.y) + h.z * TAU, s, 1.9 + 1.8 * h.y, vec3<f32>(0.0, 24.0 + low * (60.0 + 60.0 * h.z), -78.0), low, ph * (1.7 + h.x) + h.y * 9.0);
+    return Swimmer(ph * (0.05 + 0.05 * h.y) + h.z * TAU, s, 1.7 + 1.5 * h.y, vec3<f32>(0.0, 10.0 + low * (60.0 + 60.0 * h.z), -122.0), low, ph * (1.7 + h.x) + h.y * 9.0);
 }
-// The loop: a figure of eight before and above the altar end, one way over the vault, the other far out, so
-// that it stays in view of the nave.
+// The loop: a leaning ring before and above the altar end. The near side sweeps low over the vault and fills
+// the view, the far side crosses the moon, so it is in sight from the nave all the way round.
 fn loop_at(s: Swimmer, a: f32) -> vec3<f32> {
-    let up = 41.0 + 13.0 * cos(a) + 3.0 * sin(3.0 * a + 1.0);
-    let p = vec3<f32>(56.0 * sin(2.0 * a) * s.dir, up, 64.0 * cos(a));
+    let up = 58.0 - 12.0 * cos(a) + 9.0 * sin(2.0 * a + 0.6);
+    let p = vec3<f32>(76.0 * sin(a) * s.dir, up, 52.0 * cos(a));
     return s.centre + p * vec3<f32>(s.wide, mix(1.0, s.wide, 0.3), s.wide);
 }
 fn loop_speed(s: Swimmer, a: f32) -> f32 {
-    return length(vec2<f32>(112.0 * cos(2.0 * a), 64.0 * sin(a))) * s.wide + 6.0;
+    return length(vec3<f32>(76.0 * cos(a), 12.0 * sin(a) + 18.0 * cos(2.0 * a + 0.6), 52.0 * sin(a))) * s.wide;
 }
 // Spine point z metres behind the nose (at the fish's own size), without and with the tail's beat.
 fn spine(s: Swimmer, z: f32) -> vec3<f32> {
     let d = z * s.scale;
-    let a1 = s.a - 0.5 * d / loop_speed(s, s.a);
-    return loop_at(s, s.a - d / loop_speed(s, a1));
+    let a1 = s.a - 0.25 * d / loop_speed(s, s.a);
+    let a2 = s.a - 0.5 * d / loop_speed(s, a1);
+    return loop_at(s, s.a - d / loop_speed(s, a2));
 }
 fn sway(s: Swimmer, z: f32) -> f32 {
     let k = clamp(z / 54.0, -0.2, 1.6);
-    return (0.25 + 4.3 * k * k) * sin(z * 0.085 - s.beat) + 0.35 * sin(s.beat);
+    return (0.25 + 3.4 * k * k) * sin(z * 0.085 - s.beat) + 0.35 * sin(s.beat);
 }
 struct Bones {
     p: vec3<f32>,
@@ -228,8 +230,10 @@ fn shade(l: Lit, p: vec3<f32>) -> vec3<f32> {
     var light = red * (moon * 0.75 + 0.10 * wrap) + vec3<f32>(0.13, 0.12, 0.34) * (0.55 + 0.45 * l.n.y);
     light += neon_a() * (0.30 + 0.25 * F.world2.w) * max(0.45 - 0.55 * l.n.y, 0.0);
     // A cool lamp from the church, so what faces the viewer reads.
-    light += vec3<f32>(0.50, 0.62, 1.0) * 0.55 * facing * sq(facing);
-    var c = l.albedo * light;
+    light += vec3<f32>(0.62, 0.68, 1.0) * 0.62 * facing;
+    // Deep shade underneath and at grazing angles keeps the plates apart.
+    let depth_c = 0.35 + 0.65 * smoothstep(-0.9, 0.5, l.n.y + 0.6 * facing);
+    var c = l.albedo * light * depth_c * depth_c;
     let r = reflect(-v, l.n);
     let sky = around(r).rgb + around(normalize(r + vec3<f32>(0.12, 0.1, 0.0))).rgb;
     c += sky * 0.7 * mix(l.albedo * 1.6, vec3<f32>(1.0), fresnel) * (1.0 - l.rough * 0.6);
@@ -259,25 +263,27 @@ fn koi_skin(v: Skin) -> vec4<f32> {
     let round = cross(n, along);
     let pz = fwidth(z);
     if v.rest.w == 1.0 {
-        // The eye: dark glass over a burning ring.
+        // The eye: a black pupil in a burning red ring, set in steel.
         let q = v.d.xyz;
         let r = length(q.xy) / 0.92;
         let w = atan2(q.y, q.x);
         let pr = fwidth(r);
-        let pupil = 0.30 + 0.07 * bass;
-        let iris = smoothstep(pupil - pr, pupil + pr, r) * (1.0 - smoothstep(0.66, 0.70, r));
-        let rays = 0.55 + 0.45 * noise3(vec3<f32>(cos(w) * 7.0, sin(w) * 7.0, r * 3.0));
-        let ring = line_at(r - pupil - 0.03, 0.020, pr) + line_at(r - 0.69, 0.022, pr) + 0.5 * line_at(r - 0.50, 0.012, pr);
+        let pupil = 0.27 + 0.06 * bass;
+        let iris = smoothstep(pupil - pr, pupil + pr, r) * (1.0 - smoothstep(0.60 - pr, 0.60 + pr, r));
+        let rays = 0.45 + 0.75 * noise3(vec3<f32>(cos(w) * 7.0, sin(w) * 7.0, r * 3.0));
+        let ring = line_at(r - pupil - 0.03, 0.025, pr) + line_at(r - 0.60, 0.030, pr);
+        let socket = smoothstep(0.70, 0.74, r) * (0.35 + 0.65 * smoothstep(0.03, 0.09, abs(r - 0.86)));
         l.n = n;
-        l.albedo = mix(vec3<f32>(0.02), vec3<f32>(0.34, 0.30, 0.46), smoothstep(0.72, 0.80, r));
-        l.rough = select(0.15, 0.4, r > 0.75);
-        let hot = mix(vec3<f32>(1.0, 0.10, 0.10), vec3<f32>(1.0, 0.55, 0.12), smoothstep(0.7, 0.3, r));
-        l.glow = hot * iris * rays * (0.9 + 0.9 * bass) + (hot * 0.6 + 0.4) * ring * (1.8 + 1.5 * kick);
+        l.albedo = mix(vec3<f32>(0.004), vec3<f32>(0.42, 0.40, 0.60), socket);
+        l.rough = select(0.10, 0.4, r > 0.72);
+        let hot = mix(vec3<f32>(1.0, 0.012, 0.05), vec3<f32>(1.0, 0.16, 0.10), smoothstep(0.62, 0.30, r));
+        l.glow = hot * iris * rays * (2.0 + 1.6 * bass) + (hot + 0.25) * ring * (2.6 + 2.0 * kick);
+        l.glow += neon_a() * line_at(r - 0.97, 0.03, pr) * (0.8 + bass);
         return vec4<f32>(shade(l, v.p), 1.0);
     }
     if v.rest.w == 2.0 {
         l.n = n;
-        l.albedo = vec3<f32>(0.10, 0.09, 0.18);
+        l.albedo = vec3<f32>(0.20, 0.18, 0.32);
         l.rough = 1.0;
         l.glow = mix(neon_b(), neon_a(), v.d.x) * (0.15 + 1.5 * v.d.x * v.d.x) * (0.7 + 0.8 * bass);
         return vec4<f32>(shade(l, v.p), 1.0);
@@ -285,98 +291,144 @@ fn koi_skin(v: Skin) -> vec4<f32> {
     let gill = v.k; // the edge of its cover, m
     let patch_n = n3(vec3<f32>(a * 0.10 + 0.2, z * 0.011, 0.37));
     let markings = smoothstep(0.52, 0.58, patch_n.r + 0.10 * (patch_n.g - 0.4) + 0.10 * cos(a));
-    let steel = vec3<f32>(0.075, 0.068, 0.150);
-    let bright = vec3<f32>(0.40, 0.38, 0.52);
+    let steel = vec3<f32>(0.090, 0.085, 0.185);
+    let bright = vec3<f32>(0.52, 0.50, 0.72);
+    let ink = vec3<f32>(0.006, 0.005, 0.016);
+    let crimson = vec3<f32>(0.62, 0.025, 0.10);
     var glow = vec3<f32>(0.0);
     let pulse = pow(0.5001 + 0.5 * sin(z * 0.19 - ph * 3.2), 5.0); // light running to the tail
+    let pm = max(pz, fwidth(side * v.d.z)); // m per pixel at the fish's own size
     if z > gill {
-        // Overlapping scales. Rows are half a unit apart, every other one shifted.
         let u = v.d.y;
-        let w = a / TAU * 38.0;
-        let i0 = floor(u * 2.0);
-        var top = vec2<f32>(0.0);
-        var id = vec2<f32>(0.0);
-        var edge = 0.0;
-        for (var k = -1; k <= 2; k++) {
-            let row = i0 + f32(k) - 1.0;
-            let shift = 0.5 * (row - 2.0 * floor(row * 0.5));
-            let c = floor(w - shift) + 0.5 + shift;
-            let q = vec2<f32>(u - row * 0.5, w - c);
-            let d = 0.80 - length(q * vec2<f32>(1.0, 1.12));
-            if d > 0.0 {
-                top = q;
-                id = vec2<f32>(row, c - 38.0 * floor(c / 38.0));
-                edge = d;
-                break;
+        let ridge = 0.34 + 0.05 * sin(z * 0.5);       // armour along the back
+        let keel = 2.36 - 0.05 * sin(z * 0.5);        // and under the belly
+        let back = side < ridge;
+        if back || side > keel {
+            // Chevron plates, one behind the other.
+            let across = select((PI - side) * v.d.z, side * v.d.z, back);
+            let wide = select((PI - keel) * v.d.z, ridge * v.d.z, back);
+            let pitch = select(2.3, 1.7, back);
+            let x = (z - select(0.55, -0.35, back) * across) / pitch;
+            let f = fract(x);
+            let h = hash11(floor(x) + 3.0);
+            let e = f * pitch;                         // m from the plate's front edge
+            let gap = min(e, pitch - e);
+            let border = wide - across;
+            let fine = 1.0 - smoothstep(0.15, 0.6, pm);
+            let bev = smoothstep(0.34, 0.08, min(gap, border));
+            n = normalize(n - along * (f - 0.4) * 0.55 * fine + along * sign(f - 0.5) * bev * 0.6 * step(gap, border) * fine);
+            l.albedo = mix(steel * 1.2, bright, 0.25 + 0.75 * f) * (0.75 + 0.4 * h);
+            l.albedo = mix(l.albedo, crimson * (0.5 + 0.6 * f), step(0.66, h) * select(0.35, 1.0, back));
+            l.albedo = mix(l.albedo, ink, max(smoothstep(0.15, 0.09, gap), smoothstep(0.16, 0.10, border)) * mix(0.35, 1.0, fine));
+            let seam = line_at(gap, 0.050, pm) + 0.8 * line_at(border, 0.050, pm);
+            glow += mix(neon_b(), neon_a(), select(0.75, 0.0, back)) * seam * (0.55 + 1.1 * bass + 2.0 * pulse * bass);
+            // A stud in every other plate.
+            let stud = length(vec2<f32>(e - pitch * 0.52, across - wide * 0.45));
+            glow += neon_a() * smoothstep(0.17 + pm, 0.12, stud) * step(0.5, fract(floor(x) * 0.5)) * (0.4 + 1.6 * pulse) * fine;
+            l.rough = 0.30;
+        } else {
+            // Overlapping scales. Rows are half a unit apart, every other one shifted.
+            let w = a / TAU * 28.0;
+            let i0 = floor(u * 2.0);
+            var top = vec2<f32>(0.0);
+            var id = vec2<f32>(0.0);
+            var edge = 0.0;
+            for (var k = -1; k <= 2; k++) {
+                let row = i0 + f32(k) - 1.0;
+                let shift = 0.5 * (row - 2.0 * floor(row * 0.5));
+                let c = floor(w - shift) + 0.5 + shift;
+                let q = vec2<f32>(u - row * 0.5, w - c);
+                let d = 0.80 - length(q * vec2<f32>(1.0, 1.12));
+                if d > 0.0 {
+                    top = q;
+                    id = vec2<f32>(row, c - 28.0 * floor(c / 28.0));
+                    edge = d;
+                    break;
+                }
             }
+            let h = hash21(id + 3.7);
+            let h2 = hash21(id * 1.7 + 11.0);
+            let pu = max(fwidth(u), fwidth(w));
+            let fine = 1.0 - smoothstep(0.12, 0.50, pu); // individual scales can be seen
+            // Each plate lifts towards its free edge; a bevel at the rim, a ridge along the middle.
+            let r = max(length(top), 0.05);
+            let out = top / r;
+            let bevel = smoothstep(0.20, 0.09, edge) * smoothstep(0.05, 0.09, edge);
+            var tilt = -0.42 * along * smoothstep(-0.1, 0.7, top.x) + (h2 - 0.5) * 0.20 * round;
+            tilt += (along * out.x + round * out.y) * bevel * 0.9;
+            tilt += round * sign(top.y) * smoothstep(0.02, 0.10, abs(top.y)) * 0.22;
+            n = normalize(n + tilt * fine);
+            // Dark where it comes out from under the next one, pale at its lip, then a black gap.
+            let lip = smoothstep(0.60, 0.10, edge);
+            let red = markings * smoothstep(0.50, 0.56, patch_n.b);
+            var plate = mix(steel * 0.35, bright, sq(lip) * lip) * (0.75 + 0.45 * h);
+            plate = mix(plate, crimson * (0.25 + 1.1 * lip) * (0.7 + 0.5 * h), red);
+            plate = mix(plate, ink, smoothstep(0.075, 0.045, edge));
+            l.albedo = mix(mix(steel, bright, 0.38) * mix(vec3<f32>(1.0), crimson * 2.0, red), plate, fine);
+            // The gaps glow, and the treble makes single scales flicker in waves.
+            let rim = line_at(edge - 0.020, 0.022, pu) * mix(0.45, 1.0, fine);
+            let hue = mix(neon_a(), neon_b(), smoothstep(-0.3, 0.6, cos(a) + 0.5 * sin(z * 0.12)));
+            glow += hue * rim * (0.40 + 0.9 * bass + 2.2 * pulse * (0.35 + 0.65 * bass));
+            let wave = sin(id.x * 0.32 - ph * 6.0 + h * 2.0) * sin(id.y * 0.7 + ph * 1.7);
+            let lit = smoothstep(0.86 - 0.35 * treble, 1.0, h2 * 0.65 + 0.35 * wave + 0.15 * treble);
+            glow += hue * lit * treble * (0.15 + 0.9 * lip) * mix(0.4, 1.0, fine);
+            // A cable along its side, in a dark channel.
+            let lx = (side - 1.62) * v.d.z;
+            let channel = smoothstep(0.42 + pm, 0.34, abs(lx));
+            l.albedo = mix(l.albedo, ink * 2.0, channel);
+            let beads = 0.35 + 0.65 * smoothstep(0.40, 0.25, abs(fract(z * 0.55 - ph * 0.8) - 0.5));
+            glow += neon_a() * line_at(lx, 0.10, pm) * beads * (1.6 + 2.4 * bass + 2.0 * kick * pulse);
+            glow += neon_b() * line_at(abs(lx) - 0.38, 0.035, pm) * 0.7;
+            l.rough = 0.36 - 0.12 * markings;
         }
-        let h = hash21(id + 3.7);
-        let h2 = hash21(id * 1.7 + 11.0);
-        let pu = max(fwidth(u), fwidth(w));
-        let fine = 1.0 - smoothstep(0.10, 0.45, pu); // individual scales can be seen
-        // Each plate lifts towards its free edge; a bevel at the rim, a ridge along the middle.
-        let bevel = smoothstep(0.13, 0.02, edge);
-        let r = max(length(top), 0.05);
-        let out = top / r;
-        var tilt = -0.30 * along * smoothstep(0.0, 0.8, top.x + 0.2) + (h2 - 0.5) * 0.18 * round;
-        tilt += (along * out.x + round * out.y) * bevel * 0.85;
-        tilt += round * top.y * 0.35;
-        n = normalize(n + tilt * fine);
-        let groove = smoothstep(0.0, 0.05, edge);
-        l.albedo = mix(steel, bright, 0.15 + 0.55 * markings) * (0.72 + 0.5 * h);
-        l.albedo = mix(l.albedo, vec3<f32>(0.50, 0.03, 0.09) * (0.6 + 0.6 * h), markings * smoothstep(0.55, 0.62, patch_n.b) * 0.8);
-        l.albedo *= mix(1.0, 0.35 + 0.65 * groove, fine);
-        // Rims glow; the treble makes single scales flicker in waves.
-        let rim = line_at(edge - 0.045, 0.030, pu) * mix(0.35, 1.0, fine);
-        let hue = mix(neon_a(), neon_b(), smoothstep(-0.4, 0.5, cos(a) + 0.5 * sin(z * 0.12)));
-        glow += hue * rim * (0.14 + 0.35 * bass + 1.5 * pulse * (0.35 + 0.65 * bass));
-        let wave = sin(id.x * 0.32 - ph * 6.0 + h * 2.0) * sin(id.y * 0.7 + ph * 1.7);
-        let lit = smoothstep(0.86 - 0.35 * treble, 1.0, h2 * 0.65 + 0.35 * wave + 0.15 * treble);
-        glow += hue * lit * treble * (0.25 + 1.2 * smoothstep(0.75, 0.0, r)) * mix(0.4, 1.0, fine);
-        // The line along its side, and ribs of armour.
-        let lateral = line_at((side - 1.62) * v.d.z, 0.085, fwidth(side * v.d.z));
-        glow += neon_a() * lateral * (0.9 + 2.2 * bass + 2.0 * kick * pulse);
-        let rib = line_at(abs(fract(u / 13.0) - 0.5) * 13.0 - 0.35 * cos(a * 2.0), 0.06, fwidth(u));
-        glow += neon_b() * rib * (0.35 + 1.1 * bass);
         // Under the gill cover it is dark, with a glowing edge.
         let g = z - gill;
         l.albedo *= smoothstep(0.0, 1.1, g) * 0.8 + 0.2;
-        glow += neon_a() * exp(-g * 2.2) * (0.35 + 1.5 * bass);
-        l.rough = 0.42 - 0.2 * markings;
+        glow += neon_a() * exp(-g * 2.6) * (0.5 + 1.6 * bass);
     } else {
-        // Head: big armour plates with lit seams.
+        // Head: big armour plates, outlined in black with a lit core.
         let q = vec2<f32>(z, side * 3.3);
         let pq = max(pz, fwidth(q.y));
         let from_eye = vec2<f32>(z - 5.3, (side - 1.16) * 3.4);
         let re = length(from_eye);
         let ae = atan2(from_eye.y, from_eye.x);
-        var seam = line_at(gill - z - 0.40, 0.055, pz);
-        let arc1 = z - (gill - 2.4) + 0.05 * sq(q.y - 5.6);
-        seam += line_at(arc1, 0.045, pz) * smoothstep(1.2, 2.2, q.y);
-        let crown = q.y - 1.25 - 0.55 * sin(z * 0.42);
-        seam += line_at(crown, 0.045, pq) * smoothstep(1.0, 2.5, z);
-        let cheek = q.y - 5.1 - 0.12 * sq(z - 5.0);
-        seam += line_at(cheek, 0.045, pq) * step(1.6, re) * smoothstep(0.6, 1.4, z);
-        seam += line_at(re - 1.52, 0.05, fwidth(re)) * 1.3;
-        seam += line_at(re - 1.95, 0.025, fwidth(re)) * step(0.0, sin(ae * 3.0 + 0.5)) * 0.9;
-        let jaw = q.y - 8.0 + 0.25 * z;
-        seam += line_at(jaw, 0.04, pq);
-        // Small panel lines and rivets of the metal itself.
-        let cell = vec2<f32>(z * 1.1, side * 5.2);
-        let ci = floor(cell + vec2<f32>(0.0, 0.5 * floor(cell.x)));
-        let cf = abs(fract(cell + vec2<f32>(0.0, 0.5 * floor(cell.x))) - 0.5);
-        let panel = smoothstep(0.5, 0.46, max(cf.x, cf.y));
-        let h = hash21(ci + 5.0);
-        l.albedo = mix(steel, bright, 0.35 + 0.35 * h) * mix(0.75, 1.0, panel);
-        l.albedo = mix(l.albedo, vec3<f32>(0.42, 0.03, 0.09), markings * 0.55 * step(q.y, 3.4));
-        n = normalize(n + (round * (h - 0.5) + along * (hash21(ci) - 0.5)) * 0.16);
-        l.rough = 0.22 + 0.25 * h;
+        let open = smoothstep(1.9, 2.3, re);
+        // Distance to the nearest seam, and which plate this is.
+        let arc1 = z - (gill - 2.9) + 0.05 * sq(q.y - 5.6);
+        let arc2 = z - (gill - 1.3) + 0.03 * sq(q.y - 5.2);
+        let crown = q.y - 1.15 - 0.45 * sin(z * 0.42);
+        let cheek = q.y - 6.0 - 0.09 * sq(z - 6.0);
+        let jaw = q.y - 8.2 + 0.20 * z;
+        let brow = q.y - 2.6 + 0.10 * (z - 5.0);
+        let on1 = step(1.3, q.y);
+        let on2 = step(0.0, arc1);
+        var d = gill - z - 0.30;
+        d = min(d, mix(9.0, abs(arc1), on1));
+        d = min(d, mix(9.0, abs(arc2), on1 * step(3.6, q.y)));
+        d = min(d, abs(crown));
+        d = min(d, mix(9.0, abs(cheek), (1.0 - on2) * open));
+        d = min(d, abs(jaw));
+        d = min(d, mix(9.0, abs(brow), (1.0 - on2) * step(7.0, z)));
+        d = min(d, abs(re - 2.10));
+        let plate_id = on2 * 1.0 + step(0.0, arc2) * 2.0 + step(0.0, crown) * 4.0 + step(0.0, cheek) * 8.0 + step(0.0, jaw) * 16.0 + step(re, 2.10) * 32.0;
+        let h = hash11(plate_id * 1.37 + 0.7);
+        l.albedo = mix(steel * 1.5, bright * 1.05, 0.35 + 0.65 * h) * (0.72 + 0.28 * smoothstep(0.1, 1.2, d));
+        l.albedo = mix(l.albedo, crimson, select(0.0, 0.9, crown < 0.0 && z > 2.2));
+        // Panel cuts and rivets on the plates.
+        let cut = abs(fract(z * 0.62 + 0.18 * q.y + h) - 0.5) / 0.62;
+        let cuts = step(0.45, h) * smoothstep(0.050 + pz, 0.030, cut) * smoothstep(0.35, 0.6, d) * (1.0 - smoothstep(0.05, 0.2, pz));
+        l.albedo = mix(l.albedo, ink, cuts * 0.8);
+        let rivet = length(fract(vec2<f32>(z, q.y) * 0.9) - 0.5) / 0.9;
+        glow += neon_a() * smoothstep(0.10 + pz, 0.06, rivet) * step(0.80, hash21(floor(vec2<f32>(z, q.y) * 0.9))) * smoothstep(0.3, 0.5, d) * 0.9;
+        l.albedo = mix(l.albedo, ink, smoothstep(0.17 + pq * 0.5, 0.11, d));
+        n = normalize(n + along * smoothstep(0.42, 0.16, d) * 0.35 + (round * (h - 0.5) + along * (hash11(plate_id + 4.0) - 0.5)) * 0.35);
+        l.rough = 0.16 + 0.22 * h;
         let runs = pow(0.5001 + 0.5 * sin(z * 0.9 + q.y * 0.5 - ph * 4.0), 4.0);
-        glow += mix(neon_a(), neon_b(), smoothstep(3.0, 6.5, q.y)) * seam * (0.75 + 1.3 * bass + 1.4 * runs * bass);
-        // Dark mouth.
-        let mouth = exp(-sq((side - 1.75) / 0.12)) * smoothstep(2.4, 0.6, z);
+        glow += mix(neon_a(), neon_b(), step(5.0, q.y + z * 0.25) * step(q.y, 7.4)) * line_at(d, 0.050, pq) * (0.9 + 1.3 * bass + 2.2 * runs * bass);
+        // Dark mouth with fire behind it.
+        let mouth = exp(-sq((side - 1.75) / 0.12)) * smoothstep(2.6, 0.6, z);
         l.albedo *= 1.0 - 0.9 * mouth;
-        glow += vec3<f32>(1.0, 0.10, 0.25) * mouth * 0.25;
+        glow += vec3<f32>(1.0, 0.10, 0.25) * mouth * 0.6;
     }
     l.n = n;
     l.glow = glow * 1.15;
@@ -422,7 +474,7 @@ fn fin_light(v: Skin) -> vec4<f32> {
     var c = hue * (ray + half_ray + bars) * (0.16 + 0.40 * bass + 1.0 * run * (0.3 + bass));
     let skin_c = mix(vec3<f32>(0.10, 0.08, 0.22), vec3<f32>(0.20, 0.03, 0.12), t);
     let cover = (0.42 - 0.22 * t + 0.35 * grazing) * edge;
-    c += skin_c * cover * (0.6 + 1.2 * grazing) + vec3<f32>(1.0, 0.06, 0.13) * back * 0.35 * cover;
+    c += skin_c * cover * (0.35 + 1.0 * grazing) + vec3<f32>(1.0, 0.06, 0.13) * back * 0.18 * cover;
     c += hue * smoothstep(0.82, 0.97, t + (torn - 0.5) * 0.22) * edge * 0.28;
     c += hue * (1.0 - sides) * 0.8 * edge;
     return vec4<f32>(c * edge * F.world.w, cover);
@@ -454,9 +506,9 @@ fn ribbon(s: Swimmer, i: u32, k: f32) -> vec3<f32> {
     let b = bones(s, clamp(z, -20.0, 90.0));
     let turn = z * (0.10 + 0.022 * f) * select(1.0, -1.0, band == 1u) - ph * (1.1 + 0.2 * f) + f * 2.2 + strand * 0.045;
     let body = 5.6 * smoothstep(-16.0, 12.0, z) * smoothstep(90.0, 20.0, z);
-    let r = body + 3.2 + 4.2 * (0.5 + 0.5 * sin(z * 0.06 + f * 2.0 - ph * 0.5)) + strand * 0.22 * sin(z * 0.13 + ph + f)
+    let r = body + 3.2 + 4.2 * (0.5 + 0.5 * sin(z * 0.06 + f * 2.0 - ph * 0.5)) + strand * 0.30 * sin(z * 0.13 + ph + f)
         + 0.8 * F.world3.y * sin(z * 0.4);
-    return b.p + (b.x * cos(turn) * 0.9 + b.y * sin(turn) * 1.12) * r;
+    return b.p + (b.x * cos(turn) * 0.9 + b.y * sin(turn) * 1.12) * r * s.scale;
 }
 @vertex
 fn vs_ribbons(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> RayV {
@@ -465,7 +517,7 @@ fn vs_ribbons(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) ->
     let a = ribbon(s, i, k);
     let b = ribbon(s, i, k + 1.0 / f32(RIB));
     let main_strand = i % 6u == 2u;
-    let bm = beam(a, b, select(0.035, 0.11, main_strand), 0.55, v);
+    let bm = beam(a, b, select(0.07, 0.26, main_strand), 0.55, v);
     let ends = smoothstep(0.0, 0.25, k) * smoothstep(1.0, 0.55, k);
     let run = 0.30 + 1.5 * pow(0.5001 + 0.5 * sin(k * 19.0 - phase() * 4.0 + f32(i / 6u) * 2.0), 3.0) * (0.35 + F.world2.w);
     let c = mix(neon_a(), neon_b(), select(0.0, 0.85, i / 6u == 2u));
@@ -482,7 +534,7 @@ fn fs_ribbons(v: RayV) -> @location(0) vec4<f32> {
 }
 
 // --- lightning on the snare ---
-const BOLT: u32 = 48u;
+const BOLT: u32 = 72u;
 fn jag(s: u32, k: f32, rough: f32) -> vec3<f32> {
     var o = vec3<f32>(0.0);
     var amp = rough;
@@ -500,43 +552,49 @@ fn jag(s: u32, k: f32, rough: f32) -> vec3<f32> {
 fn vs_bolts(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> RayV {
     let snare = F.world3.z;
     let power = pow(snare, 1.6);
-    let sd = u32(F.world3.w) * 97u + (i / 3u) * 1009u;
+    // Each arc: a hot core, its glow, and three thin branches.
+    let arm = i % 5u;
+    let sd = u32(F.world3.w) * 97u + (i / 5u) * 1009u;
     if power < 0.01 {
         return RayV(NOWHERE, vec4<f32>(9.0), vec3<f32>(0.0), vec3<f32>(0.0));
     }
     let s = swimmer(0u);
     let h = seed3(sd, 0u);
     let g = seed3(sd, 3u);
-    let z0 = 4.0 + 46.0 * h.x;
-    let z1 = clamp(z0 + (h.y - 0.5) * 60.0, -8.0, 70.0);
-    let b0 = bones(s, z0);
-    let b1 = bones(s, z1);
-    let t0 = g.x * TAU;
-    let t1 = t0 + (g.y - 0.5) * 3.0;
-    let a = b0.p + (b0.x * cos(t0) + b0.y * sin(t0) * 1.2) * 4.2;
-    var b = b1.p + (b1.x * cos(t1) + b1.y * sin(t1)) * (12.0 + 16.0 * g.z);
-    var k0 = f32(v / 6u) / f32(BOLT);
-    var k1 = k0 + 1.0 / f32(BOLT);
-    var width = 0.10;
-    var gain = 5.0;
-    let arm = i % 3u;
-    var from_p = a;
+    let b0 = bones(s, 2.0 + 44.0 * h.x);
+    // Out of its back or flank, far up into the sky.
+    let t0 = PI * (0.12 + 0.76 * g.x);
+    let out = b0.x * cos(t0) + b0.y * sin(t0);
+    let a = b0.p + out * 4.6 * s.scale;
+    let aim = normalize(out + vec3<f32>(0.0, 0.45, 0.0) + b0.z * (h.y - 0.5) * 1.6 + (seed3(sd, 6u) - 0.5) * 0.7);
+    var b = a + aim * (95.0 + 110.0 * g.y);
+    let k0 = f32(v / 6u) / f32(BOLT);
+    let k1 = k0 + 1.0 / f32(BOLT);
     let long = length(b - a);
-    if arm > 0u {
-        // Branches leave the main arc part of the way along.
-        let at = 0.25 + 0.4 * seed(sd, 10u + arm);
-        from_p = mix(a, b, at) + jag(sd, at, long * 0.16);
-        b = from_p + (seed3(sd, 20u + arm * 3u) - 0.5) * long * 0.9;
-        width = 0.05;
-        gain = 2.4;
+    var from_p = a;
+    var rough = long * 0.085;
+    var js = sd;
+    var width = 0.20;
+    var gain = 6.5;
+    var c = mix(neon_a(), vec3<f32>(0.85, 0.97, 1.0), 0.80);
+    if arm == 1u {
+        width = 1.5;
+        gain = 0.55;
+        c = neon_a();
+    } else if arm > 1u {
+        let at = 0.18 + 0.20 * f32(arm - 2u) + 0.12 * seed(sd, 10u + arm);
+        from_p = mix(a, b, at) + jag(sd, at, rough);
+        b = from_p + normalize(aim + (seed3(sd, 20u + arm * 3u) - 0.5) * 2.4) * long * (0.20 + 0.28 * seed(sd, 14u + arm));
+        rough = length(b - from_p) * 0.11;
+        js = sd + arm * 313u;
+        width = 0.08;
+        gain = 2.2;
+        c = mix(neon_a(), vec3<f32>(1.0), 0.35);
     }
-    let js = sd + arm * 313u;
-    let rough = length(b - from_p) * 0.16;
     let p0 = mix(from_p, b, k0) + jag(js, k0, rough);
     let p1 = mix(from_p, b, k1) + jag(js, k1, rough);
-    let bm = beam(p0, p1, width, 0.6, v);
-    let taper = select(1.0, 1.0 - k0, arm > 0u);
-    let c = mix(neon_a(), vec3<f32>(0.8, 0.95, 1.0), 0.45);
+    let bm = beam(p0, p1, width * (1.0 - 0.6 * k0), 0.6, v);
+    let taper = 1.0 - sq(k0) * select(0.85, 1.0, arm > 1u);
     return RayV(bm.pos, bm.q, c * bm.gain * gain * power * taper * solid(KOI) * F.world.w, p0);
 }
 @fragment

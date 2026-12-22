@@ -174,7 +174,7 @@ const ITEMS: &[Item] = &{
         item(2, "koi_far_fins", KoiFarFins, [2, 4, 6], KOI, true, Glow),
         item(2, "koi_fins", KoiFins, [1; 3], KOI, true, Glow),
         item(2, "ribbons", Free(170 * 6), [18; 3], KOI, true, Glow),
-        item(2, "bolts", Free(48 * 6), [12, 15, 18], KOI, true, Glow),
+        item(2, "bolts", Free(72 * 6), [10, 10, 15], KOI, true, Glow),
         item(2, "petals", Free(6), [400, 800, 1200], KOI, true, Glow),
         item(3, "fireflies", Free(6), [250, 450, 700], AURORA, true, Glow),
         item(4, "portal", Free(6), [1; 3], CITY, true, Glow),

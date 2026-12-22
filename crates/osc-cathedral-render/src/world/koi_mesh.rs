@@ -10,16 +10,16 @@ use std::f32::consts::{PI, TAU};
 /// Nose to the root of the tail.
 const LENGTH: f32 = 54.0;
 /// Scale rows round the body (even, so the pattern closes).
-const ROWS: f32 = 38.0;
+const ROWS: f32 = 28.0;
 /// (z / LENGTH, half width, height above the axis, depth below it).
 const PROFILE: [[f32; 4]; 15] = [
-    [0.000, 0.35, 0.30, 0.35],
-    [0.012, 0.95, 0.75, 0.80],
-    [0.035, 1.50, 1.45, 1.35],
-    [0.070, 2.10, 2.25, 2.00],
-    [0.120, 2.85, 3.20, 2.80],
-    [0.170, 3.45, 4.00, 3.45],
-    [0.230, 3.95, 4.70, 4.05],
+    [0.000, 0.95, 0.70, 0.85],
+    [0.010, 1.55, 1.15, 1.35],
+    [0.035, 2.15, 2.05, 2.00],
+    [0.070, 2.75, 3.00, 2.65],
+    [0.120, 3.35, 3.90, 3.30],
+    [0.170, 3.75, 4.50, 3.75],
+    [0.230, 4.05, 5.00, 4.15],
     [0.320, 4.30, 5.40, 4.55],
     [0.430, 4.25, 5.45, 4.60],
     [0.560, 3.65, 4.75, 4.00],
@@ -96,10 +96,10 @@ fn skin(s: f32, a: f32) -> V3 {
     let blob = |s0: f32, a0: f32, rs: f32, ra: f32| {
         (-((s - s0) / rs).powi(2) - ((side - a0) / ra).powi(2)).exp()
     };
-    k += 0.15 * blob(0.098, 0.80, 0.034, 0.22) - 0.05 * blob(0.100, 1.75, 0.03, 0.25);
-    k += 0.16 * blob(0.012, 1.35, 0.009, 0.5) + 0.12 * blob(0.014, 2.3, 0.010, 0.6);
+    k += 0.16 * blob(0.098, 0.70, 0.038, 0.22) - 0.05 * blob(0.100, 1.75, 0.03, 0.25);
+    k += 0.10 * blob(0.016, 1.45, 0.010, 0.30) + 0.10 * blob(0.018, 2.1, 0.011, 0.35);
     // The mouth: a cut that opens to the front.
-    k -= 0.42 * smooth(0.050, 0.0, s) * (-((side - 1.75) / 0.13).powi(2)).exp();
+    k -= 0.24 * smooth(0.045, 0.0, s) * (-((side - 1.75) / 0.13).powi(2)).exp();
     // A ridge along the back and one along each side.
     k += 0.035 * (-(side / 0.10).powi(2)).exp() * smooth(0.02, 0.10, s);
     k += 0.012 * (-((side - 1.62) / 0.05).powi(2)).exp() * smooth(0.22, 0.26, s);
@@ -164,7 +164,7 @@ fn eyes(m: &mut Mesh, n: u32) {
                 let a = j as f32 / (n * 2) as f32 * TAU;
                 let q = [b.sin() * a.cos(), b.sin() * a.sin(), b.cos()];
                 let dir: V3 = std::array::from_fn(|k| fwd[k] * q[0] + up[k] * q[1] + out[k] * q[2]);
-                let p = add(add(at, out, -0.55), dir, 1.40);
+                let p = add(add(at, out, -0.75), dir, 1.75);
                 m.verts.push(Vertex {
                     p: [p[0], p[1], p[2], 1.0],
                     n: [dir[0], dir[1], dir[2], side],
@@ -179,10 +179,10 @@ fn eyes(m: &mut Mesh, n: u32) {
 fn barbels(m: &mut Mesh, along: u32) {
     const ROUND: u32 = 6;
     for (side, s, a, len, seed) in [
-        (-1.0f32, 0.020, 1.55, 7.5, 0.1),
-        (1.0, 0.020, 1.55, 7.5, 0.6),
-        (-1.0, 0.034, 1.95, 4.5, 0.3),
-        (1.0, 0.034, 1.95, 4.5, 0.8),
+        (-1.0f32, 0.020, 1.55, 17.0, 0.1),
+        (1.0, 0.020, 1.55, 17.0, 0.6),
+        (-1.0, 0.034, 1.95, 9.5, 0.3),
+        (1.0, 0.034, 1.95, 9.5, 0.8),
     ] {
         let root = skin(s, a * side);
         let line = |t: f32| -> V3 {
@@ -199,7 +199,7 @@ fn barbels(m: &mut Mesh, along: u32) {
             let tan = unit(add(line(t + 0.02), line(t - 0.02), -1.0));
             let x = unit(cross(tan, [0.0, 1.0, 0.1]));
             let y = cross(x, tan);
-            let r = 0.24 * (1.0 - 0.8 * t);
+            let r = 0.30 * (1.0 - 0.85 * t);
             for j in 0..=ROUND {
                 let (sin, cos) = (j as f32 / ROUND as f32 * TAU).sin_cos();
                 let n: V3 = std::array::from_fn(|k| x[k] * cos + y[k] * sin);
@@ -311,7 +311,7 @@ pub fn build() -> Vec<(Shape, Mesh)> {
         m
     };
     vec![
-        (Shape::Koi, solid(240, 96, 12, 24)),
+        (Shape::Koi, solid(240, 96, 14, 40)),
         (Shape::KoiFar, solid(60, 28, 5, 8)),
         (Shape::KoiFins, sheet([28, 18])),
         (Shape::KoiFarFins, sheet([10, 8])),
