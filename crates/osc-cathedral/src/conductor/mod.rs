@@ -401,7 +401,7 @@ impl Conductor {
     }
 
     /// Start the score of a drop landing on the current bar.
-    fn begin_score(&mut self, strength: f32) {
+    fn begin_score(&mut self) {
         self.drops = self.drops.wrapping_add(1);
         self.tron = false;
         let share = self.cfg.skeleton;
@@ -486,7 +486,7 @@ impl Conductor {
         }
     }
 
-    fn drop(&mut self, at: f64, strength: f32, eye: [f32; 3]) {
+    fn drop(&mut self, at: f64, eye: [f32; 3]) {
         self.ear.align_downbeat(at);
         self.ear.beats.clear();
         self.bar += 1;
@@ -496,7 +496,7 @@ impl Conductor {
         self.ear.section = Section::Drop;
         self.section_bar = self.bar;
         if fresh {
-            self.begin_score(strength);
+            self.begin_score();
         }
         self.looks.choose(&self.ear, &self.cfg, self.bar);
         if matches!(self.looks.look, Look::Majesty | Look::Skeleton) {
@@ -675,7 +675,7 @@ impl Conductor {
             self.slam(self.ear.t, 0.8);
         } else if self.section == Section::Drop {
             // A drop the events didn't announce: the score starts all the same.
-            self.begin_score(0.9);
+            self.begin_score();
             if let Some(amount) = self.may_burst() {
                 let ear = &self.ear;
                 self.breakup
@@ -723,7 +723,7 @@ impl Conductor {
                 }
             }
             EventKind::Crash => self.hits.shake.hit(at, 0.5 * s, 0.012, 0.25),
-            EventKind::DropStart => self.drop(at, 0.75 + 0.25 * s, eye),
+            EventKind::DropStart => self.drop(at, eye),
             EventKind::SubReturn => {
                 // Unless the real drop is here or coming.
                 if s > 0.7 && at - self.last_drop > REBURST_GAP_S && !self.ear.drop_within(0.5) {
