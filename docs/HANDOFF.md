@@ -17,6 +17,8 @@ Updated 2026-12-22: v0.6.1 (the Cathedral's new look, made faster) is released f
 - **Open (Phase 16):** with v0.6.1 the new look runs at about 70-80 fps inside the whole church on their PC (dips to 65) and
   110-130 once it has broken away (0.6.0: 65-110). The target was above 90, so the whole church is what to speed up next.
   The user wants no loss of quality at all: see the speed-up section in PHASE16.md.
+- **Phase 17** (reactive environments: the land and skies outside the Cathedral change shape and colour and dance) is built on the same
+  branch, off by default, not released: `docs/history/PHASE17.md`. Open: its fps on the user's PC, and their verdict.
 - **Licence:** GPL-3.0 (the user's choice). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
 - **Version:** root `Cargo.toml` is at 0.6.1. Bump it for the next release.

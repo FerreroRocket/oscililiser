@@ -4,7 +4,9 @@ use osc_cathedral::Model;
 use osc_cathedral::model::{Module, Piece, Vertex, material};
 use osc_cathedral_render::offscreen::Offscreen;
 use osc_core::VoiceFrame;
-use osc_core::cathedral::{CathedralState, KeyLight, NUM_ZONES, Skin, SkinMix, World};
+use osc_core::cathedral::{
+    CathedralState, KeyLight, LandShape, LandShock, LandShow, NUM_ZONES, Skin, SkinMix, World,
+};
 use osc_core::config::{CathedralLook, ShowQuality};
 
 const W: u32 = 192;
@@ -110,6 +112,24 @@ fn state(bright: bool, time: f32) -> CathedralState {
     s.world.next = World::Armada;
     s.world.level = k;
     s.world.reveal = k;
+    // Reactive environments at their loudest.
+    s.land = LandShow {
+        amount: k,
+        a: LandShape::Peaks,
+        b: LandShape::Vortex,
+        mix: 0.5,
+        height: 1.5 * k,
+        travel: time,
+        hue: time,
+        glow: k,
+        bands: [k; 8],
+        shocks: [LandShock {
+            radius: 80.0,
+            level: k,
+            width: 30.0,
+            hue: 0.0,
+        }; 4],
+    };
     s
 }
 
@@ -233,6 +253,35 @@ fn switching_the_look_does_not_reset_it() {
             let most = f as f32 * 0.3 / 60.0 + SLACK;
             let fast = now.iter().filter(|&&v| v > most).count();
             assert!(fast < 4, "{fast}");
+        }
+    }
+}
+
+#[test]
+fn toggling_reactive_worlds_in_every_world_never_flashes() {
+    let Some(mut gpu) = open(CathedralLook::New) else {
+        return;
+    };
+    let voices = VoiceFrame::default();
+    for world in World::ALL {
+        let mut last: Option<[f32; 16]> = None;
+        for f in 0..14 {
+            let mut s = state(true, f as f32 / 60.0);
+            s.world.kind = world;
+            s.world.next = world;
+            // On and off at 10 Hz, far faster than the Conductor's glide.
+            if f % 6 < 3 {
+                s.land = LandShow::default();
+            }
+            let now = tiles(&gpu.frame(&s, &voices));
+            // The change of world itself isn't the question.
+            if let Some(l) = last {
+                let fast = (0..16)
+                    .filter(|&t| now[t] - l[t] > s.max_rise / 60.0 + SLACK)
+                    .count();
+                assert!(fast < 4, "{world:?} frame {f}: {fast} of 16 rose too fast");
+            }
+            last = Some(now);
         }
     }
 }

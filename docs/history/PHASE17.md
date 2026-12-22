@@ -57,3 +57,13 @@ land winds into a spiral bowl). A new shape every 8 or 16 bars and on drops; bre
 - Toggle off: pixel-identical to 0.6.1 in stills of every world. On: clips watched for every world and every shape.
 - The land never pokes through the standing church; flash guard tests cover the toggle, on, off and switching.
 - fmt, clippy, all tests, Windows build.
+
+## Status
+Built, on the branch, not released. Mind: `conductor/land.rs` (tunables `LAND_*` in tune.rs). Shared shapes and colours:
+`world_react.wgsl`. Land of the four worlds without ground: `world_land.wgsl`. Items that only exist while on: `reactive(..)` in
+world.rs. Panel: REACTIVE WORLDS; key `R`; `osc-lab cathedral --reactive`; `church_preview --land <shape> ..`.
+- Off: identical to 0.6.1 in stills of five worlds; the Undercity differs by 1/255 in a few pixels (shader compiler rounding).
+- Flash guard: covers the land at its loudest, and toggling at 10 Hz in every world.
+- Cost on the software renderer, `scene` pass at 960x400, on against off: about 1.7-2.2x in Night, Nebula, Koi and Armada,
+  1.3-1.8x in Aurora, 1.1-1.2x in the Undercity. Not measured on a real GPU.
+- Weak spots: Calm is rather flat; steep cloud faces in Armada look like rock; distant hills in Aurora may pop slightly when toggled.
