@@ -1,4 +1,322 @@
+// World 3: a golden evening under teal aurora, on a plain of tall grass that dances.
+
+const SUN: vec3<f32> = vec3<f32>(-0.2988, 0.0598, -0.9524);
+const GROUND: f32 = -1.35;
+
+fn aurora_light(rd: vec3<f32>, dither: f32) -> vec3<f32> {
+    if rd.y < 0.02 {
+        return vec3<f32>(0.0);
+    }
+    let ph = phase();
+    let bass = F.world2.w;
+    let treble = F.world3.x;
+    let n = select(select(30, 18, P.detail == 0u), 12, P.around == 1u);
+    let low = tint(vec3<f32>(0.03, 1.0, 0.62), F.colors[1].rgb, 0.25);
+    let mid = tint(vec3<f32>(0.02, 0.78, 0.90), F.colors[0].rgb, 0.25);
+    let high = tint(vec3<f32>(0.35, 0.16, 0.95), F.colors[2].rgb, 0.15);
+    let base = rd.xz / (rd.y + 0.16);
+    // One broad warp folds the curtains.
+    let w = n3(vec3<f32>(base * 0.055, ph * 0.006)).rgb - 0.5;
+    var c = vec3<f32>(0.0);
+    for (var i = 0; i < n; i++) {
+        let h = (f32(i) + dither) / f32(n);
+        let p = base * (1.0 + h * 0.42);
+        var q = p * 0.060 + w.xy * 0.20;
+        q += 0.0035 * (0.4 + treble) * vec2<f32>(sin(p.y * 5.0 + ph * 2.3), cos(p.x * 4.0 - ph * 1.9));
+        let f = n3(vec3<f32>(q, 0.31 + ph * 0.0045));
+        // Curtains stand where the field crosses a value: thin, sharp at the hem, soft above.
+        let sharp = mix(20.0, 9.0, h);
+        let sheet = exp(-sq((f.r - 0.50) * sharp)) + 0.7 * exp(-sq((f.b - 0.56) * sharp));
+        let rays = n3(vec3<f32>(q * 7.0, 0.7 + ph * 0.012)).b;
+        let up = smoothstep(0.0, 0.05, h) * exp(-h * 2.7);
+        let bands = 0.65 + 0.35 * sin(p.x * 1.1 + p.y * 0.8 - ph * 1.6) * (0.4 + bass);
+        let col = mix(mix(low, mid, smoothstep(0.0, 0.35, h)), high, smoothstep(0.35, 0.95, h));
+        c += col * sheet * up * (0.25 + 1.5 * sq(smoothstep(0.25, 0.75, rays))) * bands;
+    }
+    return c * 5.0 / f32(n) * smoothstep(0.02, 0.26, rd.y) * (0.26 + 0.20 * bass + 0.08 * F.world2.z);
+}
+
+fn dusk(rd: vec3<f32>) -> vec3<f32> {
+    let y = max(rd.y, 0.0);
+    let toward = clamp(dot(normalize(vec3<f32>(rd.x, 0.0, rd.z) + vec3<f32>(1e-4)), normalize(vec3<f32>(SUN.x, 0.0, SUN.z))) * 0.5 + 0.5, 0.0, 1.0);
+    let a = acos(clamp(dot(rd, SUN), -1.0, 1.0));
+    var c = mix(vec3<f32>(0.045, 0.13, 0.17), vec3<f32>(0.003, 0.020, 0.040), smoothstep(0.0, 0.75, y));
+    let gold = mix(vec3<f32>(0.42, 0.14, 0.12), vec3<f32>(1.0, 0.42, 0.10), sq(toward));
+    c = mix(c, gold * (0.20 + 0.50 * toward * toward), exp(-y * mix(8.0, 3.6, toward)));
+    c += vec3<f32>(1.0, 0.56, 0.20) * (0.75 * exp(-a * 8.0) + 0.16 * exp(-a * 2.4));
+    return c;
+}
+
 @fragment
 fn fs_sky(v: SkyV) -> @location(0) vec4<f32> {
-    return sky_out(AURORA, vec3<f32>(0.1), 0.0);
+    let rd = sky_ray(v);
+    let ph = phase();
+    var c = dusk(rd);
+    let sun_a = acos(clamp(dot(rd, SUN), -1.0, 1.0));
+    c += vec3<f32>(1.0, 0.80, 0.46) * 3.2 * exp(-sq(sun_a / 0.048)) + vec3<f32>(1.0, 0.7, 0.35) * 1.2 * exp(-sun_a * 26.0);
+    let y = rd.y;
+    var clear = smoothstep(0.25, 0.8, y) * 0.8;
+    if y > -0.01 {
+        let j = 0.5 + (jitter(v.pos.xy) - 0.5) * 0.8;
+        c += aurora_light(rd, j);
+        let a = acos(clamp(dot(rd, SUN), -1.0, 1.0));
+        let warm = exp(-a * 1.35);
+        for (var k = 1; k >= 0; k--) {
+            // High wisps, then broken cloud nearer the ground.
+            let h = select(1500.0, 5200.0, k == 1);
+            let t = h / (y + select(0.055, 0.10, k == 1));
+            let tile = select(vec3<f32>(9000.0, 1.0, 5200.0), vec3<f32>(30000.0, 1.0, 11000.0), k == 1);
+            let p = vec3<f32>(rd.x * t + ph * 9.0, 0.0, rd.z * t) / tile + vec3<f32>(0.1, 0.25 + 0.4 * f32(k), 0.6);
+            let w = n3(p * 0.5).rgb - 0.5;
+            let q = p + w * 0.10;
+            let s = n3(q);
+            let f = n3(q * 3.7 + w * 0.3);
+            let ff = n3(q * 9.1);
+            let d = s.r * 0.9 + s.g * 0.22 + (f.r - 0.5) * 0.34 + (ff.g - 0.4) * 0.09;
+            let l = vec3<f32>(SUN.x, 0.0, SUN.z) * 0.012;
+            let d2 = n3(q + l).r * 0.9 + s.g * 0.22 + (n3((q + l * 0.4) * 3.7 + w * 0.3).r - 0.5) * 0.34 + (ff.g - 0.4) * 0.09;
+            let cover = smoothstep(0.56, select(0.74, 0.86, k == 1), d) * select(1.0, 0.55, k == 1);
+            let rim = clamp((d - d2) * 6.0 + 0.35, 0.0, 1.0);
+            let thin = 1.0 - smoothstep(0.62, 0.90, d);
+            let shade_c = mix(vec3<f32>(0.045, 0.060, 0.085), vec3<f32>(0.24, 0.095, 0.075), exp(-y * 4.0) * (0.4 + warm));
+            let lit_c = mix(vec3<f32>(0.24, 0.105, 0.10), vec3<f32>(1.05, 0.48, 0.16), clamp(warm * 1.7, 0.0, 1.0));
+            var cloud = mix(shade_c, lit_c, rim * (0.35 + 0.45 * thin));
+            cloud += vec3<f32>(1.0, 0.55, 0.22) * thin * exp(-a * 4.0) * 0.8;
+            cloud += vec3<f32>(0.006, 0.06, 0.055) * smoothstep(0.1, 0.5, y) * (0.3 + 0.4 * F.world2.w);
+            let fade = smoothstep(-0.005, select(0.09, 0.16, k == 1), y);
+            c = mix(c, cloud, cover * fade * 0.92);
+            clear *= 1.0 - cover * fade;
+        }
+    }
+    // Haze where the plain ends.
+    c = mix(c, dusk(normalize(vec3<f32>(rd.x, 0.012, rd.z))) * 0.92, exp(-abs(y) * 28.0) * 0.75);
+    return sky_out(AURORA, c, clear);
+}
+
+// --- the plain ---
+fn footprint(p: vec2<f32>) -> bool {
+    return (abs(p.x) < 18.2 && p.y < 2.4 && p.y > -78.5) || (abs(p.x) < 21.4 && p.y < -40.8 && p.y > -56.2);
+}
+fn land(p: vec2<f32>) -> f32 {
+    let d = distance(p, CHURCH.xz);
+    let a = n3(vec3<f32>(p / 900.0, 0.13));
+    let b = n3(vec3<f32>(p / 15000.0, 0.77));
+    let b2 = n3(vec3<f32>(p / 26000.0, 0.21));
+    let far = smoothstep(900.0, 5200.0, d);
+    var h = (a.r - 0.5) * 34.0 * smoothstep(60.0, 700.0, d);
+    // Hills round the edge, highest to the right of the altar; the west of the sun stays open.
+    let right = smoothstep(-0.30, 0.7, dot(normalize(p - CHURCH.xz + vec2<f32>(0.01)), vec2<f32>(0.98, 0.20)));
+    h += far * (0.06 + 1.0 * right) * (pow(max(b.r, 0.0), 2.0) * 1500.0 + (b2.a - 0.35) * 260.0 - 160.0);
+    return GROUND + max(h, -14.0);
+}
+// The dance: fronts that spread from the church on every kick, and slow swells with the bass.
+fn dance(p: vec2<f32>) -> vec2<f32> {
+    let d = distance(p, CHURCH.xz);
+    let kick = F.world3.y;
+    let front = 24.0 + 150.0 * pow(1.0 - kick, 1.15);
+    let ring = kick * exp(-sq((d - front) / mix(16.0, 6.0, kick)));
+    let swell = (0.5 + 0.5 * sin(d * 0.085 - phase() * 2.2)) * F.world2.w;
+    return vec2<f32>(ring, swell);
+}
+fn gust(p: vec2<f32>) -> vec3<f32> {
+    let ph = phase();
+    return n3(vec3<f32>((p + vec2<f32>(ph * 5.0, ph * 2.6)) / 95.0, 0.2 + ph * 0.01)).rgb - 0.5;
+}
+fn air(c: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
+    let d = p - F.eye.xyz;
+    let l = length(d);
+    let r = d / l;
+    let k = 1.0 - exp(-pow(l / 2100.0, 0.85));
+    return mix(c, dusk(normalize(vec3<f32>(r.x, max(r.y, 0.0) * 0.4 + 0.012, r.z))) * vec3<f32>(0.62, 0.60, 0.66), k);
+}
+
+struct LandV {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) p: vec3<f32>,
+}
+const RINGS: u32 = 72u;
+const SPOKES: u32 = 144u;
+@vertex
+fn vs_land(@builtin(vertex_index) v: u32) -> LandV {
+    let q = v / 6u;
+    let c = corner(v) * 0.5 + 0.5;
+    let ring = f32(q / SPOKES) + c.y;
+    let a = (f32(q % SPOKES) + c.x) / f32(SPOKES) * TAU;
+    let r = 9000.0 * pow(ring / f32(RINGS), 3.2);
+    let xz = CHURCH.xz + vec2<f32>(sin(a), cos(a)) * r;
+    let p = vec3<f32>(xz.x, land(xz), xz.y);
+    if mirrored() {
+        return LandV(NOWHERE, p);
+    }
+    return LandV(clip(p), p);
+}
+@fragment
+fn fs_land(v: LandV) -> @location(0) vec4<f32> {
+    if missing(v.p, solid(AURORA), 0.5) {
+        discard;
+    }
+    let l = distance(v.p, F.eye.xyz);
+    let px = l / px_per_m(1.0);
+    let e = 4.0 + l * 0.012;
+    let h0 = land(v.p.xz);
+    let n = normalize(vec3<f32>(h0 - land(v.p.xz + vec2<f32>(e, 0.0)), e, h0 - land(v.p.xz + vec2<f32>(0.0, e))));
+    let a = n3(vec3<f32>(v.p.xz / 210.0, 0.4));
+    let b = n3(vec3<f32>(v.p.xz / 23.0, 0.1));
+    let f = mix(n3(vec3<f32>(v.p.xz / vec2<f32>(5.0, 3.1), 0.9)).b, 0.5, smoothstep(0.05, 0.4, px));
+    let view = normalize(v.p - F.eye.xyz);
+    let back = pow(clamp(dot(view, SUN), 0.0, 1.0), 5.0);
+    let wind = gust(v.p.xz);
+    let w = dance(v.p.xz);
+    var c = mix(vec3<f32>(0.060, 0.030, 0.012), vec3<f32>(0.20, 0.085, 0.020), smoothstep(0.35, 0.65, a.r * 0.5 + b.g * 0.5));
+    c = mix(c, vec3<f32>(0.24, 0.045, 0.035), smoothstep(0.55, 0.70, a.b) * 0.5);
+    // Between the stems it is dark.
+    c *= (0.45 + 1.1 * f) * mix(0.30, 0.75, smoothstep(40.0, 400.0, l));
+    let lit = clamp(dot(n, normalize(vec3<f32>(SUN.x, 0.25, SUN.z))) * 1.9 + 0.30, 0.05, 1.8);
+    c *= vec3<f32>(1.5, 0.95, 0.60) * lit * (1.0 + 3.0 * back + 1.4 * wind.x);
+    c += vec3<f32>(0.0, 0.035, 0.030) * (0.3 + 0.7 * F.world2.w) * (0.5 + b.r);
+    c += tint(vec3<f32>(0.05, 0.9, 0.65), F.colors[1].rgb, 0.4) * w.x * 0.18 * f;
+    return vec4<f32>(air(c, v.p) * shown(AURORA), 1.0);
+}
+
+// --- grass ---
+struct GrassV {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) p: vec3<f32>,
+    @location(1) t: vec2<f32>, // up the blade, across
+    @location(2) @interpolate(flat) c: vec4<f32>, // colour, flower
+    @location(3) @interpolate(flat) glow: vec3<f32>,
+}
+// Blades live on a grid that stays put while the eye moves; `v` counts a clump's vertices.
+fn grass(v: u32, i: u32, side: u32, cell: f32, blades: u32, size: f32) -> GrassV {
+    var o: GrassV;
+    o.pos = NOWHERE;
+    if mirrored() {
+        return o;
+    }
+    let home = floor(F.eye.xz / cell);
+    let g = vec2<f32>(f32(i % side), f32(i / side)) - 0.5 * f32(side) + home;
+    let id = u32(i32(g.x) + 20000) * 40009u + u32(i32(g.y) + 20000);
+    let b = v / 15u;
+    let h = seed3(id, b * 6u);
+    let k = seed3(id, b * 6u + 3u);
+    let xz = (g + 0.5 + (h.xy - 0.5) * 1.5) * cell;
+    let root = vec3<f32>(xz.x, land(xz), xz.y);
+    let away = root - F.eye.xyz;
+    let l = length(away);
+    // Behind, inside the church, or past the edge of the patch.
+    if footprint(xz) || dot(away, F.cam_fwd.xyz) < -3.0 || max(abs(xz.x - F.eye.x), abs(xz.y - F.eye.z)) > cell * f32(side) * 0.5 {
+        return o;
+    }
+    let c0 = clip(root);
+    if abs(c0.x) > c0.w * 1.15 + 3.0 {
+        return o;
+    }
+    let patch_n = n3(vec3<f32>(xz / 38.0, 0.55));
+    let flower = select(0.0, 1.0, h.z < (0.03 + 0.20 * smoothstep(0.55, 0.72, patch_n.g + patch_n.r * 0.2)) * select(0.35, 1.0, cell < 1.0) && b == 0u);
+    var height = size * (0.40 + 0.95 * k.x) * (0.35 + 1.25 * patch_n.r) * select(1.0, 1.25, flower > 0.5);
+    // Three pieces: two quads and a tip.
+    let q = v % 15u;
+    var row: f32;
+    var across: f32;
+    if q < 12u {
+        let c = corner(q);
+        row = f32(q / 6u) + c.y * 0.5 + 0.5;
+        across = c.x;
+    } else {
+        row = 2.0 + select(0.0, 1.0, q == 14u);
+        across = select(select(1.0, -1.0, q == 12u), 0.0, q == 14u);
+    }
+    let t = select(vec4<f32>(0.0, 0.42, 0.78, 1.0), vec4<f32>(0.0, 0.85, 0.945, 1.0), flower > 0.5)[u32(row)];
+    // Bent by wind, swells and fronts.
+    let wind = gust(xz);
+    let w = dance(xz);
+    let flutter = sin(phase() * (2.6 + 2.0 * k.y) + k.z * TAU) * (0.05 + 0.10 * F.world3.x);
+    let out = normalize(xz - CHURCH.xz + vec2<f32>(0.01));
+    let lean = (h.xy - 0.5) * 0.7 + vec2<f32>(0.75, 0.40) * (0.28 + 1.3 * wind.x) + out * (1.35 * w.x + 0.30 * (w.y - 0.4)) + flutter;
+    let bend = lean * t * t * height;
+    let up = height * t * (1.0 - 0.20 * min(dot(lean, lean), 1.5) * t);
+    var p = root + vec3<f32>(bend.x, up, bend.y);
+    let right = normalize(cross(away, vec3<f32>(0.0, 1.0, 0.0)));
+    let width = max(size * 0.0105 * (0.7 + 0.6 * k.y), 0.50 / px_per_m(max(c0.w, 0.5)));
+    var ww = width * array<f32, 4>(1.0, 0.85, 0.5, 0.0)[u32(row)];
+    if flower > 0.5 {
+        // The last pieces open into a small bloom.
+        ww = width * array<f32, 4>(0.6, 0.5, 1.6, 0.0)[u32(row)] + select(0.0, 0.021, row == 2.0) * size;
+    }
+    p += right * across * ww;
+    o.pos = clip(p);
+    o.p = p;
+    o.t = vec2<f32>(t, across);
+    var c = mix(vec3<f32>(0.085, 0.060, 0.012), vec3<f32>(0.30, 0.140, 0.026), k.z);
+    c = mix(c, vec3<f32>(0.30, 0.040, 0.030), smoothstep(0.52, 0.66, patch_n.b) * 0.8 * k.y);
+    let bloom = mix(vec3<f32>(1.0, 0.22, 0.30), select(vec3<f32>(1.0, 0.75, 0.35), tint(vec3<f32>(0.2, 0.7, 1.0), F.colors[0].rgb, 0.5), k.y > 0.6), step(0.35, k.y));
+    o.c = vec4<f32>(select(c, bloom * 0.35, flower > 0.5 && row > 1.0), flower);
+    o.glow = tint(vec3<f32>(0.05, 1.0, 0.70), F.colors[1].rgb, 0.45) * (1.7 * w.x + 0.10 * w.y * F.world2.w);
+    if flower > 0.5 {
+        o.glow += bloom * (0.10 + 0.55 * F.world3.x * (0.5 + 0.5 * sin(phase() * 3.0 + k.x * TAU)) + 1.2 * w.x);
+    }
+    return o;
+}
+@vertex
+fn vs_grass(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> GrassV {
+    let side = array<u32, 3>(110u, 150u, 190u)[P.detail];
+    return grass(v, i, side, array<f32, 3>(0.64, 0.50, 0.42)[P.detail], 5u, 1.45);
+}
+@vertex
+fn vs_tufts(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> GrassV {
+    let side = array<u32, 3>(110u, 150u, 190u)[P.detail];
+    return grass(v, i, side, array<f32, 3>(2.1, 1.8, 1.5)[P.detail], 3u, 1.9);
+}
+fn grass_light(v: GrassV) -> vec4<f32> {
+    if missing(v.p, solid(AURORA), 0.5) {
+        discard;
+    }
+    let view = normalize(v.p - F.eye.xyz);
+    // Light comes through the blades when the sun is behind them.
+    let back = pow(clamp(dot(view, SUN), 0.0, 1.0), 6.0);
+    let t = v.t.x;
+    let shade_c = 0.10 + 0.90 * t * t;
+    var c = v.c.rgb * shade_c * (vec3<f32>(1.25, 0.80, 0.50) * (0.55 + 2.8 * back) + vec3<f32>(0.03, 0.13, 0.15));
+    c += v.glow * smoothstep(0.35, 1.0, t) * 0.75;
+    return vec4<f32>(air(c, v.p) * shown(AURORA), 1.0);
+}
+@fragment
+fn fs_grass(v: GrassV) -> @location(0) vec4<f32> {
+    return grass_light(v);
+}
+@fragment
+fn fs_tufts(v: GrassV) -> @location(0) vec4<f32> {
+    return grass_light(v);
+}
+
+// --- fireflies ---
+struct FlyV {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) q: vec2<f32>,
+    @location(1) @interpolate(flat) c: vec3<f32>,
+}
+@vertex
+fn vs_fireflies(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> FlyV {
+    let h = seed3(i, 0u);
+    let g = seed3(i, 3u);
+    let ph = phase();
+    let e = F.eye.xyz;
+    let box_m = vec2<f32>(120.0, 120.0);
+    var xz = e.xz + (fract(h.xy + (vec2<f32>(0.7, 0.4) * ph - e.xz) / box_m) - 0.5) * box_m;
+    xz += vec2<f32>(sin(ph * 0.7 + g.x * 9.0), cos(ph * 0.6 + g.y * 9.0)) * 1.6;
+    let p = vec3<f32>(xz.x, GROUND + 0.8 + 9.0 * h.z * h.z * h.z + 0.6 * sin(ph * 0.9 + g.z * 9.0) + 1.5 * F.world3.y * g.x, xz.y);
+    let blink = pow(0.5001 + 0.5 * sin(ph * (0.8 + g.y) + g.z * TAU), 3.0);
+    let s = sprite(p, 0.045, 0.8, v);
+    let d = distance(p, e);
+    let c = mix(vec3<f32>(1.0, 0.62, 0.16), tint(vec3<f32>(0.1, 1.0, 0.7), F.colors[1].rgb, 0.4), step(0.55, g.x));
+    let k = blink * (1.4 + 1.6 * F.world3.x) * s.gain * smoothstep(1.0, 3.0, d) * smoothstep(60.0, 45.0, d) * solid(AURORA) * F.world.w;
+    if footprint(xz) {
+        return FlyV(NOWHERE, vec2<f32>(0.0), vec3<f32>(0.0));
+    }
+    return FlyV(s.pos, s.q.xy, c * k);
+}
+@fragment
+fn fs_fireflies(v: FlyV) -> @location(0) vec4<f32> {
+    let r = dot(v.q, v.q);
+    return vec4<f32>(v.c * (exp(-r * 14.0) * 2.2 + exp(-r * 3.5) * 0.25) * max(1.0 - r, 0.0), 0.0);
 }

@@ -118,6 +118,25 @@ const ITEMS: &[Item] = &{
     [
         item(2, "koi", Koi, [1; 3], KOI, true, Solid),
         item(2, "koi_far", KoiFar, [2, 4, 6], KOI, true, Solid),
+        item(
+            3,
+            "grass",
+            Free(75),
+            [110 * 110, 150 * 150, 190 * 190],
+            AURORA,
+            true,
+            Solid,
+        ),
+        item(
+            3,
+            "tufts",
+            Free(45),
+            [110 * 110, 150 * 150, 190 * 190],
+            AURORA,
+            true,
+            Solid,
+        ),
+        item(3, "land", Free(72 * 144 * 6), [1; 3], AURORA, true, Solid),
         item(6, "backdrop", Free(3), [1; 3], 63, false, Sky),
         item(6, "moon", Free(6), [1; 3], NIGHT | KOI, false, Glow),
         item(
@@ -137,6 +156,7 @@ const ITEMS: &[Item] = &{
         item(2, "ribbons", Free(170 * 6), [18; 3], KOI, true, Glow),
         item(2, "bolts", Free(48 * 6), [12, 15, 18], KOI, true, Glow),
         item(2, "petals", Free(6), [400, 800, 1200], KOI, true, Glow),
+        item(3, "fireflies", Free(6), [250, 450, 700], AURORA, true, Glow),
     ]
 };
 
