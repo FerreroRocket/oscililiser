@@ -2,7 +2,7 @@
 
 use super::math::{Frame, V, Y, hash, mix, steps, v};
 use super::mesh::{Mesh, Pt};
-use super::profile::{Arch, Pen, Prof, bar};
+use super::profile::{Arch, Prof, bar, blade, half_bar};
 use crate::model::material;
 use std::f32::consts::{PI, TAU};
 
@@ -131,8 +131,17 @@ pub fn arc(c: P2, r: f32, a0: f32, a1: f32, n: usize) -> Vec<P2> {
 
 /// A tracery bar along a flat curve, with its neon line.
 pub fn stroke(m: &mut Mesh, pl: &Plane, pts: &[P2], ring: bool, w: f32, d: f32) {
+    if m.lod && m.relief && w < 0.035 {
+        return;
+    }
     let path = flat_path(pl, pts, ring);
-    m.sweep(&bar(w, d), &path, ring);
+    // The slim ones are plain blades.
+    let p = match (m.relief, w < 0.06) {
+        (half, true) => blade(w, d, half),
+        (true, _) => half_bar(w, d),
+        _ => bar(w, d),
+    };
+    m.sweep_open(&p, &path, ring);
     m.wire_path(&path, 0.0, 0.0);
     if ring {
         m.wire_path(&[path[path.len() - 1], path[0]], 0.0, 0.0);
@@ -141,22 +150,17 @@ pub fn stroke(m: &mut Mesh, pl: &Plane, pts: &[P2], ring: bool, w: f32, d: f32) 
 
 /// A thin cusp bar, without neon.
 fn cusp(m: &mut Mesh, pl: &Plane, pts: &[P2], w: f32, d: f32) {
-    let p = Pen::new(0.0, d)
-        .vein(true)
-        .to(w * 0.4, d * 0.8)
-        .vein(false)
-        .to(w, 0.0)
-        .to(w * 0.4, -d * 0.8)
-        .vein(true)
-        .to(0.0, -d)
-        .mirrored();
-    m.sweep(&p, &flat_path(pl, pts, false), false);
+    if m.lod && w < 0.045 {
+        return;
+    }
+    let p = blade(w, d, m.relief);
+    m.sweep_open(&p, &flat_path(pl, pts, false), false);
 }
 
 /// `n` foils inside a circle.
 pub fn foils(m: &mut Mesh, pl: &Plane, c: P2, r: f32, n: usize, turn: f32, w: f32, d: f32) {
     let h = PI / n as f32;
-    let rf = r * h.sin() / (1.0 + h.sin()) * 1.10;
+    let rf = r * h.sin() / (1.0 + h.sin()) * 1.03;
     let e = r - rf;
     let rho = e * h.cos() - (rf * rf - (e * h.sin()).powi(2)).max(0.0).sqrt();
     // Angle of the cusp seen from the foil's centre.
@@ -164,7 +168,13 @@ pub fn foils(m: &mut Mesh, pl: &Plane, c: P2, r: f32, n: usize, turn: f32, w: f3
     for i in 0..n {
         let t = turn + 360.0 * i as f32 / n as f32;
         let (s, k) = t.to_radians().sin_cos();
-        let pts = arc((c.0 + e * k, c.1 + e * s), rf, t - a, t + a, 7);
+        let pts = arc(
+            (c.0 + e * k, c.1 + e * s),
+            rf,
+            t - a,
+            t + a,
+            ((2.0 * a / if r < 0.3 { 58.0 } else { 36.0 }).ceil() as usize).max(3),
+        );
         cusp(m, pl, &pts, w, d);
     }
 }
@@ -234,7 +244,7 @@ impl Tracery {
         for g in [-1.0, 1.0] {
             let c = cx + g * a.w / 2.0;
             for h in [-1.0f32, 1.0] {
-                let pts: Vec<P2> = steps(0.0, 1.0, if lv > 1 { 9 } else { 6 })
+                let pts: Vec<P2> = steps(0.0, 1.0, if lv > 1 { 8 } else { 5 })
                     .into_iter()
                     .map(|s| {
                         let (x, y) = sub.at(s);
@@ -248,7 +258,7 @@ impl Tracery {
         let (y, r) = crown_circle(a, sub, drop);
         let r = r - b.0 * 0.4;
         let c = (cx, spring + y);
-        let n = if lv == self.levels { 28 } else { 18 };
+        let n = if lv == self.levels { 24 } else { 14 };
         stroke(m, pl, &ring(c, r, n), true, b.0, b.1);
         let k = if lv == self.levels {
             self.foils
@@ -343,7 +353,7 @@ pub fn glass(m: &mut Mesh, pl: &Plane, outline: &[P2], sites: &[P2], take: &dyn 
                 .fold((0.0, 0.0), |a, b| (a.0 + b.0 / k, a.1 + b.1 / k));
             for (g, n) in [(1.0, pl.n), (-1.0, -pl.n)] {
                 let q = pl.out(0.012 * g);
-                if m.lod {
+                if m.lod || g < 0.0 {
                     let pts: Vec<V> = p.iter().map(|p| q.at(p.0, p.1)).collect();
                     m.face(&pts, n);
                     continue;
@@ -408,12 +418,28 @@ pub fn leaf(m: &mut Mesh, at: Frame, w: f32, h: f32, curl: f32) {
         let ridge = (1.0 - x.abs()) * w * 0.16 - x * x * w * 0.10;
         at.pt(v(x * wide * w / 2.0, up, out + ridge - d))
     };
-    m.slab(
+    if m.lod || h < 0.26 {
+        // Small ones: one folded skin, its back against the stone.
+        let (us, vs): (&[f32], &[f32]) = if m.lod {
+            (&[0.0, 1.0], &[0.0, 0.7, 1.0])
+        } else {
+            (&[0.0, 0.5, 1.0], &[0.0, 0.45, 0.8, 1.0])
+        };
+        m.sheet(us, vs, &|u, t| f(u, t, 0.0), at.rot(v(0.0, 0.0, 1.0)));
+        return;
+    }
+    let n = at.rot(v(0.0, 0.0, 1.0));
+    m.sheet(
         &[0.0, 0.25, 0.5, 0.75, 1.0],
-        &[0.0, 0.3, 0.55, 0.8, 1.0],
+        &[0.0, 0.35, 0.7, 1.0],
         &|u, t| f(u, t, 0.0),
-        &|u, t| f(u, t, w * 0.16),
-        0.0,
+        n,
+    );
+    m.sheet(
+        &[0.0, 0.5, 1.0],
+        &[0.0, 0.7, 1.0],
+        &|u, t| f(u, t, w * 0.5 * u * (1.0 - u)),
+        -n,
     );
 }
 
@@ -424,6 +450,16 @@ pub fn crocket(m: &mut Mesh, at: Frame, s: f32) {
         m.limb(&p.map(|(p, r)| (at.pt(p * s), r * s)), 3);
         return;
     }
+    if s < 0.07 {
+        let p = [
+            (v(0.0, 0.0, 0.0), 0.28),
+            (v(0.0, 0.7, 0.8), 0.17),
+            (v(0.0, 0.95, 1.15), 0.32),
+            (v(0.0, 0.6, 1.3), 0.12),
+        ];
+        m.limb(&p.map(|(p, r)| (at.pt(p * s), r * s)), 4);
+        return;
+    }
     let p = [
         (v(0.0, -0.3, -0.2), 0.34),
         (v(0.0, 0.25, 0.45), 0.20),
@@ -432,11 +468,26 @@ pub fn crocket(m: &mut Mesh, at: Frame, s: f32) {
         (v(0.0, 0.75, 1.32), 0.28),
         (v(0.0, 0.5, 1.36), 0.08),
     ];
-    m.limb(&p.map(|(p, r)| (at.pt(p * s), r * s)), 6);
+    m.limb(&p.map(|(p, r)| (at.pt(p * s), r * s)), 5);
 }
 
 /// A fleuron standing on `at`, about 3.4 `s` high.
 pub fn finial(m: &mut Mesh, at: V, s: f32) {
+    if s < 0.06 || m.lod {
+        let p = [
+            (0.0, 0.2),
+            (0.8, 0.14),
+            (1.0, 0.36),
+            (1.3, 0.14),
+            (2.0, 0.13),
+            (2.5, 0.42),
+            (3.4, 0.02),
+        ];
+        let p = p.map(|(y, r)| (at + Y * (y * s), r * s));
+        m.limb(if m.lod { &p[3..] } else { &p }, 5);
+        m.wire_y(&[at, at + Y * (3.5 * s)]);
+        return;
+    }
     let p = Prof::poly(&[
         (0.0, -0.2 * s),
         (0.24 * s, -0.2 * s),
@@ -510,7 +561,7 @@ pub fn pinnacle(m: &mut Mesh, at: V, r: f32, shaft: f32, spire: f32) {
         }
     }
     m.spire(at + Y * shaft, q * 0.92, 0.02, spire, 4);
-    let n = ((spire / (r * 1.1)) as usize).clamp(3, 9);
+    let n = ((spire / (r * 1.1)) as usize).clamp(3, if r < 0.1 { 5 } else { 8 });
     for i in 0..4 {
         let a = TAU * (i as f32 + 0.5) / 4.0;
         let d = v(a.cos(), 0.0, a.sin());
@@ -527,37 +578,72 @@ pub fn pinnacle(m: &mut Mesh, at: V, r: f32, shaft: f32, spire: f32) {
     finial(m, at + Y * (shaft + spire * 0.94), r * 0.45);
 }
 
-/// A steep crocketed gable: half width `w`, foot at `y0`, `h` high, with a cusped circle. `solid` fills it.
-pub fn gable(m: &mut Mesh, pl: &Plane, w: f32, y0: f32, h: f32, bar_w: f32, solid: bool) {
+/// A steep crocketed gable: half width `w`, foot at `y0`, `h` high. From the height `fill` up it is a solid
+/// panel with blind tracery; `None` leaves it open, with a cusped circle.
+pub fn gable(m: &mut Mesh, pl: &Plane, w: f32, y0: f32, h: f32, bar_w: f32, fill: Option<f32>) {
     let d = bar_w * 1.3;
     let pts = [(-w, y0), (0.0, y0 + h), (w, y0)];
     let path = flat_path(pl, &pts, false);
     m.sweep(&bar(bar_w, d), &path, false);
     m.wire_path(&path, 0.0, d);
-    m.wire_y(&[pl.at(-w, y0), pl.at(w, y0)]);
-    if solid {
+    // The triangle above `fill`.
+    let f0 = fill.unwrap_or(y0).max(y0);
+    let (fw, fh) = (w * (y0 + h - f0) / h, y0 + h - f0);
+    m.wire_y(&[pl.at(-fw, f0), pl.at(fw, f0)]);
+    if fill.is_some() {
+        let e = d * 0.35;
         for g in [1.0, -1.0] {
-            let q = pl.out(d * 0.35 * g);
-            m.face(&[q.at(-w, y0), q.at(w, y0), q.at(0.0, y0 + h)], pl.n * g);
+            let q = pl.out(e * g);
+            m.face(&[q.at(-fw, f0), q.at(fw, f0), q.at(0.0, y0 + h)], pl.n * g);
         }
+        let (q, k) = (pl.out(-e), pl.out(e));
         m.face(
-            &[
-                pl.out(-d * 0.35).at(-w, y0),
-                pl.out(-d * 0.35).at(w, y0),
-                pl.out(d * 0.35).at(w, y0),
-                pl.out(d * 0.35).at(-w, y0),
-            ],
+            &[q.at(-fw, f0), q.at(fw, f0), k.at(fw, f0), k.at(-fw, f0)],
             -Y,
         );
+        let foot = [
+            Pt::new(k.at(-fw, f0), Y, pl.n),
+            Pt::new(k.at(fw, f0), Y, pl.n),
+        ];
+        m.sweep_open(&bar(bar_w * 0.7, d * 0.8), &foot, false);
     }
-    // In-circle.
+    // In-circle, and smaller ones in the corners.
+    let fl = fw.hypot(fh);
+    let ri = fw * fh / (fw + fl);
+    let q = if fill.is_some() {
+        pl.out(d * 0.35)
+    } else {
+        *pl
+    };
+    let old = std::mem::replace(&mut m.relief, fill.is_some());
+    let mut round = |c: P2, r: f32, n: usize| {
+        stroke(
+            m,
+            &q,
+            &ring(c, r, if r < 0.2 { 9 } else { 18 }),
+            true,
+            bar_w * 0.5,
+            d * 0.7,
+        );
+        foils(m, &q, c, r - bar_w * 0.35, n, 90.0, bar_w * 0.38, d * 0.55);
+    };
+    round((0.0, f0 + ri), ri * 0.86, if ri > 0.35 { 6 } else { 3 });
+    if fill.is_some() && ri > 0.35 {
+        // Tangent to the first along the bisectors.
+        let half = (fh / fw).atan() / 2.0;
+        let k = (1.0 - half.sin()) / (1.0 + half.sin());
+        for g in [-1.0, 1.0] {
+            let r = ri * k;
+            round((g * (fw - r / half.tan()), f0 + r), r * 0.84, 3);
+        }
+        let half = PI / 2.0 - 2.0 * half;
+        let k = (1.0 - half.sin()) / (1.0 + half.sin());
+        let r = ri * k;
+        round((0.0, y0 + h - r / half.sin()), r * 0.84, 3);
+    }
+    m.relief = old;
     let l = w.hypot(h);
-    let r = w * h / (w + l) * 0.86;
-    let c = (0.0, y0 + w * h / (w + l));
-    let q = if solid { pl.out(d * 0.35) } else { *pl };
-    stroke(m, &q, &ring(c, r * 0.9, 16), true, bar_w * 0.55, d * 0.6);
-    foils(m, &q, c, r * 0.84, 3, 90.0, bar_w * 0.4, d * 0.5);
-    let n = ((l / (bar_w * 4.5)) as usize).clamp(3, 14);
+    let n = ((l / (bar_w * 5.0)) as usize).clamp(3, 12);
     for g in [-1.0, 1.0] {
         let nn = (pl.x * (g * h) + Y * w).unit();
         let along = (pl.x * (-g * w) + Y * h).unit();
@@ -603,24 +689,29 @@ pub fn figure(m: &mut Mesh, at: Frame, h: f32, kind: Kind, seed: u32) {
         (1.49, 0.10, 0.09),
         (1.56, 0.07, 0.07),
     ];
-    let n = 32;
+    // Large figures get deeper drapery.
+    let (n, folds) = if h > 1.3 {
+        (42, 3.5 + 0.5 * (seed % 3) as f32)
+    } else {
+        (22, 2.5)
+    };
     let turn = hash(seed) * TAU;
     let sway = (hash(seed + 7) - 0.5) * 0.12;
-    let folds = 7.0 + (seed % 3) as f32;
+    let lean = |y: f32| sway * (y * 2.2).sin();
     let body: Vec<Vec<V>> = rows
         .iter()
         .map(|&(y, a, b)| {
-            let deep = (0.22 * (1.0 - y / 1.25)).max(0.025);
+            let deep = (0.38 * (1.0 - y / 1.3)).max(0.02);
             (0..n)
                 .map(|j| {
                     let t = TAU * j as f32 / n as f32;
-                    // Deep narrow hollows between round folds, leaning a little.
-                    let w = (folds * t + turn + y * 1.4 + (2.0 * t + turn).sin())
+                    // Round folds with narrow hollows, leaning a little.
+                    let w = (folds * t + turn + y * 0.9 + 0.7 * (2.0 * t + turn).sin())
                         .sin()
                         .abs();
-                    let k = 1.0 - deep * (1.0 - w).powi(2) + 0.03 * w;
+                    let k = 1.0 + 0.08 * deep - deep * (1.0 - w).powf(1.6);
                     p(
-                        a * k * t.cos() + sway * (y * 2.2).sin(),
+                        a * k * t.cos() + lean(y),
                         y,
                         b * k * t.sin() + 0.03 * (1.2 - y).max(0.0) * (t.sin() + 1.0),
                     )
@@ -629,11 +720,57 @@ pub fn figure(m: &mut Mesh, at: Frame, h: f32, kind: Kind, seed: u32) {
         })
         .collect();
     m.skin(&body, &|_, _| 0.0);
+    // A mantle over it: hanging in swags from the shoulders, higher on one side.
+    if !m.lod {
+        let side = if seed.is_multiple_of(2) { 1.0 } else { -1.0 };
+        let mantle: Vec<Vec<V>> = steps(0.0, 1.0, 7)
+            .into_iter()
+            .map(|r| {
+                (0..n)
+                    .map(|j| {
+                        let t = TAU * j as f32 / n as f32;
+                        let hem = 0.62 - 0.26 * side * t.cos()
+                            + 0.20 * t.sin()
+                            + 0.04 * (4.0 * t + turn).sin();
+                        let y = mix(hem, 1.40, r);
+                        let (mut a, mut b) = (0.235, 0.165);
+                        for w in rows.windows(2) {
+                            if y >= w[0].0 && y <= w[1].0 {
+                                let k = (y - w[0].0) / (w[1].0 - w[0].0);
+                                (a, b) = (mix(w[0].1, w[1].1, k), mix(w[0].2, w[1].2, k));
+                            }
+                        }
+                        // Swags: folds run across the body, not down.
+                        let f = (y * 17.0 + side * 2.6 * t.cos() + turn).sin().abs();
+                        let k = 1.06 + 0.07 * f * (1.0 - r * 0.8) + 0.05 * (1.0 - r);
+                        p(
+                            a * k * t.cos() + lean(y),
+                            y,
+                            (b * k + 0.006) * t.sin() + 0.03 * (1.2 - y).max(0.0) * (t.sin() + 1.0),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        m.skin(&mantle, &|_, _| 0.0);
+    }
     let hx = sway * 0.5;
     let tilt = if kind == Kind::Praying { 0.05 } else { 0.015 };
     m.ball(p(hx, 1.67, 0.02 + tilt), v(0.088, 0.118, 0.10) * s, 12);
     // Hair or hood.
     m.ball(p(hx, 1.695, -0.02 + tilt), v(0.108, 0.125, 0.105) * s, 10);
+    if !m.lod && h > 1.3 {
+        // Nose and brow catch the light.
+        m.limb(
+            &[
+                (p(hx, 1.70, 0.105 + tilt), 0.012 * s),
+                (p(hx, 1.655, 0.128 + tilt), 0.018 * s),
+                (p(hx, 1.64, 0.112 + tilt), 0.012 * s),
+            ],
+            5,
+        );
+        m.ball(p(hx, 1.712, 0.088 + tilt), v(0.062, 0.014, 0.03) * s, 6);
+    }
     // Beard or veil.
     if seed % 2 == 0 {
         m.ball(p(hx, 1.565, 0.075 + tilt), v(0.055, 0.075, 0.045) * s, 8);
@@ -815,7 +952,7 @@ pub fn canopy(m: &mut Mesh, at: Frame, r: f32, h: f32) {
             let d = v(a.cos(), 0.0, a.sin());
             let pl = Plane::new(d * (q * 1.03), d.cross(Y), d);
             if d.2 > -0.6 {
-                gable(m, &pl, r * 0.5, r * 0.1, r * 1.35, r * 0.07, false);
+                gable(m, &pl, r * 0.5, r * 0.1, r * 1.35, r * 0.07, None);
             }
             let a = TAU * (i as f32 + 0.5) / 6.0;
             let c = v(a.cos(), 0.0, a.sin());
@@ -863,8 +1000,8 @@ pub fn reach(plan: &[P2], t: f32) -> f32 {
     far
 }
 
-/// A leafy capital on a plan (see `profile::cluster`), from `y0` to `y1`, flaring by `f`. Leaves grow at
-/// `n` places over the angles `from`..`to` (radians).
+/// A leafy capital on a plan (see `profile::cluster`), from `y0` to `y1`, flaring by `f`. It covers the
+/// angles `from`..`to` (radians; a full turn closes on itself) and grows `n` leaves in each tier.
 #[allow(clippy::too_many_arguments)]
 pub fn capital(
     m: &mut Mesh,
@@ -877,25 +1014,75 @@ pub fn capital(
     gold: bool,
 ) {
     let h = y1 - y0;
-    let row = |a: f32, b: f32| (a, y0 + h * b);
-    m.loft(
-        plan,
-        &[
-            row(0.0, -0.02),
-            row(0.012, 0.02),
-            row(0.035, 0.05),
-            row(0.035, 0.09),
-            row(0.004, 0.13),
-            row(f * 0.10, 0.45),
-            row(f * 0.42, 0.68),
-            row(f * 0.62, 0.74),
-            row(f * 0.62, 0.77),
-            row(f * 0.95, 0.80),
-            row(f, 0.86),
-            row(f, 0.95),
-            row(f * 0.9, 1.0),
-        ],
-    );
+    let round = to - from > TAU - 0.01;
+    let k = if m.lod { n } else { n * 3 };
+    let angles = steps(from, to, k);
+    let far = angles
+        .iter()
+        .map(|&t| reach(&plan.1, t))
+        .fold(0.0, f32::max);
+    // Outwards, height, how far the shafts have melted into one bell.
+    let rows: &[(f32, f32, f32)] = &[
+        (0.0, -0.03, 0.0),
+        (0.034, 0.02, 0.0),
+        (0.034, 0.07, 0.0),
+        (0.004, 0.12, 0.05),
+        (f * 0.12, 0.45, 0.35),
+        (f * 0.55, 0.74, 0.75),
+        (f * 0.90, 0.78, 0.9),
+        (f, 0.85, 1.0),
+        (f, 0.93, 1.0),
+        (f * 0.86, 1.0, 1.0),
+    ];
+    let at = |t: f32, (off, y, melt): (f32, f32, f32)| {
+        let r = mix(reach(&plan.1, t), far, melt * 0.6) + off;
+        v(t.cos() * r, y0 + h * y, t.sin() * r)
+    };
+    let rows: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !m.lod || [0, 4, 7, 9].contains(i))
+        .map(|(_, r)| *r)
+        .collect();
+    for w in rows.windows(2) {
+        let first = m.verts.len() as u32;
+        for (i, &t) in angles.iter().enumerate() {
+            let e = 0.05;
+            for (j, r) in w.iter().enumerate() {
+                let along = at(t + e, *r) - at(t - e, *r);
+                let nn = (at(t, w[1]) - at(t, w[0])).cross(along).unit();
+                let p = at(t, *r);
+                let nn = if nn.dot(v(t.cos(), 0.0, t.sin())) < -0.2 {
+                    -nn
+                } else {
+                    nn
+                };
+                let q = m.push(p, nn);
+                // The abacus edges glint.
+                m.verts[q as usize].edge = f32::from(u8::from(r.1 > 0.8 && r.1 < 0.96));
+                let _ = (i, j);
+            }
+        }
+        let c = angles.len() as u32;
+        for i in 0..c - 1 {
+            let a = first + i * 2;
+            m.quad(a, a + 1, a + 3, a + 2);
+        }
+        if !round {
+            // The flat back, inside the wall.
+            let p = [(0, 0), (0, 1), (c - 1, 1), (c - 1, 0)]
+                .map(|(i, j)| m.verts[(first + i * 2 + j) as usize].p);
+            let a = (from + to) / 2.0;
+            m.face(&p, -v(a.cos(), 0.0, a.sin()));
+        }
+    }
+    for (r, up) in [(rows[0], -Y), (rows[rows.len() - 1], Y)] {
+        let mut ring: Vec<V> = angles.iter().map(|&t| at(t, r)).collect();
+        if round {
+            ring.pop();
+        }
+        m.face(&ring, up);
+    }
     let mat = if gold {
         material::GOLD
     } else {
@@ -903,28 +1090,28 @@ pub fn capital(
     };
     m.with(mat, |m| {
         for tier in 0..2 {
+            if m.lod && tier == 0 {
+                continue;
+            }
             for i in 0..n {
                 let t = from + (to - from) * (i as f32 + 0.5 * tier as f32 + 0.25) / n as f32;
-                let r = reach(&plan.1, t);
                 let d = v(t.cos(), 0.0, t.sin());
-                let (y, tall, out) = [(0.12, 0.42, 0.55), (0.34, 0.46, 0.8)][tier];
-                let c = d * (r - 0.012 + f * 0.2 * tier as f32) + Y * (y0 + h * y);
-                let wide = (to - from) * r / n as f32 * [1.05, 1.0][tier];
-                if m.lod && tier == 0 {
-                    continue;
-                }
-                leaf(m, Frame::facing(d, c), wide, h * tall, f * out);
+                let row = [(0.004, 0.10, 0.05), (f * 0.10, 0.36, 0.3)][tier];
+                let wide = (to - from) * (far - 0.05) / n as f32 * [1.0, 1.05][tier];
+                leaf(
+                    m,
+                    Frame::facing(d, at(t, row) - d * 0.01),
+                    wide,
+                    h * [0.46, 0.44][tier],
+                    f * [0.75, 1.0][tier],
+                );
             }
         }
     });
     // Neon: the top edge.
-    let k = 16;
-    let top: Vec<V> = (0..=k)
-        .map(|i| {
-            let t = from + (to - from) * i as f32 / k as f32;
-            let r = reach(&plan.1, t) + f;
-            v(t.cos() * r, y1, t.sin() * r)
-        })
+    let top: Vec<V> = steps(from, to, 16)
+        .into_iter()
+        .map(|t| at(t, (f, 1.0, 1.0)))
         .collect();
     m.wire_y(&top);
 }
@@ -984,6 +1171,7 @@ impl ArchWall {
         let n = pl.n * self.thick;
         let nx = |w: f32| ((w / 0.45).round() as usize).clamp(1, 6);
         let (y0, y1) = st.y;
+        let rows = (((y1 - y0) / 0.6).round() as usize).clamp(2, 5);
         if let Some((u0, u1)) = st.over {
             let f = move |u: f32, t: f32| {
                 let x = mix(u0, u1, u) * half;
@@ -1001,7 +1189,13 @@ impl ArchWall {
                     .into_iter()
                     .skip(1),
             );
-            m.slab(&us, &steps(0.0, 1.0, 5), &f, &|u, t| f(u, t) - n, 0.018);
+            m.slab(
+                &us,
+                &steps(0.0, 1.0, rows),
+                &f,
+                &|u, t| f(u, t) - n,
+                if half < 1.0 { 0.0 } else { 0.018 },
+            );
         } else {
             let f = move |u: f32, t: f32| {
                 let y = mix(y0, y1, t);
@@ -1009,10 +1203,10 @@ impl ArchWall {
             };
             m.slab(
                 &steps(0.0, 1.0, nx(half - a.w)),
-                &steps(0.0, 1.0, 5),
+                &steps(0.0, 1.0, rows),
                 &f,
                 &|u, t| f(u, t) - n,
-                0.018,
+                if half < 1.0 { 0.0 } else { 0.018 },
             );
         }
     }

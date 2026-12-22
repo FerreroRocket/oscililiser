@@ -69,6 +69,7 @@ fn small_altar(m: &mut Mesh, kind: Kind, seed: u32) {
         m.block(v(-1.1, 1.02, 0.0), v(1.1, 1.12, 0.90), Y, 0.5, 0.02);
     });
     let q = Plane::new(v(0.0, 0.0, 0.80), v(1.0, 0.0, 0.0), n);
+    m.relief = true;
     for i in 0..5 {
         let x = (i as f32 - 2.0) * 0.39;
         let a = Arch { w: 0.15, h: 0.22 };
@@ -78,6 +79,7 @@ fn small_altar(m: &mut Mesh, kind: Kind, seed: u32) {
             .collect();
         stroke(m, &q, &p, true, 0.028, 0.04);
     }
+    m.relief = false;
     // Reredos: three gabled niches with gold figures.
     m.block(v(-1.05, 1.12, 0.0), v(1.05, 1.36, 0.42), n, 0.5, 0.015);
     for (i, h) in [(-1.0f32, 1.0f32), (0.0, 1.45), (1.0, 1.0)] {
@@ -93,7 +95,7 @@ fn small_altar(m: &mut Mesh, kind: Kind, seed: u32) {
             colonnette(m, v(x + g * 0.29, 1.36, 0.30), 0.028, h);
         }
         let pl = Plane::new(v(x, 0.0, 0.30), v(1.0, 0.0, 0.0), n);
-        gable(m, &pl, 0.32, 1.36 + h, 0.62, 0.032, true);
+        gable(m, &pl, 0.32, 1.36 + h, 0.62, 0.032, Some(0.0));
         m.with(material::GOLD, |m| {
             let k = if i == 0.0 {
                 kind
@@ -148,28 +150,30 @@ fn room(c: &mut Church) -> Vec<(Id, Option<f32>)> {
     let (o0, o1) = (OUTER + 0.55, plan::CHAPEL_BACK + 0.1);
     for g in [1.0f32, -1.0] {
         for (y0, y1) in [(-0.1, 2.5), (2.5, sp)] {
-            for w in steps(o0, o1, 2).windows(2) {
+            for w in steps(o0, o1, 1).windows(2) {
                 out.push((
                     c.part("chapel side", |m| {
                         let (a, b) = if g > 0.0 { (2.9, 3.48) } else { (-3.48, -2.9) };
                         m.block(v(w[0], y0, a), v(w[1], y1, b), v(0.0, 0.0, -g), 0.6, 0.018);
+                        m.relief = true;
                         // A blind arch on each upper stone, a panel below.
                         let q = Plane::new(v(0.0, 0.0, 2.9 * g), v(1.0, 0.0, 0.0), v(0.0, 0.0, -g));
-                        let mid = (w[0] + w[1]) / 2.0;
-                        let pts: Vec<_> = if y0 < 0.0 {
-                            vec![
-                                (mid - 0.7, 0.5),
-                                (mid + 0.7, 0.5),
-                                (mid + 0.7, 2.2),
-                                (mid - 0.7, 2.2),
-                            ]
-                        } else {
-                            window_outline(Arch { w: 0.7, h: 1.0 }, 2.75, 3.75, 7)
-                                .iter()
-                                .map(|p| (p.0 + mid, p.1))
-                                .collect()
-                        };
-                        stroke(m, &q, &pts, true, 0.045, 0.07);
+                        for mid in [w[0] * 0.75 + w[1] * 0.25, w[0] * 0.25 + w[1] * 0.75] {
+                            let pts: Vec<_> = if y0 < 0.0 {
+                                vec![
+                                    (mid - 0.7, 0.5),
+                                    (mid + 0.7, 0.5),
+                                    (mid + 0.7, 2.2),
+                                    (mid - 0.7, 2.2),
+                                ]
+                            } else {
+                                window_outline(Arch { w: 0.7, h: 1.0 }, 2.75, 3.75, 7)
+                                    .iter()
+                                    .map(|p| (p.0 + mid, p.1))
+                                    .collect()
+                            };
+                            stroke(m, &q, &pts, true, 0.045, 0.07);
+                        }
                     }),
                     None,
                 ));
@@ -239,6 +243,7 @@ fn room(c: &mut Church) -> Vec<(Id, Option<f32>)> {
                 foils: 5,
                 bar: (0.06, 0.12),
             };
+            m.relief = true;
             t.draw(m, &q, 0.0);
             stroke(
                 m,
@@ -462,6 +467,7 @@ fn shut_wall(c: &mut Church) -> Vec<(Id, V)> {
                             (-3.49, -3.24)
                         };
                         m.block(v(w[0], y0, a), v(w[1], y1, b), v(0.0, 0.0, -g), 0.7, 0.018);
+                        m.relief = true;
                         if y0 < 5.0 {
                             let q = Plane::new(
                                 v(0.0, 0.0, 3.24 * g),
@@ -512,6 +518,7 @@ fn shut_wall(c: &mut Church) -> Vec<(Id, V)> {
                 foils: 5,
                 bar: (0.06, 0.12),
             };
+            m.relief = true;
             t.draw(m, &q, 0.0);
             stroke(
                 m,

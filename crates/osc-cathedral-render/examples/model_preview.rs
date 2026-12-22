@@ -252,6 +252,9 @@ fn main() -> Result<(), String> {
             .sum::<u64>()
     );
     model.check()?;
+    if std::env::var_os("STATS").is_some() {
+        stats(&model);
+    }
     let views: Vec<(View, [f32; 3], KeyLight)> = args[4..]
         .iter()
         .map(|a| parse(a, w as f32 / h as f32))
@@ -282,6 +285,25 @@ fn main() -> Result<(), String> {
     e.write_header()
         .and_then(|mut x| x.write_image_data(&sheet))
         .map_err(|e| e.to_string())
+}
+
+/// Triangles by module name, largest first (`STATS=1`).
+fn stats(model: &Model) {
+    let mut by: std::collections::BTreeMap<&str, [u64; 5]> = Default::default();
+    for m in &model.modules {
+        let e = by.entry(m.name).or_default();
+        let n = u64::from(m.piece_count);
+        e[0] += n * u64::from(m.index_count / 3);
+        e[1] += n * u64::from(m.lod_index_count / 3);
+        e[2] += n;
+        e[3] += 1;
+        e[4] += u64::from(m.index_count / 3);
+    }
+    let mut v: Vec<_> = by.into_iter().collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.1[0]));
+    for (name, [f, l, n, k, u]) in v {
+        println!("{name:24} {f:8} {l:8} lod {n:5} stones {k:4} modules {u:7} unique");
+    }
 }
 
 fn parse(a: &str, aspect: f32) -> Result<(View, [f32; 3], KeyLight), String> {

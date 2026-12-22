@@ -4,7 +4,7 @@ use super::church::Church;
 use super::gothic::capital;
 use super::math::{Frame, V, Y, v};
 use super::mesh::Mesh;
-use super::profile::{Prof, ProfPt, Shaft, cluster};
+use super::profile::{Prof, ProfPt, Shaft, cluster, cluster_with};
 use super::{ARCADE_SPRING, Walls};
 use crate::model::material;
 use crate::plan;
@@ -55,6 +55,11 @@ pub fn cut(mut p: Plan, k: f32, keep: f32) -> Plan {
     p
 }
 
+/// Without fillets, for mouldings that run round it.
+fn round(core: f32, s: &[Shaft], lod: bool) -> Plan {
+    cluster_with(core, s, if lod { 90.0 } else { 60.0 }, true)
+}
+
 fn nave_plan(lod: bool) -> Plan {
     cluster(0.62, &NAVE, lod)
 }
@@ -88,7 +93,7 @@ fn lines(m: &mut Mesh, s: &[Shaft], y0: f32, y1: f32, min: f32) {
 }
 
 /// Moulded foot of a cluster over an octagonal plinth.
-fn foot(m: &mut Mesh, plan: &Plan, r: f32, top: f32) {
+fn foot(m: &mut Mesh, plan: &Plan, round: &Plan, r: f32, top: f32) {
     let p = Prof::poly(&[
         (0.0, -0.1),
         (r + 0.10, -0.1),
@@ -100,42 +105,40 @@ fn foot(m: &mut Mesh, plan: &Plan, r: f32, top: f32) {
     ]);
     m.lathe(V::default(), &p, 8, true);
     m.loft(
-        plan,
+        round,
         &[
             (0.10, 0.40),
-            (0.125, 0.46),
             (0.13, 0.51),
             (0.10, 0.56),
             (0.045, 0.60),
             (0.03, 0.655),
-            (0.05, 0.70),
             (0.075, 0.735),
-            (0.06, 0.78),
-            (0.015, 0.81),
+            (0.04, 0.79),
             (0.0, 0.86),
-            (0.0, top),
         ],
     );
+    m.loft(plan, &[(0.0, 0.85), (0.0, top)]);
 }
 
 /// A length of shaft with a ring round it in the middle.
-fn ringed(m: &mut Mesh, plan: &Plan, y0: f32, y1: f32) {
+fn ringed(m: &mut Mesh, plan: &Plan, round: &Plan, y0: f32, y1: f32) {
     let c = (y0 + y1) / 2.0;
-    m.loft(
-        plan,
+    m.loft_with(plan, &[(0.0, y0), (0.0, c - 0.13)], true);
+    m.loft_with(plan, &[(0.0, c + 0.13), (0.0, y1)], true);
+    m.loft_with(
+        round,
         &[
-            (0.0, y0),
             (0.0, c - 0.14),
             (0.035, c - 0.10),
-            (0.03, c - 0.05),
             (0.062, c - 0.02),
             (0.07, c + 0.02),
-            (0.03, c + 0.05),
             (0.035, c + 0.10),
             (0.0, c + 0.14),
-            (0.0, y1),
         ],
+        true,
     );
+    m.bed(plan, y0, -Y);
+    m.bed(plan, y1, Y);
 }
 
 pub fn build(c: &mut Church, w: &Walls) {
@@ -143,7 +146,7 @@ pub fn build(c: &mut Church, w: &Walls) {
     let drum = 1.75;
     // Nave piers.
     let base = c.part("pier foot", |m| {
-        foot(m, &nave_plan(m.lod), 0.98, 1.3);
+        foot(m, &nave_plan(m.lod), &round(0.62, &NAVE, m.lod), 0.98, 1.3);
         lines(m, &NAVE, 0.44, 1.3, 0.15);
         lines(m, &NAVE[1..3], 0.44, 1.3, 0.0);
     });
@@ -153,33 +156,40 @@ pub fn build(c: &mut Church, w: &Walls) {
         lines(m, &NAVE[1..3], 0.0, drum, 0.0);
     });
     let ring = c.part("pier ring", |m| {
-        ringed(m, &nave_plan(m.lod), 0.0, drum);
+        ringed(m, &nave_plan(m.lod), &round(0.62, &NAVE, m.lod), 0.0, drum);
         lines(m, &NAVE, 0.0, drum, 0.15);
         lines(m, &NAVE[1..3], 0.0, drum, 0.0);
     });
     let top = 1.3 + 2.0 * drum;
     let cap = c.part("pier capital", |m| {
-        let p = cut(nave_plan(m.lod), -0.50, 1.0);
         let y0 = ARCADE_SPRING - 0.85;
-        m.loft(&p, &[(0.0, top), (0.0, y0 + 0.01)]);
-        let a = 126f32.to_radians();
+        m.loft(&nave_plan(m.lod), &[(0.0, top), (0.0, y0)]);
+        let p = nave_plan(true);
+        let a = 141f32.to_radians();
         capital(m, &p, y0, ARCADE_SPRING, 0.20, 15, (-a, a), true);
     });
     // Shafts up the wall.
-    let shaft_h = (18.30 - top) / 6.0;
+    let from = ARCADE_SPRING - 0.85;
+    let shaft_h = (18.30 - from) / 5.0;
     let shaft = c.part("wall shaft", |m| {
         m.loft(&wall_plan(m.lod), &[(0.0, 0.0), (0.0, shaft_h)]);
         lines(m, &NAVE[..3], 0.0, shaft_h, 0.0);
     });
     let shaft_ring = c.part("wall shaft ring", |m| {
-        ringed(m, &wall_plan(m.lod), 0.0, shaft_h);
+        ringed(
+            m,
+            &wall_plan(m.lod),
+            &cut(round(0.62, &NAVE[..3], m.lod), -0.30, -1.0),
+            0.0,
+            shaft_h,
+        );
         lines(m, &NAVE[..3], 0.0, shaft_h, 0.0);
     });
     let shaft_cap = c.part("vault capital", |m| {
         let a = 72f32.to_radians();
         capital(
             m,
-            &wall_plan(m.lod),
+            &wall_plan(true),
             18.30,
             plan::SPRING + 0.05,
             0.19,
@@ -201,8 +211,8 @@ pub fn build(c: &mut Church, w: &Walls) {
             c.put(cap, f, zone);
             c.round(f.o, 1.02);
         }
-        for i in 0..6 {
-            let y = top + shaft_h * i as f32;
+        for i in 0..5 {
+            let y = from + shaft_h * i as f32;
             let id = if i == 3 { shaft_ring } else { shaft };
             c.put_flow(
                 id,
@@ -256,7 +266,14 @@ pub fn build(c: &mut Church, w: &Walls) {
 
     // Crossing piers: one great cluster from the floor to the vault.
     let foot_c = c.part("crossing foot", |m| {
-        foot(m, &cluster(0.93, &crossing_shafts(), m.lod), 1.32, 1.3);
+        let s = crossing_shafts();
+        foot(
+            m,
+            &cluster(0.93, &s, m.lod),
+            &round(0.93, &s, m.lod),
+            1.32,
+            1.3,
+        );
         lines(m, &crossing_shafts(), 0.44, 1.3, 0.15);
     });
     let h = (18.2 - 1.3) / 8.0;
@@ -265,7 +282,7 @@ pub fn build(c: &mut Church, w: &Walls) {
         move |m: &mut Mesh| {
             let p = cluster(0.93, &big, m.lod);
             if ring {
-                ringed(m, &p, 0.0, h);
+                ringed(m, &p, &round(0.93, &big, m.lod), 0.0, h);
             } else {
                 m.loft(&p, &[(0.0, 0.0), (0.0, h)]);
             }
@@ -275,7 +292,7 @@ pub fn build(c: &mut Church, w: &Walls) {
     let drum_c = c.part("crossing drum", half_drum(false));
     let ring_c = c.part("crossing ring", half_drum(true));
     let cap_c = c.part("crossing capital", |m| {
-        let p = cluster(0.93, &crossing_shafts(), m.lod);
+        let p = cluster(0.93, &crossing_shafts(), true);
         capital(
             m,
             &p,

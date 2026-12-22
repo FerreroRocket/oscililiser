@@ -113,6 +113,7 @@ pub fn build(c: &mut Church) {
     parts.push(c.part("niche foot", |m| {
         m.block(v(wall_o + 0.02, -0.1, -1.4), v(o1, 0.9, 1.4), Y, 0.5, 0.03);
         let q = face(wall_o + 0.02);
+        m.relief = true;
         for x in [-0.72, 0.0, 0.72] {
             stroke(m, &q, &ring((x, 0.45), 0.29, 14), true, 0.04, 0.05);
             foils(m, &q, (x, 0.45), 0.26, 4, 45.0, 0.028, 0.04);
@@ -135,6 +136,7 @@ pub fn build(c: &mut Church) {
             bar: (0.05, 0.10),
         };
         let q = face(o1 - 0.05);
+        m.relief = true;
         t.draw(m, &q, 0.0);
     });
     parts.push(back);

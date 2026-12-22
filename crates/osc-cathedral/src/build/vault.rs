@@ -106,9 +106,9 @@ pub fn web(
                     p + (p - centre).unit() * 0.24
                 };
                 let k = m.mark();
-                let nt = if t1 - t0 > 0.9 { 6 } else { 4 };
+                let nt = if t1 - t0 > 0.9 { 5 } else { 3 };
                 m.slab(
-                    &steps(0.0, 1.0, 4),
+                    &steps(0.0, 1.0, 3),
                     &steps(0.0, 1.0, nt),
                     &front,
                     &back,
@@ -144,7 +144,7 @@ pub fn rib_half(
                     a,
                     spring,
                     (w[0], w[1]),
-                    5,
+                    4,
                     true,
                     spring,
                     flow / a.len(),
@@ -355,13 +355,13 @@ impl Vault {
 }
 
 pub fn build(c: &mut Church, w: &Walls) {
-    let high = Vault::new(c, HIGH, 5, 1.0);
+    let high = Vault::new(c, HIGH, 4, 1.0);
     // Wall ribs, by bay side.
     let wall_rib = {
         let prof = rib(0.13, 0.26);
         let mut out = vec![];
         for g in [1.0f32, -1.0] {
-            for k in steps(0.0, 1.0, 3).windows(2) {
+            for k in steps(0.0, 1.0, 2).windows(2) {
                 out.push(c.part("wall rib", |m| {
                     let pl = Plane::new(v(6.0, 0.0, 0.0), v(0.0, 0.0, 1.0), v(1.0, 0.0, 0.0));
                     let a = HIGH.wall;
