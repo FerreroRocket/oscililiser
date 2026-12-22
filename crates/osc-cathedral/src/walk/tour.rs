@@ -25,13 +25,13 @@ const SHOTS: [Shot; 7] = [
         ],
         secs: 32.0,
     },
-    // Craning up into the vault.
+    // Craning up into the vault, beside the chandelier.
     Shot {
         path: &[
-            ([0.0, 1.8, -27.0], [0.0, 7.0, -60.0]),
-            ([0.8, 7.0, -30.0], [0.0, 18.0, -55.0]),
-            ([0.0, 15.0, -33.0], [0.0, 26.0, -54.0]),
-            ([-0.8, 22.0, -36.0], [0.0, 23.0, -66.0]),
+            ([2.6, 1.8, -26.0], [0.0, 7.0, -60.0]),
+            ([3.0, 7.0, -29.0], [0.0, 18.0, -55.0]),
+            ([2.9, 15.0, -33.0], [0.0, 26.0, -54.0]),
+            ([2.0, 22.0, -36.0], [0.0, 23.0, -66.0]),
         ],
         secs: 26.0,
     },
@@ -61,8 +61,8 @@ const SHOTS: [Shot; 7] = [
         path: &[
             ([-3.8, 1.9, -51.0], [0.5, 5.0, -66.0]),
             ([-4.2, 2.1, -59.0], [0.0, 7.0, -67.0]),
-            ([-3.8, 3.0, -65.0], [1.0, 9.0, -70.0]),
-            ([-2.0, 4.5, -71.0], [1.0, 8.0, -55.0]),
+            ([-4.4, 3.0, -65.5], [1.0, 9.0, -70.0]),
+            ([-3.4, 4.5, -71.0], [1.0, 8.0, -55.0]),
         ],
         secs: 26.0,
     },
@@ -138,7 +138,8 @@ impl Tour {
         self.age += dt;
         let open = openness(show) > 0.35;
         let opened = open && !self.was_open && self.age > 5.0;
-        let shut_out = self.shot == WIDE && !open && self.age > 3.0;
+        // The church is closing: don't stay out on its roof.
+        let shut_out = self.shot == WIDE && !open;
         if open || openness(show) < 0.1 {
             self.was_open = open;
         }
@@ -151,6 +152,10 @@ impl Tour {
         } else {
             [2.0, 1.5, 1.5, 1.5, 1.5, 0.0, 1.0]
         };
+        // Out through the roof only when the stone is really gone, not merely lifted.
+        if openness(show) <= 0.6 {
+            w[WIDE] = 0.0;
+        }
         w[self.shot] = 0.0;
         w[self.last] *= 0.3;
         self.n = self.n.wrapping_add(1);

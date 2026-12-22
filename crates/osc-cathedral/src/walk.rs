@@ -3,7 +3,9 @@
 mod tour;
 
 use crate::model::Collider;
-use crate::plan::{ALTAR_Z, APSE_R, APSE_Z, TRANSEPT_END};
+use crate::plan::{
+    ALTAR_Z, APSE_R, APSE_Z, CHAPEL_BACK, CROSSING_Z0, CROSSING_Z1, CROWN, TRANSEPT_END,
+};
 use osc_core::cathedral::{CathedralCamera, CathedralState, Zone};
 use osc_core::config::CathedralConfig;
 use std::f32::consts::{PI, TAU};
@@ -175,6 +177,35 @@ fn resolve(mut p: [f32; 2], colliders: &[Collider]) -> [f32; 2] {
         }
     }
     p
+}
+
+/// Within the church's walls and under its roof.
+fn indoors(p: [f32; 3]) -> bool {
+    let half = if (CROSSING_Z1..=CROSSING_Z0).contains(&p[2]) {
+        TRANSEPT_END
+    } else {
+        CHAPEL_BACK
+    };
+    p[0].abs() < half && p[1] < CROWN - 1.0 && p[2] < 0.0 && p[2] > APSE_Z - APSE_R
+}
+
+/// Where the chandeliers hang down the middle (their z), how wide they are and between which heights.
+const CHANDELIERS: ([f32; 3], f32, (f32, f32)) = ([-17.5, -31.5, -58.5], 2.0, (8.8, 13.6));
+
+/// In a chandelier or on its chain.
+fn chandelier(p: [f32; 3]) -> bool {
+    let (at, wide, (lo, hi)) = CHANDELIERS;
+    at.iter().any(|&z| {
+        let r = p[0].hypot(p[2] - z);
+        (p[1] > lo && p[1] < hi && r < wide) || (p[1] >= hi && r < 0.6)
+    })
+}
+
+/// Would a gliding eye be in stone here? `tour` glides also keep to the middle vessel, clear of the piers,
+/// their statues and the altar's canopy.
+fn blocked(p: [f32; 3], tour: bool) -> bool {
+    let off_vessel = p[0].abs() > 4.7 || p[0].hypot(p[2] - ALTAR_Z) < 3.0 && p[1] < 14.0;
+    chandelier(p) || tour && off_vessel
 }
 
 /// Is the stone still (mostly) standing?
@@ -417,19 +448,30 @@ impl Walker {
                 } else {
                     (k, k)
                 };
-                let to = cam.pos;
+                let (to, aim) = (cam.pos, (cam.yaw, cam.pitch));
                 cam.pos = std::array::from_fn(|i| {
                     let k = if i == 1 { kv } else { kh };
                     g.from.pos[i] + (to[i] - g.from.pos[i]) * k
                 });
                 cam.yaw = wrap(g.from.yaw + wrap(cam.yaw - g.from.yaw) * k);
                 cam.pitch = g.from.pitch + (cam.pitch - g.from.pitch) * k;
-                // Round the piers rather than through them.
-                if self.mode != WalkMode::Fly && cam.pos[1] < 19.0 && standing(show) {
+                let walled = standing(show) && show.skeleton < 0.5;
+                // Near the floor, round the piers and pews rather than through them.
+                if self.mode == WalkMode::Walk && cam.pos[1] < 3.0 && walled {
                     let p = resolve([cam.pos[0], cam.pos[2]], colliders);
                     (cam.pos[0], cam.pos[2]) = (p[0], p[1]);
                 }
-                self.glide = Some(g);
+                // No gliding through stone: if the way leads there, cut instead.
+                let through = self.mode != WalkMode::Fly
+                    && walled
+                    && indoors(to)
+                    && (!indoors(g.from.pos) || blocked(cam.pos, self.mode == WalkMode::Tour));
+                if through {
+                    cam.pos = to;
+                    (cam.yaw, cam.pitch) = aim;
+                } else {
+                    self.glide = Some(g);
+                }
             }
         }
         self.view = cam;
