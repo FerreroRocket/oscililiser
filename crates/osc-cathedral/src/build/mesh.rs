@@ -436,7 +436,7 @@ impl Mesh {
         let full = !self.lod && ch > 0.0;
         // Rim, bevel, glint, inner lines.
         let lines = |l: &[f32], len: f32| -> Vec<(f32, bool, f32)> {
-            let e = if ch > 0.0 { 0.004 / len } else { 0.0 };
+            let e = if ch > 0.0 { 0.010 / len } else { 0.0 };
             let mut o = Vec::new();
             for (i, &x) in l.iter().enumerate() {
                 let (a, z) = (i == 0, i + 1 == l.len());
@@ -597,7 +597,7 @@ impl Mesh {
         }
         // Back: only as fine as its curve needs.
         let ends = |l: &[f32], len: f32| {
-            let e = if ch > 0.0 { 0.004 / len } else { 0.0 };
+            let e = if ch > 0.0 { 0.010 / len } else { 0.0 };
             let mut l = l.to_vec();
             let n = l.len();
             l[0] -= e;

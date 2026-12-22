@@ -230,7 +230,7 @@ fn clerestory(c: &mut Church) -> Clerestory {
         &prof,
         pl,
         outer,
-        (15.95, LIGHT_SPRING),
+        (15.64, LIGHT_SPRING),
         2,
         2,
         &[(0.09, 0.12), (-0.35, 0.42)],
@@ -312,13 +312,14 @@ fn triforium(c: &mut Church) -> Triforium {
         }
         // Cusps, and a little trefoil in the spandrel over the column.
         for g in [-1.0f32, 1.0] {
-            let pts = arc(
-                (g * 0.22, TRI_SPRING + 0.16),
-                0.36,
-                if g > 0.0 { -50.0 } else { 230.0 },
-                if g > 0.0 { 80.0 } else { 100.0 },
-                6,
-            );
+            // A side lobe, then half the top one: they meet in a point.
+            let side = arc((0.22, 0.16), 0.36, 0.0, 100.0, 3);
+            let top = arc((0.0, 0.60), 0.179, -28.0, 60.0, 3);
+            let pts: Vec<_> = side[..3]
+                .iter()
+                .chain(&top)
+                .map(|p| (g * p.0, TRI_SPRING + p.1))
+                .collect();
             stroke(m, &pl, &pts, false, 0.03, 0.06);
         }
         let q = pl.out(0.15);
