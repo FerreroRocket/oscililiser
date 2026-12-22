@@ -136,6 +136,16 @@ const ITEMS: &[Item] = &{
             true,
             Solid,
         ),
+        // Three fine blades a cell, only near the eye.
+        item(
+            3,
+            "lawn",
+            Free(63),
+            [76 * 76, 100 * 100, 128 * 128],
+            AURORA,
+            true,
+            Solid,
+        ),
         item(3, "land", Free(72 * 144 * 6), [1; 3], AURORA, true, Solid),
         // 288 pieces of the portal, 44 bridges, then towers of 26 boxes.
         item(

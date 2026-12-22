@@ -46,7 +46,7 @@ with `shaders/frame.wgsl` (uniform), `[cathedral]` in `config/default.toml`.
   show, the window freezing while loading, both apps running at once.
 
 ## After the user's first try
-They liked it ("very good") and asked for six things:
+They liked it ("very good") and asked for these:
 - **No drifting lamp in quiet parts.** Key lights stand outside as moonlight through the windows (`lamps::CALM`), fade from
   one to the next, and never travel. The haze shows no ball of light round a lamp.
 - **Natural breaking.** `crumble.rs` gives every part a role. *Panels* (vault webs, wall fields, glass) open from their middle
@@ -58,6 +58,7 @@ They liked it ("very good") and asked for six things:
 - **A living floor** (`FloorShow`): over the aurora plain it sinks into the meadow and comes back (really the meadow rises over
   it, so the visitor's height never changes); elsewhere it turns to neon or its slabs dance. Slabs only ever sink, and never
   near the visitor or under a pier.
+- **Grass at arm's length:** fine curved blades (`vs_lawn`) within 6.4 m of the eye blend into the bigger ones beyond.
 - **No invisible walls.** A `Collider` knows its zone and role and counts only while its stone stands. Stone that comes back
   round the visitor eases them out. A visitor outside through a hole is brought back in the same way.
 
