@@ -1,0 +1,310 @@
+//! The two key lights (cuts, sweeps and slow travel) and the alcoves played as an instrument.
+
+use super::anim::{Ease, Env, Tween, hash};
+use super::tune::*;
+use crate::plan::{AlcoveKind, NAVE_BAYS};
+use osc_core::cathedral::{KeyLight, NUM_ALCOVES, NUM_KEYS, Rgb};
+
+/// A curated place for a key light: position, aim, cone (rad), intensity.
+type Place = ([f32; 3], [f32; 3], f32, f32);
+
+/// Each throws a completely different set of shadows.
+pub const PLACES: [Place; 10] = [
+    // Raking low from the west.
+    ([-4.0, 2.5, -1.0], [4.0, 8.0, -38.0], 0.7, 1.5),
+    // Up from the floor behind the left piers.
+    ([-10.0, 0.4, -18.0], [-5.0, 15.0, -30.0], 0.95, 1.1),
+    // Down from the crossing.
+    ([0.0, 26.0, -48.5], [0.0, 0.0, -28.0], 0.8, 1.8),
+    // Through the clerestory.
+    ([5.8, 21.0, -9.0], [-6.0, 5.0, -30.0], 0.8, 1.6),
+    // From the left aisle.
+    ([-12.0, 4.0, -5.0], [1.0, 9.0, -30.0], 0.75, 1.5),
+    // From behind the altar.
+    ([0.0, 9.0, -74.0], [0.0, 7.0, -42.0], 0.8, 1.7),
+    // Low from the choir, right.
+    ([5.0, 1.0, -61.0], [-5.0, 13.0, -30.0], 0.85, 1.6),
+    // High from the west gallery.
+    ([1.0, 18.0, -2.0], [0.0, 6.0, -52.0], 0.55, 2.0),
+    // Across from the right transept.
+    ([18.0, 8.0, -49.0], [-5.0, 7.0, -40.0], 0.7, 1.6),
+    // Grazing up a right-hand pier line.
+    ([4.6, 0.6, -10.0], [6.6, 14.0, -30.0], 0.9, 1.2),
+];
+
+#[derive(Debug, Clone, Copy)]
+struct Slot {
+    pos: [Tween; 3],
+    target: [Tween; 3],
+    cone: Tween,
+    power: Tween,
+    gain: Tween,
+}
+
+impl Slot {
+    fn at(p: Place, gain: f32) -> Slot {
+        Slot {
+            pos: p.0.map(Tween::at),
+            target: p.1.map(Tween::at),
+            cone: Tween::at(p.2),
+            power: Tween::at(p.3),
+            gain: Tween::at(gain),
+        }
+    }
+
+    fn each(&mut self) -> impl Iterator<Item = &mut Tween> {
+        self.pos
+            .iter_mut()
+            .chain(self.target.iter_mut())
+            .chain([&mut self.cone, &mut self.power, &mut self.gain])
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Keys {
+    slots: [Slot; NUM_KEYS],
+    active: usize,
+    place: usize,
+    n: u32,
+}
+
+impl Default for Keys {
+    fn default() -> Self {
+        Keys {
+            slots: [Slot::at(PLACES[0], 1.0), Slot::at(PLACES[2], 0.0)],
+            active: 0,
+            place: 0,
+            n: 0,
+        }
+    }
+}
+
+impl Keys {
+    fn next_place(&mut self) -> usize {
+        self.n = self.n.wrapping_add(1);
+        // Any place but the current one and its neighbour in the list.
+        let step = 2 + (hash(self.n, 11) * (PLACES.len() - 3) as f32) as usize;
+        self.place = (self.place + step) % PLACES.len();
+        self.place
+    }
+
+    /// Cross-fade to a new place over `dur` seconds (at least 80 ms).
+    pub fn cut(&mut self, t: f64, dur: f64) {
+        let other = 1 - self.active;
+        if self.slots[other].gain.value(t) > 0.01 {
+            return;
+        }
+        let p = PLACES[self.next_place()];
+        let dur = dur.max(0.08);
+        self.slots[other] = Slot::at(p, 0.0);
+        self.slots[other].gain.go(1.0, t, dur, Ease::Smooth);
+        self.slots[self.active].gain.go(0.0, t, dur, Ease::Smooth);
+        self.active = other;
+    }
+
+    /// The light itself moves to a new place, so the shadows sweep across the carving.
+    pub fn travel(&mut self, t: f64, dur: f64) {
+        let p = PLACES[self.next_place()];
+        let s = &mut self.slots[self.active];
+        for (i, tw) in s.pos.iter_mut().enumerate() {
+            tw.go(p.0[i], t, dur, Ease::Smooth);
+        }
+        for (i, tw) in s.target.iter_mut().enumerate() {
+            tw.go(p.1[i], t, dur, Ease::Smooth);
+        }
+        s.cone.go(p.2, t, dur, Ease::Smooth);
+        s.power.go(p.3, t, dur, Ease::Smooth);
+    }
+
+    pub fn rebase(&mut self, then: f64, now: f64) {
+        for s in &mut self.slots {
+            s.each().for_each(|tw| tw.rebase(then, now));
+        }
+    }
+
+    /// `level` scales the light, `close` 0..1 draws the lights in on their targets (build-ups).
+    pub fn state(&self, t: f64, color: Rgb, level: f32, close: f32) -> [KeyLight; NUM_KEYS] {
+        std::array::from_fn(|i| {
+            let s = &self.slots[i];
+            let target: [f32; 3] = std::array::from_fn(|k| s.target[k].value(t));
+            let pos: [f32; 3] = std::array::from_fn(|k| {
+                let p = s.pos[k].value(t);
+                p + (target[k] - p) * 0.3 * close
+            });
+            let k = s.gain.value(t) * s.power.value(t) * level;
+            KeyLight {
+                pos,
+                target,
+                color: color.map(|c| c * k),
+                cone: (s.cone.value(t) * (1.0 - 0.4 * close)).clamp(0.2, 1.2),
+            }
+        })
+    }
+}
+
+/// Ways of playing the alcoves; a new one each phrase.
+pub const PATTERNS: u32 = 4;
+
+/// The alcoves as an instrument.
+#[derive(Debug, Clone)]
+pub struct Organ {
+    envs: [Env; NUM_ALCOVES],
+    pub pattern: u32,
+    kicks: u32,
+    snares: u32,
+    hats: u32,
+    notes: u32,
+}
+
+impl Default for Organ {
+    fn default() -> Self {
+        Organ {
+            envs: [Env::default(); NUM_ALCOVES],
+            pattern: 0,
+            kicks: 0,
+            snares: 0,
+            hats: 0,
+            notes: 0,
+        }
+    }
+}
+
+/// Timing of one hit.
+#[derive(Debug, Clone, Copy)]
+pub struct Stroke {
+    pub at: f64,
+    pub strength: f32,
+    pub attack: f32,
+    pub period: f32,
+}
+
+const BAYS: usize = NAVE_BAYS;
+const ALTAR: usize = NUM_ALCOVES - 1;
+
+fn nave(side: usize, bay: usize) -> usize {
+    side * BAYS + bay
+}
+fn triforium(side: usize, bay: usize) -> usize {
+    23 + side * BAYS + bay
+}
+
+impl Organ {
+    pub fn clear(&mut self) {
+        self.envs = [Env::default(); NUM_ALCOVES];
+    }
+
+    fn play(&mut self, s: Stroke, tau_beats: f32, gain: f32, list: impl IntoIterator<Item = usize>) {
+        for i in list {
+            self.envs[i].hit(s.at, s.strength * gain, s.attack, tau_beats * s.period);
+        }
+    }
+
+    pub fn kick(&mut self, s: Stroke) {
+        let n = self.kicks as usize;
+        self.kicks = self.kicks.wrapping_add(1);
+        let list: Vec<usize> = match self.pattern % PATTERNS {
+            // A chase from the west door to the altar.
+            0 => {
+                let k = n % (BAYS + 2);
+                if k < BAYS {
+                    vec![nave(0, k), nave(1, k)]
+                } else {
+                    let c = k - BAYS;
+                    vec![12 + c, 14 + c]
+                }
+            }
+            // Call (left) ...
+            1 => (0..BAYS).map(|k| nave(0, k)).chain([12, 13, 21]).collect(),
+            // Even bays.
+            2 => (0..BAYS)
+                .step_by(2)
+                .flat_map(|k| [nave(0, k), nave(1, k)])
+                .chain([16, 18, 20])
+                .collect(),
+            // From both ends towards the crossing.
+            _ => match n % 4 {
+                0 => vec![nave(0, 0), nave(1, 0), 16, 20],
+                1 => vec![nave(0, 2), nave(1, 2), 17, 19],
+                2 => vec![nave(0, 4), nave(1, 4), 13, 15],
+                _ => vec![nave(0, 5), nave(1, 5), 21, 22],
+            },
+        };
+        self.play(s, KICK_TAU_BEATS, 1.2, list);
+    }
+
+    pub fn snare(&mut self, s: Stroke) {
+        let n = self.snares as usize;
+        self.snares = self.snares.wrapping_add(1);
+        let list: Vec<usize> = match self.pattern % PATTERNS {
+            0 => (16..23).collect(),
+            // ... and response (right).
+            1 => (0..BAYS).map(|k| nave(1, k)).chain([14, 15, 22]).collect(),
+            2 => (1..BAYS)
+                .step_by(2)
+                .flat_map(|k| [nave(0, k), nave(1, k)])
+                .chain([17, 19, 21, 22])
+                .collect(),
+            _ => {
+                let side = n % 2;
+                (16..21)
+                    .chain([21 + side, triforium(side, 0), triforium(side, BAYS - 1)])
+                    .collect()
+            }
+        };
+        self.play(s, SNARE_TAU_BEATS, 1.15, list);
+    }
+
+    /// Runs along the triforium.
+    pub fn hat(&mut self, s: Stroke) {
+        let n = self.hats as usize;
+        self.hats = self.hats.wrapping_add(1);
+        let k = n % BAYS;
+        let list = match self.pattern % PATTERNS {
+            0 => vec![triforium(0, k), triforium(1, k)],
+            1 => vec![triforium(n / BAYS % 2, k)],
+            2 => vec![triforium(n % 2, k), triforium(1 - n % 2, BAYS - 1 - k)],
+            _ => {
+                let k = n % 3;
+                [0, 1]
+                    .iter()
+                    .flat_map(|&side| [triforium(side, k), triforium(side, BAYS - 1 - k)])
+                    .collect()
+            }
+        };
+        self.play(s, HAT_TAU_BEATS, 0.95, list);
+    }
+
+    /// A note of the melody: one niche of the apse or a transept.
+    pub fn note(&mut self, s: Stroke) {
+        let i = 16 + (hash(self.notes, 5) * 7.0) as usize;
+        self.notes = self.notes.wrapping_add(1);
+        self.play(s, SNARE_TAU_BEATS, 0.8, [i.min(22)]);
+    }
+
+    pub fn downbeat(&mut self, s: Stroke) {
+        self.play(s, 1.2, 1.0, [ALTAR]);
+    }
+
+    /// Everything at once (drops, stones landing).
+    pub fn all(&mut self, s: Stroke) {
+        self.play(s, 1.6, 1.4, 0..NUM_ALCOVES);
+    }
+
+    pub fn hit_level(&self, i: usize, t: f64) -> f32 {
+        self.envs[i].value(t)
+    }
+}
+
+/// Which theme colour alcove `i` takes.
+pub fn role(i: usize, kind: AlcoveKind, pattern: u32, rainbow: bool) -> usize {
+    if rainbow && !matches!(kind, AlcoveKind::Altar) {
+        return (i % BAYS + i / BAYS) % 3;
+    }
+    match kind {
+        AlcoveKind::Chapel => usize::from(pattern % PATTERNS == 1 && i >= BAYS),
+        AlcoveKind::Triforium => 1,
+        AlcoveKind::Choir | AlcoveKind::Apse => 2,
+        AlcoveKind::Transept => 1,
+        AlcoveKind::Altar => 3,
+    }
+}

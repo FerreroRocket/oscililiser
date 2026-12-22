@@ -1,0 +1,762 @@
+//! `MusicState` + events → [`CathedralState`]: the show.
+//!
+//! - `ear`: cleans the input, keeps the beat grid and releases events at their time.
+//! - `looks`: which look, skin, theme and world.
+//! - `lamps`: the key lights and the alcoves.
+//! - `veins`: pulses in the stone.
+//! - `breakup`: the building coming apart and returning.
+//! - `tune`: every tunable number.
+
+mod anim;
+mod breakup;
+mod ear;
+mod lamps;
+mod looks;
+mod theme;
+mod tune;
+mod veins;
+
+use crate::plan::{self, Alcove};
+use anim::{Ease, Env, Tween, approach, clean, mix, scale, wave};
+use breakup::Breakup;
+use ear::Ear;
+use lamps::{Keys, Organ, Stroke};
+use looks::{Look, Looks, Outside, calm};
+use osc_core::cathedral::{
+    AlcoveLight, CathedralCamera, CathedralState, NUM_ALCOVES, Rgb, World, Zone,
+};
+use osc_core::color::Color;
+use osc_core::config::{CathedralConfig, FlashConfig};
+use osc_core::{Config, Event, EventKind, MusicState, Section, VoiceFrame};
+use osc_director::{FlashLimiter, FlashRequest};
+use tune::*;
+use veins::{ALL_ZONES, Launch, Veins, zones};
+
+/// One frame's input.
+pub struct Input<'a> {
+    /// Frame time (stream seconds). Never goes backwards while playing live.
+    pub time: f64,
+    /// Seconds since the last frame, 0..0.25.
+    pub dt: f32,
+    /// The latest analysis.
+    pub state: &'a MusicState,
+    /// Events that arrived since the last frame. In sync-out mode they arrive early: act at `Event::time`.
+    pub events: &'a [Event],
+    /// The latest voices (`valid` may be false: fall back to bands and onsets).
+    pub voices: &'a VoiceFrame,
+    /// Eye position (epicentres and formations avoid it).
+    pub eye: [f32; 3],
+}
+
+/// What the user can force with keys. `None` = the music decides.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Controls {
+    /// Runtime strobe switch (ANDed with `flash.strobe_enabled`).
+    pub strobe_enabled: bool,
+    /// Hold this world.
+    pub world: Option<World>,
+    /// Hold the building whole (true) or broken open (false).
+    pub whole: Option<bool>,
+    /// Hold the neon skeleton on or off.
+    pub skeleton: Option<bool>,
+}
+
+impl Default for Controls {
+    fn default() -> Self {
+        Controls {
+            strobe_enabled: true,
+            world: None,
+            whole: None,
+            skeleton: None,
+        }
+    }
+}
+
+/// Short hit envelopes shared by several parts of the picture.
+#[derive(Default)]
+struct Hits {
+    kick: Env,
+    snare: Env,
+    lines: Env,
+    skin: Env,
+    shake: Env,
+}
+
+/// The show's brain. Pure and deterministic.
+pub struct Conductor {
+    cfg: CathedralConfig,
+    flash: FlashConfig,
+    custom: [Option<Rgb>; NUM_ALCOVES],
+    plan: [Alcove; NUM_ALCOVES],
+    controls: Controls,
+    limiter: FlashLimiter,
+    ear: Ear,
+    looks: Looks,
+    keys: Keys,
+    organ: Organ,
+    veins: Veins,
+    breakup: Breakup,
+    outside: Outside,
+    hits: Hits,
+    skeleton: Tween,
+    /// Alcove colours, smoothed.
+    tints: [Rgb; NUM_ALCOVES],
+    bar: u32,
+    section: Section,
+    /// Bars since the current build-up or drop began.
+    section_bar: u32,
+    key_bar: u32,
+    /// 0..1: how silent it is.
+    hush: f32,
+    build: f32,
+    dark: f32,
+    open: f32,
+    last_kick_pulse: f64,
+    last_drop: f64,
+    theme_set: bool,
+    state: CathedralState,
+}
+
+impl Conductor {
+    /// A new show.
+    pub fn new(config: &Config) -> Conductor {
+        let mut c = Conductor {
+            cfg: CathedralConfig::default(),
+            flash: config.flash.clone(),
+            custom: [None; NUM_ALCOVES],
+            plan: plan::alcoves(),
+            controls: Controls::default(),
+            limiter: FlashLimiter::new(&config.flash, FLASH_DECAY_S),
+            ear: Ear::default(),
+            looks: Looks::default(),
+            keys: Keys::default(),
+            organ: Organ::default(),
+            veins: Veins::default(),
+            breakup: Breakup::default(),
+            outside: Outside::default(),
+            hits: Hits::default(),
+            skeleton: Tween::at(0.0),
+            tints: [[0.0; 3]; NUM_ALCOVES],
+            bar: 0,
+            section: Section::Intro,
+            section_bar: 0,
+            key_bar: 0,
+            hush: 1.0,
+            build: 0.0,
+            dark: 0.0,
+            open: 0.0,
+            last_kick_pulse: f64::NEG_INFINITY,
+            last_drop: f64::NEG_INFINITY,
+            theme_set: false,
+            state: CathedralState::default(),
+        };
+        c.set_config(config);
+        c
+    }
+
+    /// Apply changed settings without restarting the show.
+    pub fn set_config(&mut self, config: &Config) {
+        let k = &config.cathedral;
+        let fix = |x: f32, lo: f32, hi: f32, or: f32| {
+            if x.is_finite() { x.clamp(lo, hi) } else { or }
+        };
+        self.cfg = k.clone();
+        self.cfg.brightness = fix(k.brightness, 0.2, 1.5, 1.0);
+        self.cfg.pulse = fix(k.pulse, 0.0, 1.5, 1.0);
+        self.cfg.destruction = fix(k.destruction, 0.0, 1.5, 1.0);
+        self.cfg.skeleton = fix(k.skeleton, 0.0, 1.5, 1.0);
+        self.cfg.majesty = fix(k.majesty, 0.0, 1.5, 1.0);
+        self.cfg.shake = fix(k.shake, 0.0, 1.5, 0.0);
+        self.custom = std::array::from_fn(|i| {
+            let hex = k.alcove_colors.get(i)?;
+            if hex.is_empty() {
+                return None;
+            }
+            Color::Hex(hex.clone()).to_linear().ok()
+        });
+        self.flash = config.flash.clone();
+        self.limiter.set_config(&config.flash, FLASH_DECAY_S);
+        self.theme_set = false;
+    }
+
+    /// Current overrides.
+    pub fn controls(&self) -> Controls {
+        self.controls
+    }
+
+    /// Change the overrides.
+    pub fn set_controls(&mut self, controls: Controls) {
+        self.controls = controls;
+    }
+
+    fn strobes_on(&self) -> bool {
+        self.flash.strobe_enabled && self.controls.strobe_enabled
+    }
+
+    fn attack(&self) -> f32 {
+        if self.strobes_on() {
+            ATTACK_S
+        } else {
+            SOFT_ATTACK_S
+        }
+    }
+
+    fn max_rise(&self) -> f32 {
+        let f = &self.flash;
+        if !self.strobes_on() {
+            return 0.15;
+        }
+        if !f.limit_brightness && !f.limit_rate {
+            return 100.0;
+        }
+        clean(0.1 * f.max_per_second, 0.05, 0.3)
+    }
+
+    fn stroke(&self, at: f64, strength: f32) -> Stroke {
+        Stroke {
+            at,
+            strength,
+            attack: self.attack(),
+            period: self.ear.period,
+        }
+    }
+
+    fn flash(&mut self, at: f64, level: f32) {
+        self.limiter.request(FlashRequest { at, level });
+    }
+
+    /// Weight of a look in the picture, by the order of `looks::LOOKS`.
+    fn blend(&self, per_look: [f32; 5]) -> f32 {
+        self.looks
+            .weights
+            .iter()
+            .zip(per_look)
+            .map(|(w, x)| w * x)
+            .sum()
+    }
+
+    /// A front of light up from the pier feet, in the crown on the next beat.
+    fn kick_pulse(&mut self, at: f64, strength: f32) {
+        if at - self.last_kick_pulse < PULSE_GAP_S {
+            return;
+        }
+        self.last_kick_pulse = at;
+        let period = f64::from(self.ear.period);
+        let pos = self.ear.beat_pos - (self.ear.t - at) / period;
+        let mut rest = if self.ear.locked {
+            1.0 - pos.rem_euclid(1.0)
+        } else {
+            1.0
+        };
+        if rest < 0.6 {
+            rest += 1.0;
+        }
+        let colors = self.looks.colors(at);
+        let level = strength * self.blend([0.25, 0.45, 1.25, 0.4, 0.6]);
+        let mut p = Launch::up(at, (rest * period) as f32, level, colors[0]);
+        if self.looks.look != Look::Veins {
+            p.zones = zones(&[Zone::Piers, Zone::NaveVault, Zone::Crossing, Zone::Apse]);
+        }
+        self.veins.launch(p);
+    }
+
+    /// Snares run down from the keystones, or along the nave.
+    fn snare_pulse(&mut self, at: f64, strength: f32) {
+        let colors = self.looks.colors(at);
+        let level = strength * self.blend([0.15, 0.3, 1.2, 0.25, 0.5]);
+        let mut p = Launch::up(at, self.ear.period, level, colors[1]);
+        p.down = true;
+        p.width = 5.0;
+        if self.bar % 4 >= 2 {
+            p.lag = 0.45;
+            p.origin_z = if self.bar % 8 >= 4 { 0.0 } else { plan::ALTAR_Z };
+        }
+        self.veins.launch(p);
+    }
+
+    /// Thin, quick pulses for the melody.
+    fn melody(&mut self, at: f64, strength: f32) {
+        let colors = self.looks.colors(at);
+        let level = strength * self.blend([0.3, 0.3, 1.0, 0.45, 0.4]);
+        let arrive = plan::FLOW_CROWN / MELODY_SPEED;
+        let mut p = Launch::up(at, arrive, level, colors[3]);
+        p.width = 1.4;
+        let side = (at / f64::from(self.ear.period)) as i64 % 2 == 0;
+        p.zones = zones(if side {
+            &[Zone::NaveWallL, Zone::AisleL, Zone::NaveVault, Zone::Apse]
+        } else {
+            &[Zone::NaveWallR, Zone::AisleR, Zone::Crossing, Zone::Altar]
+        });
+        self.veins.launch(p);
+        let note = self.stroke(at, strength * 0.7);
+        self.organ.note(note);
+    }
+
+    fn kick(&mut self, at: f64, strength: f32) {
+        let attack = self.attack();
+        let period = self.ear.period;
+        self.hits.kick.hit(at, strength, attack, 0.3 * period);
+        self.hits.lines.hit(at, strength, attack, 0.5 * period);
+        self.hits.skin.hit(at, strength, attack, 0.35 * period);
+        let s = self.stroke(at, strength);
+        self.organ.kick(s);
+        self.kick_pulse(at, strength);
+        self.breakup.kick(at, strength, period);
+        let heavy = self.section == Section::Drop && strength > 0.75;
+        if heavy {
+            self.hits.shake.hit(at, 0.45 * strength, 0.012, 0.16);
+        }
+    }
+
+    fn snare(&mut self, at: f64, strength: f32) {
+        let attack = self.attack();
+        let period = self.ear.period;
+        self.hits.snare.hit(at, strength, attack, 0.3 * period);
+        self.hits.lines.hit(at, 0.7 * strength, attack, 0.4 * period);
+        self.hits.skin.hit(at, strength, attack, 0.35 * period);
+        self.outside.strike();
+        let s = self.stroke(at, strength);
+        self.organ.snare(s);
+        self.snare_pulse(at, strength);
+        // Now and then the light jumps on a snare.
+        let busy = self.section == Section::Drop && self.looks.look != Look::Majesty;
+        if busy && self.bar % 4 == 3 && self.ear.bar_phase() > 0.6 {
+            self.keys.cut(at, KEY_CUT_S);
+        }
+    }
+
+    fn hat(&mut self, at: f64, strength: f32) {
+        let s = self.stroke(at, strength);
+        self.organ.hat(s);
+    }
+
+    fn drop(&mut self, at: f64, strength: f32, eye: [f32; 3]) {
+        self.ear.align_downbeat(at);
+        self.ear.beats.clear();
+        self.bar += 1;
+        self.section = Section::Drop;
+        self.ear.section = Section::Drop;
+        self.section_bar = self.bar;
+        self.build = 0.0;
+        self.dark = 0.0;
+        self.looks.choose(&self.ear, &self.cfg, self.bar);
+        if matches!(self.looks.look, Look::Majesty) {
+            self.looks.look = Look::Alcoves;
+        }
+        let bar_s = self.ear.beats_s(1.0);
+        self.looks.choose_theme(&self.ear, &self.cfg, bar_s);
+        self.keys.cut(at, KEY_CUT_S);
+        self.key_bar = self.bar;
+        let amount = strength * self.cfg.destruction;
+        let free = self.controls.whole != Some(true);
+        if amount > 0.0 && free && self.breakup.since_burst(at) > REBURST_GAP_S {
+            let neon = self.cfg.skeleton;
+            self.breakup
+                .burst(at, &self.ear, eye, amount.min(1.0), neon, self.bar);
+        }
+        self.flash(at, FLASH_DROP);
+        self.impact(at, 1.0);
+        self.last_drop = at;
+    }
+
+    /// Everything answers at once: alcoves, veins, shake.
+    fn impact(&mut self, at: f64, strength: f32) {
+        let s = self.stroke(at, strength);
+        self.organ.all(s);
+        let colors = self.looks.colors(at);
+        let mut up = Launch::up(at, self.ear.period, 1.3 * strength, colors[3]);
+        up.width = 10.0;
+        up.zones = ALL_ZONES;
+        self.veins.launch(up);
+        let mut along = up;
+        along.color = colors[0];
+        along.lag = 0.6;
+        along.origin_z = self.breakup.epicentre[2];
+        self.veins.launch(along);
+        let attack = self.attack();
+        self.hits.shake.hit(at, strength, 0.012, 0.3);
+        self.hits.lines.hit(at, strength, attack, 2.0 * self.ear.period);
+        self.hits.kick.hit(at, strength, attack, self.ear.period);
+    }
+
+    fn downbeat(&mut self, at: f64) {
+        self.bar += 1;
+        let changed = if self.ear.silent {
+            false
+        } else {
+            self.looks.downbeat(&self.ear, &self.cfg, self.bar)
+        };
+        if changed {
+            self.organ.pattern = self.organ.pattern.wrapping_add(1);
+        }
+        if !self.ear.silent {
+            let s = self.stroke(at, 0.8);
+            self.organ.downbeat(s);
+        }
+        // Key lights: slow travel in Majesty, cuts otherwise.
+        let busy = !calm(&self.ear);
+        if self.looks.look == Look::Majesty || !busy {
+            if f64::from(self.bar - self.key_bar) >= KEY_TRAVEL_BARS {
+                self.key_bar = self.bar;
+                let dur = self.ear.beats_s(BAR * KEY_TRAVEL_BARS);
+                self.keys.travel(at, dur);
+            }
+        } else {
+            let every = if self.ear.energy > 0.6 || self.build > 0.6 {
+                KEY_BARS_BUSY
+            } else {
+                KEY_BARS_CALM
+            };
+            if changed || self.bar - self.key_bar >= every {
+                self.key_bar = self.bar;
+                self.keys.cut(at, KEY_CUT_S);
+            }
+        }
+        let held = self.controls.whole == Some(false);
+        self.breakup
+            .downbeat(&self.ear, self.bar, calm(&self.ear), self.cfg.skeleton, held);
+        // A few more flashes as the drop rides.
+        let ride = self.bar.saturating_sub(self.section_bar);
+        if self.section == Section::Drop && (1..4).contains(&ride) && !self.ear.silent {
+            self.flash(at, FLASH_BAR);
+        }
+    }
+
+    fn new_section(&mut self) {
+        let was = self.section;
+        self.section = self.ear.section;
+        self.section_bar = self.bar;
+        // The drop event has already done all this for a drop.
+        if self.section == Section::Drop && self.ear.t - self.last_drop < 2.0 {
+            return;
+        }
+        self.looks.choose(&self.ear, &self.cfg, self.bar);
+        if self.section == Section::Breakdown && self.cfg.majesty > 0.0 {
+            self.looks.look = Look::Majesty;
+        }
+        self.organ.pattern = self.organ.pattern.wrapping_add(1);
+        let dur = self.ear.beats_s(if was == self.section { 1.0 } else { 6.0 });
+        self.looks.choose_theme(&self.ear, &self.cfg, dur);
+        if calm(&self.ear) {
+            self.breakup.end(&self.ear, false);
+            let dur = self.ear.beats_s(BAR * 4.0);
+            self.keys.travel(self.ear.t, dur);
+        } else {
+            self.keys.cut(self.ear.t, KEY_CUT_S * 3.0);
+        }
+        self.key_bar = self.bar;
+    }
+
+    fn event(&mut self, e: Event, eye: [f32; 3]) {
+        let (at, s) = (e.time, e.strength);
+        match e.kind {
+            EventKind::Kick => self.kick(at, 0.5 + 0.5 * s),
+            EventKind::Snare => self.snare(at, 0.45 + 0.55 * s),
+            EventKind::Hat => self.hat(at, 0.4 + 0.6 * s),
+            EventKind::PatternHit { stream: 0 } => self.kick(at, 0.35 + 0.4 * s),
+            EventKind::PatternHit { stream: 1 } => self.snare(at, 0.3 + 0.4 * s),
+            EventKind::PatternHit { stream: 2 } => self.hat(at, 0.3 + 0.4 * s),
+            EventKind::Onset
+            | EventKind::Motif { .. }
+            | EventKind::Shape { .. }
+            | EventKind::PatternHit { .. } => {
+                if !self.ear.voices_valid {
+                    self.melody(at, 0.4 + 0.5 * s);
+                }
+            }
+            EventKind::Crash => self.hits.shake.hit(at, 0.5 * s, 0.012, 0.25),
+            EventKind::DropStart => self.drop(at, 0.75 + 0.25 * s, eye),
+            EventKind::SubReturn => {
+                // A smaller drop, unless the real one is here or coming.
+                if s > 0.7 && at - self.last_drop > REBURST_GAP_S && !self.ear.drop_within(0.5) {
+                    let amount = 0.6 * s * self.cfg.destruction;
+                    if amount > 0.0
+                        && !self.breakup.is_open()
+                        && self.controls.whole != Some(true)
+                        && self.ear.energy > 0.45
+                    {
+                        let neon = self.cfg.skeleton;
+                        self.breakup
+                            .burst(at, &self.ear, eye, amount.min(1.0), neon, self.bar);
+                    }
+                    self.flash(at, FLASH_IMPACT);
+                    self.impact(at, s);
+                }
+            }
+            EventKind::Resume => {
+                self.looks.choose(&self.ear, &self.cfg, self.bar);
+                self.section_bar = self.bar;
+            }
+            _ => {}
+        }
+    }
+
+    /// Advance one frame. The returned `camera` holds only the show's *offsets* (shake in `pos`, `yaw`,
+    /// `pitch`, `roll`, and a `fov_deg` offset): the app adds the walker's eye with [`crate::Walker::camera`].
+    pub fn update(&mut self, input: &Input) -> CathedralState {
+        self.ear.hear(input);
+        let (t, dt) = (self.ear.t, self.ear.dt);
+        if let Some((then, now)) = self.ear.seek {
+            self.keys.rebase(then, now);
+            self.breakup.rebase(then, now);
+            self.looks.rebase(then, now);
+            self.skeleton.rebase(then, now);
+            self.organ.clear();
+            self.veins.clear();
+            self.hits = Hits::default();
+            self.last_kick_pulse = f64::NEG_INFINITY;
+            self.last_drop = f64::NEG_INFINITY;
+        }
+        if !self.theme_set {
+            self.theme_set = true;
+            self.looks.choose_theme(&self.ear, &self.cfg, 0.8);
+        }
+        approach(
+            &mut self.hush,
+            f32::from(u8::from(self.ear.silent)),
+            0.5,
+            dt,
+        );
+
+        if self.ear.section != self.section && !self.ear.silent {
+            self.new_section();
+        }
+        let beats = std::mem::take(&mut self.ear.beats);
+        for b in &beats {
+            if b.in_bar == 0 {
+                self.downbeat(b.at);
+            }
+        }
+        self.ear.beats = beats;
+        for i in 0..self.ear.due.len() {
+            let e = self.ear.due[i];
+            self.event(e, input.eye);
+        }
+        if self.ear.melody_hit > 0.0 {
+            self.melody(t, self.ear.melody_hit);
+        }
+        if self.ear.bass_hit > 0.0 && self.looks.look == Look::Majesty {
+            let color = self.looks.colors(t)[0];
+            let mut p = Launch::up(t, 2.0 * self.ear.period, 0.55 * self.ear.bass_hit, color);
+            p.width = 12.0;
+            self.veins.launch(p);
+        }
+
+        match self.controls.whole {
+            Some(true) => self.breakup.force_whole(t),
+            Some(false) if !self.breakup.is_open() => {
+                let amount = self.cfg.destruction.min(1.0);
+                if amount > 0.0 {
+                    self.breakup
+                        .burst(t, &self.ear, input.eye, amount, 0.0, self.bar);
+                }
+            }
+            _ => {}
+        }
+        if self.ear.silent {
+            self.breakup.end(&self.ear, false);
+        }
+
+        // ------------------------------------------------------------ build-up
+        let building = self.section == Section::BuildUp && !self.ear.silent;
+        let rise = if building { self.ear.tension } else { 0.0 };
+        approach(&mut self.build, rise, 0.5, dt);
+        // Darkness on the last beat before the drop.
+        let ride = self.bar.saturating_sub(self.section_bar);
+        let beat_of_bar = self.ear.bar_phase() * 4.0;
+        let blackout = self.ear.drop_within(f64::from(self.ear.period))
+            || (building && ride % 8 == 7 && beat_of_bar >= 3.0 && self.ear.tension > 0.6);
+        approach(
+            &mut self.dark,
+            f32::from(u8::from(blackout)),
+            0.06,
+            dt,
+        );
+        // Every fourth bar of a build ends with the stones snapping home.
+        let snap = blackout || (building && ride % 4 == 3 && beat_of_bar >= 3.0);
+        let float = if snap { 0.0 } else { self.build };
+        self.breakup
+            .update(&self.ear, self.bar, float, self.cfg.destruction, input.eye);
+        if self.breakup.landed {
+            self.impact(t, 0.8);
+        }
+        approach(
+            &mut self.open,
+            f32::from(u8::from(self.breakup.is_open())),
+            0.5,
+            dt,
+        );
+
+        // ------------------------------------------------------------ looks and skeleton
+        let look = if self.ear.silent {
+            Look::Majesty
+        } else {
+            self.looks.look
+        };
+        self.looks.update(&self.ear, look);
+        let tron = look == Look::Skeleton && self.cfg.skeleton > 0.0 && !self.breakup.is_open();
+        let want = match self.controls.skeleton {
+            Some(on) => f32::from(u8::from(on)),
+            None => f32::from(u8::from(tron || self.breakup.neon())),
+        };
+        if want != self.skeleton.to {
+            let dur = if self.controls.skeleton.is_some() {
+                0.6
+            } else if self.breakup.neon() {
+                0.25
+            } else if want > 0.0 {
+                self.ear.beats_s(BAR * (1.0 + f64::from(self.looks.n % 3)))
+            } else if self.ear.silent {
+                1.5
+            } else {
+                self.ear.beats_s(BAR)
+            };
+            // A burst starts at once; a dissolve eases.
+            let ease = if self.breakup.neon() {
+                Ease::Out
+            } else {
+                Ease::Smooth
+            };
+            self.skeleton.go(want, t, dur, ease);
+        }
+
+        self.compose()
+    }
+
+    fn compose(&mut self) -> CathedralState {
+        let (t, dt) = (self.ear.t, self.ear.dt);
+        let colors = self.looks.colors(t);
+        let skeleton = self.skeleton.value(t).clamp(0.0, 1.0);
+        let broken = self.breakup.state(t);
+        let reveal = broken
+            .zones
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != Zone::Floor as usize)
+            .map(|(_, z)| z.out.max(z.fall))
+            .fold(0.0, f32::max);
+        self.outside.update(
+            &self.ear,
+            &self.cfg.worlds,
+            self.controls.world,
+            (reveal * 1.4).min(1.0),
+            skeleton,
+        );
+
+        let kick = self.hits.kick.value(t);
+        let snare = self.hits.snare.value(t);
+        let (hush, build, open, pulse) = (self.hush, self.build, self.open, self.cfg.pulse);
+        let loud = 1.0 - hush;
+        let breath = wave((t % 1000.0) as f32 * 0.11);
+        let white = [1.0; 3];
+
+        // ------------------------------------------------------------ keys
+        let warm = mix([1.0, 0.82, 0.62], colors[0], 0.3);
+        let tint = mix(warm, mix(colors[1], colors[0], 0.5), 1.0 - self.looks.weights[0]);
+        let tint = mix(tint, warm, 0.45 * open);
+        let level = self.blend([1.0, 0.4, 0.3, 0.45, 0.2]) * (1.0 - open) + 0.85 * open;
+        let level = level * (1.0 + 0.12 * kick * pulse) * (1.0 - 0.55 * hush);
+        let keys = self.keys.state(t, tint, level, build);
+
+        // ------------------------------------------------------------ alcoves
+        let gain = self.blend([0.25, 1.15, 0.45, 0.45, 0.55]) * pulse;
+        let rainbow = self.looks.rainbow();
+        let slow = (t % 1000.0) as f32;
+        let mut alcoves = [AlcoveLight::default(); NUM_ALCOVES];
+        for (i, out) in alcoves.iter_mut().enumerate() {
+            let a = &self.plan[i];
+            let role = lamps::role(i, a.kind, self.organ.pattern, rainbow);
+            let want = self.custom[i].unwrap_or_else(|| {
+                let c = colors[role];
+                let peak = c[0].max(c[1]).max(c[2]).max(1e-3);
+                scale(c, 1.0 / peak)
+            });
+            for (now, to) in self.tints[i].iter_mut().zip(want) {
+                approach(now, to, 0.15, dt);
+            }
+            // Slow waves from the west door to the altar.
+            let swell = wave(slow * 0.09 - a.along * 0.9);
+            let majesty = 0.12 + 0.45 * swell * swell + 0.12 * self.ear.bass;
+            let rest = self.blend([majesty, 0.03, 0.04, 0.07, 0.04]);
+            let rest = rest + 0.12 * build * wave(slow * 2.0 - a.along);
+            let rest = rest * loud + hush * (0.06 + 0.16 * swell);
+            let level = rest + self.organ.hit_level(i, t) * gain;
+            *out = AlcoveLight {
+                color: self.tints[i],
+                level: (level * (1.0 - 0.85 * self.dark)).clamp(0.0, 1.5),
+            };
+        }
+
+        // ------------------------------------------------------------ veins
+        let glow = self.blend([0.12, 0.08, 0.3, 0.1, 0.15]) * (0.35 + 0.9 * self.ear.bass) * pulse;
+        let veins = (glow * loud + hush * (0.05 + 0.05 * breath)) * (1.0 - 0.8 * self.dark);
+        let pulses = self.veins.state(t, !self.strobes_on(), pulse);
+
+        // ------------------------------------------------------------ air
+        let ambient_level = self.blend([0.026, 0.006, 0.006, 0.01, 0.006]) * loud + 0.016 * hush;
+        let ambient = scale(mix(colors[2], white, 0.25), ambient_level * (1.0 + open));
+        let windows = self.blend([0.75, 0.22, 0.18, 0.4, 0.3]) * loud
+            + hush * (0.35 + 0.15 * breath)
+            + 0.22 * snare * pulse;
+        let haze = self.blend([0.5, 0.35, 0.25, 0.3, 0.55]) + 0.12 * open;
+
+        // ------------------------------------------------------------ lines
+        let hit = self.hits.lines.value(t);
+        let mut lines = skeleton * (0.6 + 0.6 * hit * pulse);
+        lines += build * (0.12 + 0.3 * wave((self.ear.beat_pos * 2.0 % 64.0) as f32));
+        lines += 0.15 * open * hit;
+        let lines = (lines * (1.0 - 0.7 * self.dark)).clamp(0.0, 1.5);
+
+        let drop = f32::from(u8::from(self.section == Section::Drop));
+        let exposure = self.cfg.brightness
+            * (0.95 + 0.1 * drop * loud)
+            * (1.0 - 0.3 * hush)
+            * (1.0 - 0.6 * self.dark);
+        approach(&mut self.state.exposure, exposure.clamp(0.05, 1.6), 0.08, dt);
+
+        // ------------------------------------------------------------ flash and shake
+        let strobe_color = mix(white, colors[3], 0.4);
+        let luma = 0.2126 * strobe_color[0] + 0.7152 * strobe_color[1] + 0.0722 * strobe_color[2];
+        let strobe = self
+            .limiter
+            .step(t, dt, self.controls.strobe_enabled, 1.0, luma);
+        let shake = (self.hits.shake.value(t) * self.cfg.shake).clamp(0.0, 1.0);
+        let w = (t % 100.0) as f32;
+        let camera = CathedralCamera {
+            pos: [
+                shake * SHAKE_M * (w * 71.0).sin(),
+                shake * SHAKE_M * (w * 89.0 + 1.0).sin(),
+                0.0,
+            ],
+            yaw: 0.0,
+            pitch: shake * SHAKE_ROLL * 0.6 * (w * 97.0).sin(),
+            roll: shake * SHAKE_ROLL * (w * 53.0).sin(),
+            fov_deg: (shake * SHAKE_FOV).min(4.0),
+        };
+
+        self.state = CathedralState {
+            time: t as f32,
+            beat_phase: self.ear.beat_pos.rem_euclid(1.0) as f32,
+            bar_phase: self.ear.bar_phase(),
+            camera,
+            colors,
+            ambient,
+            keys,
+            alcoves,
+            windows: windows.clamp(0.0, 1.5),
+            veins: veins.clamp(0.0, 1.0),
+            pulses,
+            skin: self.looks.skin(self.hits.skin.value(t).clamp(0.0, 1.0)),
+            skeleton,
+            lines,
+            broken,
+            world: self.outside.state(kick, snare),
+            haze: haze.clamp(0.0, 1.0),
+            exposure: self.state.exposure,
+            strobe,
+            strobe_color,
+            max_rise: self.max_rise(),
+        };
+        self.state
+    }
+}

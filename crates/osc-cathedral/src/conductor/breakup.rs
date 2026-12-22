@@ -1,0 +1,387 @@
+//! The building coming apart and finding its way home, one [`Tween`] per zone and movement.
+
+use super::anim::{Ease, Env, Tween, approach, hash, pick};
+use super::ear::Ear;
+use super::tune::*;
+use crate::plan::{APSE_Z, TRANSEPT_END};
+use osc_core::cathedral::{Break, Formation, NUM_ZONES, Zone, ZoneBreak};
+
+const OUT: usize = 0;
+const FALL: usize = 1;
+const FLOAT: usize = 2;
+const GATHER: usize = 3;
+
+/// Ways of bursting. The last one leaves the stones and shows the neon skeleton.
+pub const EXPLODE: u32 = 0;
+pub const WALLS_FALL: u32 = 1;
+pub const VAULT_FIRST: u32 = 2;
+pub const NEON: u32 = 3;
+
+// Zone order: nave vault, walls L R, aisles L R, piers, crossing, apse, altar, west, floor, furniture.
+type Amounts = [f32; NUM_ZONES];
+const EXPLODE_OUT: Amounts = [0.9, 0.85, 0.85, 0.75, 0.75, 0.3, 0.7, 0.55, 0.12, 0.8, 0.08, 0.9];
+const EXPLODE_FLOAT: Amounts = [0.4, 0.5, 0.5, 0.5, 0.5, 0.35, 0.5, 0.4, 0.2, 0.4, 0.3, 0.6];
+const WALLS_OUT: Amounts = [0.55, 0.4, 0.4, 0.4, 0.4, 0.0, 0.2, 0.2, 0.0, 0.4, 0.0, 0.2];
+const WALLS_FALLS: Amounts = [0.0, 0.8, 0.8, 0.9, 0.9, 0.0, 0.25, 0.35, 0.0, 0.85, 0.0, 0.4];
+const WALLS_FLOAT: Amounts = [0.3, 0.25, 0.25, 0.2, 0.2, 0.1, 0.25, 0.15, 0.05, 0.2, 0.0, 0.5];
+const VAULT_OUT: Amounts = [0.9, 0.75, 0.75, 0.65, 0.65, 0.15, 0.6, 0.5, 0.1, 0.65, 0.05, 0.7];
+/// Beats after the burst at which each zone goes, when the vault goes first.
+const VAULT_DELAY: Amounts = [0.0, 4.0, 6.0, 8.0, 10.0, 12.0, 4.0, 12.0, 14.0, 8.0, 0.0, 2.0];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Phase {
+    Closed,
+    Open,
+    /// Stones flying home, to land at `land`; `again` = burst once more a bar later.
+    Returning { land: f64, again: bool },
+    /// Whole for a bar between two bursts.
+    Held { until: f64 },
+}
+
+#[derive(Debug, Clone)]
+pub struct Breakup {
+    zones: [[Tween; 4]; NUM_ZONES],
+    phase: Phase,
+    pub variant: u32,
+    amount: f32,
+    since_bar: u32,
+    planned: u32,
+    /// Last bar in which the church stood whole.
+    pub home_bar: u32,
+    burst_at: f64,
+    shock_from: f64,
+    pub epicentre: [f32; 3],
+    formation: Formation,
+    turn: f32,
+    drift: f32,
+    jolt: Env,
+    build_float: f32,
+    crack: f32,
+    pub bursts: u32,
+    low_bars: u32,
+    /// Set for one frame when the stones land.
+    pub landed: bool,
+}
+
+impl Default for Breakup {
+    fn default() -> Self {
+        Breakup {
+            zones: [[Tween::at(0.0); 4]; NUM_ZONES],
+            phase: Phase::Closed,
+            variant: EXPLODE,
+            amount: 0.0,
+            since_bar: 0,
+            planned: OPEN_BARS.0,
+            home_bar: 0,
+            burst_at: f64::NEG_INFINITY,
+            shock_from: f64::NEG_INFINITY,
+            epicentre: [0.0, 6.0, -30.0],
+            formation: Formation::Rings,
+            turn: 0.0,
+            drift: 0.0,
+            jolt: Env::default(),
+            build_float: 0.0,
+            crack: 0.0,
+            bursts: 0,
+            low_bars: 0,
+            landed: false,
+        }
+    }
+}
+
+impl Breakup {
+    pub fn is_open(&self) -> bool {
+        self.phase != Phase::Closed
+    }
+
+    /// The neon-skeleton burst is showing.
+    pub fn neon(&self) -> bool {
+        self.phase == Phase::Open && self.variant == NEON
+    }
+
+    pub fn since_burst(&self, t: f64) -> f64 {
+        t - self.burst_at
+    }
+
+    fn whole(&self, t: f64) -> bool {
+        self.zones
+            .iter()
+            .all(|z| z.iter().all(|tw| tw.value(t) == 0.0))
+    }
+
+    /// Choose a way of bursting, never the same twice running.
+    fn next_variant(&self, neon: f32) -> u32 {
+        let mut w = [1.3, 1.0, 0.9, 0.45 * neon];
+        if self.bursts > 0 {
+            w[self.variant as usize] = 0.0;
+        } else {
+            return EXPLODE;
+        }
+        pick(&w, hash(self.bursts, 23)) as u32
+    }
+
+    /// The drop: burst at `at` with `amount` (strength × destruction, > 0).
+    pub fn burst(&mut self, at: f64, ear: &Ear, eye: [f32; 3], amount: f32, neon: f32, bar: u32) {
+        let fresh = !self.is_open();
+        self.variant = self.next_variant(neon);
+        self.bursts = self.bursts.wrapping_add(1);
+        self.amount = amount;
+        self.burst_at = at;
+        if fresh {
+            self.since_bar = bar;
+            self.planned = if hash(self.bursts, 29) < 0.5 {
+                OPEN_BARS.0
+            } else {
+                OPEN_BARS.1
+            };
+        }
+        self.phase = Phase::Open;
+        self.low_bars = 0;
+        self.jolt.hit(at, 1.0, 0.0, ear.beats_s(1.0) as f32);
+        // A shock front only from a whole church: stones already loose must not snap home.
+        let loose = self
+            .zones
+            .iter()
+            .any(|z| z.iter().any(|tw| tw.value(at) > 0.05));
+        if !loose {
+            self.shock_from = at;
+            let finite = |x: f32, or: f32| if x.is_finite() { x } else { or };
+            let x = finite(eye[0], 0.0).clamp(-TRANSEPT_END, TRANSEPT_END) * 0.3;
+            let z = (finite(eye[2], -10.0) - 16.0).clamp(APSE_Z, -14.0);
+            self.epicentre = [x, 6.0, z];
+        }
+        self.settle_to(at, ear, self.variant);
+    }
+
+    /// Set every zone moving to the shape of `variant`.
+    fn settle_to(&mut self, at: f64, ear: &Ear, variant: u32) {
+        let beat = f64::from(ear.period);
+        let a = self.amount.clamp(0.0, 1.0);
+        for i in 0..NUM_ZONES {
+            let (out, fall, float, delay) = match variant {
+                EXPLODE => (EXPLODE_OUT[i], 0.0, EXPLODE_FLOAT[i], 0.0),
+                WALLS_FALL => (WALLS_OUT[i], WALLS_FALLS[i], WALLS_FLOAT[i], 0.0),
+                VAULT_FIRST => (VAULT_OUT[i], 0.0, EXPLODE_FLOAT[i], VAULT_DELAY[i]),
+                _ => (0.0, 0.0, 0.3 * EXPLODE_FLOAT[i], 0.0),
+            };
+            let start = at + f64::from(delay) * beat;
+            let dur = match variant {
+                VAULT_FIRST => 2.0 * beat,
+                _ => 5.0 * beat,
+            }
+            .max(0.8);
+            let ease = if variant == WALLS_FALL {
+                Ease::Smooth
+            } else {
+                Ease::Out
+            };
+            let z = &mut self.zones[i];
+            z[OUT].go(out * a, start, dur, Ease::Out);
+            z[FALL].go(fall * a, start, dur * 1.5, ease);
+            z[FLOAT].go(float * a, start, dur.min(1.2), Ease::Out);
+            z[GATHER].go(0.0, start, dur, Ease::Smooth);
+        }
+    }
+
+    /// Everything flies home, landing at `land`.
+    fn call_home(&mut self, now: f64, land: f64, again: bool, ease: Ease) {
+        for z in &mut self.zones {
+            for tw in z {
+                tw.go(0.0, now, land - now, ease);
+            }
+        }
+        self.phase = Phase::Returning { land, again };
+    }
+
+    /// Start home on the next downbeat that leaves time to fly.
+    pub fn end(&mut self, ear: &Ear, again: bool) {
+        match self.phase {
+            Phase::Open => {
+                let land = ear.t + ear.to_downbeat(3.0);
+                self.call_home(ear.t, land, again, Ease::In);
+            }
+            Phase::Returning {
+                land,
+                again: true,
+            } if !again => {
+                self.phase = Phase::Returning { land, again: false };
+            }
+            Phase::Held { .. } if !again => self.phase = Phase::Closed,
+            _ => {}
+        }
+    }
+
+    /// The user wants it whole now.
+    pub fn force_whole(&mut self, t: f64) {
+        if self.is_open() {
+            let soon = match self.phase {
+                Phase::Returning { land, .. } => land <= t + OVERRIDE_HOME_S,
+                _ => false,
+            };
+            if !soon {
+                self.call_home(t, t + OVERRIDE_HOME_S, false, Ease::Smooth);
+            } else if let Phase::Returning { land, .. } = self.phase {
+                self.phase = Phase::Returning { land, again: false };
+            }
+        }
+        self.build_float = self.build_float.min(0.3);
+    }
+
+    /// Each downbeat while open: change what the loose stones do, and call them home in time.
+    pub fn downbeat(&mut self, ear: &Ear, bar: u32, calm: bool, neon: f32, held_open: bool) {
+        if self.phase != Phase::Open {
+            return;
+        }
+        self.low_bars = if calm { self.low_bars + 1 } else { 0 };
+        if held_open {
+            self.since_bar = bar;
+            self.home_bar = bar;
+            self.low_bars = 0;
+        }
+        let open = bar.saturating_sub(self.since_bar);
+        let away = bar.saturating_sub(self.home_bar);
+        if open + 2 >= self.planned && !held_open || self.low_bars >= 2 {
+            self.end(ear, false);
+        } else if away >= HOME_BARS && !held_open {
+            self.end(ear, true);
+        } else if open > 0 && open % OPEN_STEP_BARS == 0 {
+            let step = open / OPEN_STEP_BARS;
+            let r = hash(self.bursts.wrapping_mul(31).wrapping_add(step), 37);
+            if self.variant == NEON {
+                // The skeleton gives way to real stone in the air.
+                self.variant = EXPLODE;
+                self.settle_to(ear.t, ear, EXPLODE);
+            } else if away >= 8 && r < 0.3 && !held_open && open + 4 < self.planned {
+                self.end(ear, true);
+            } else if r < 0.65 && self.loose_gather(ear.t) == 0.0 {
+                self.gather(ear, r);
+            } else {
+                self.variant = self.next_variant(neon).min(VAULT_FIRST);
+                self.bursts = self.bursts.wrapping_add(1);
+                self.settle_to(ear.t, ear, self.variant);
+            }
+        }
+    }
+
+    fn loose_gather(&self, t: f64) -> f32 {
+        self.zones.iter().map(|z| z[GATHER].value(t)).fold(0.0, f32::max)
+    }
+
+    /// The loose stones form a shape around the nave.
+    fn gather(&mut self, ear: &Ear, r: f32) {
+        const SHAPES: [Formation; 4] = [
+            Formation::Rings,
+            Formation::Helix,
+            Formation::Tunnel,
+            Formation::Sphere,
+        ];
+        self.formation = SHAPES[(r * 97.0) as usize % 4];
+        let dur = ear.beats_s(4.0);
+        let a = self.amount.clamp(0.0, 1.0);
+        for (i, z) in self.zones.iter_mut().enumerate() {
+            let stays = [Zone::Floor, Zone::Piers, Zone::Altar].contains(&Zone::ALL[i]);
+            if !stays {
+                z[OUT].go(z[OUT].to * 0.3, ear.t, dur, Ease::Smooth);
+                z[FALL].go(0.0, ear.t, dur, Ease::Smooth);
+                z[GATHER].go(a, ear.t, dur, Ease::Smooth);
+            }
+        }
+    }
+
+    pub fn kick(&mut self, at: f64, strength: f32, period: f32) {
+        if self.is_open() {
+            self.jolt.hit(at, strength, 0.012, 0.35 * period);
+        }
+    }
+
+    pub fn rebase(&mut self, then: f64, now: f64) {
+        for z in &mut self.zones {
+            z.iter_mut().for_each(|tw| tw.rebase(then, now));
+        }
+        self.jolt = Env::default();
+        self.burst_at = f64::NEG_INFINITY;
+        self.shock_from = f64::NEG_INFINITY;
+        if self.is_open() {
+            self.call_home(now, now + 1.5, false, Ease::Smooth);
+        }
+    }
+
+    /// Advance. `tension` and `building` drive cracks and loosened stones; `scale` is `destruction`.
+    pub fn update(&mut self, ear: &Ear, bar: u32, building: f32, scale: f32, eye: [f32; 3]) {
+        let t = ear.t;
+        self.landed = false;
+        match self.phase {
+            Phase::Returning { land, again } if t >= land => {
+                self.landed = true;
+                self.home_bar = bar;
+                self.phase = if again {
+                    Phase::Held {
+                        until: land + ear.beats_s(4.0),
+                    }
+                } else {
+                    Phase::Closed
+                };
+            }
+            Phase::Held { until } if t >= until => {
+                self.burst(until.max(t - 0.02), ear, eye, self.amount, 1.0, bar);
+            }
+            _ => {}
+        }
+        if self.whole(t) && self.build_float == 0.0 {
+            self.home_bar = bar;
+        }
+
+        // Stones work loose in a build-up and drop back in the dark just before the drop.
+        let s = scale.clamp(0.0, 1.0);
+        let float = if self.phase == Phase::Closed {
+            0.2 * building * s
+        } else {
+            0.0
+        };
+        let tau = if float < self.build_float { 0.08 } else { 0.6 };
+        approach(&mut self.build_float, float, tau, ear.dt);
+        let crack = match self.phase {
+            Phase::Open => 0.35,
+            _ => 0.9 * building,
+        };
+        approach(&mut self.crack, crack * s, 0.4, ear.dt);
+
+        let rate = 0.3 + 1.6 * ear.energy;
+        self.drift = (self.drift + ear.dt * rate) % 3600.0;
+        self.turn = (self.turn + ear.dt * 0.03 / ear.period * (0.5 + ear.energy)) % 1024.0;
+    }
+
+    pub fn state(&self, t: f64) -> Break {
+        let zones = std::array::from_fn(|i| {
+            let v = |k: usize| self.zones[i][k].value(t).clamp(0.0, 1.0);
+            let floor = i == Zone::Floor as usize;
+            let loose = matches!(
+                Zone::ALL[i],
+                Zone::NaveVault | Zone::NaveWallL | Zone::NaveWallR | Zone::Furniture | Zone::West
+            );
+            let extra = if loose { self.build_float } else { 0.0 };
+            ZoneBreak {
+                out: if floor { v(OUT).min(0.15) } else { v(OUT) },
+                fall: if floor { 0.0 } else { v(FALL) },
+                float: (v(FLOAT) + extra).min(1.0),
+                gather: if floor { 0.0 } else { v(GATHER) },
+            }
+        });
+        let since = (t - self.shock_from) as f32;
+        let shock = if (0.0..1.8).contains(&since) {
+            3.0 + SHOCK_MPS * since
+        } else {
+            SHOCK_ALL
+        };
+        Break {
+            zones,
+            epicentre: self.epicentre,
+            shock,
+            drift: self.drift,
+            jolt: self.jolt.value(t).clamp(0.0, 1.0),
+            crack: self.crack.clamp(0.0, 1.0),
+            formation: self.formation,
+            turn: self.turn,
+        }
+    }
+}
