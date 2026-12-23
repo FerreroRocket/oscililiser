@@ -8,8 +8,8 @@ use crate::model::{Collider, Shape};
 use crate::plan::{
     ALTAR_Z, APSE_R, APSE_Z, CHAPEL_BACK, CROSSING_Z0, CROSSING_Z1, CROWN, TRANSEPT_END,
 };
-use drone::Drone;
-pub use drone::Sticks;
+use drone::{Craft, Drone};
+pub use drone::{Rates, Sticks};
 use osc_core::cathedral::{CathedralCamera, CathedralState, Zone};
 use osc_core::config::CathedralConfig;
 use std::f32::consts::{PI, TAU};
@@ -113,10 +113,9 @@ pub struct Walker {
     glide: Option<Glide>,
     /// Flying as a drone, from the first touch of its sticks until a key or the mouse is used.
     drone: Option<Drone>,
-    /// Its camera's tilt (radians), full thrust over weight, and how fast it turns.
+    /// Its camera's tilt. Radians.
     tilt: f32,
-    power: f32,
-    quick: f32,
+    craft: Craft,
     view: CathedralCamera,
     reach: Reach,
     /// The church was open: see [`Walker::bring_back`].
@@ -359,8 +358,15 @@ impl Walker {
             glide: None,
             drone: None,
             tilt: 0.0,
-            power: 1.0,
-            quick: 1.0,
+            craft: Craft {
+                thrust: 1.0,
+                mass: 1.0,
+                rates: Rates {
+                    rc_rate: 1.0,
+                    super_rate: 0.0,
+                    expo: 0.0,
+                },
+            },
             view,
             reach: Reach::default(),
             out: false,
@@ -379,8 +385,15 @@ impl Walker {
         self.tilt = finite(config.drone_camera_tilt_deg, 20.0)
             .clamp(0.0, 60.0)
             .to_radians();
-        self.power = finite(config.drone_power, 3.5).clamp(1.5, 8.0);
-        self.quick = finite(config.controller_sensitivity, 1.0).clamp(0.1, 5.0);
+        self.craft = Craft {
+            thrust: finite(config.drone_thrust_g, 2300.0).clamp(50.0, 5000.0),
+            mass: finite(config.drone_mass_g, 650.0).clamp(25.0, 700.0),
+            rates: Rates {
+                rc_rate: finite(config.drone_rc_rate, 1.2).clamp(0.01, 2.55),
+                super_rate: finite(config.drone_super_rate, 0.75).clamp(0.0, 0.99),
+                expo: finite(config.drone_expo, 0.3).clamp(0.0, 1.0),
+            },
+        };
     }
 
     /// Current mode.
@@ -566,7 +579,7 @@ impl Walker {
             }
             return false;
         }
-        if self.drone.is_none() && input.drone.is_some_and(|s| s.touched()) {
+        if self.drone.is_none() && input.drone.is_some_and(|s| s.awake) {
             self.drone = Some(Drone::new(&self.view, self.tilt));
             self.pos = self.view.pos;
             self.glide = None;
@@ -578,8 +591,7 @@ impl Walker {
             self.vel = [0.0; 3];
             return true;
         };
-        let how = (self.power, self.quick);
-        drone.fly(&sticks, &mut self.pos, &mut self.vel, how, dt);
+        drone.fly(&sticks, &mut self.pos, &mut self.vel, &self.craft, dt);
         [self.yaw, self.pitch, self.view.roll] = drone.look(self.tilt, self.yaw);
         self.fence();
         // Along the floor, not through it.

@@ -307,7 +307,7 @@ turned to neon by the same analysis. Detail and results: `docs/history/PHASE16.m
 - **Reactive environments** (Phase 17): `CathedralState::land` (`LandShow`): shape and next shape, height, travel, colour cycle, 8 bands
   and 4 shocks. `amount` 0 = the worlds as before. Made by `conductor/land.rs`, on with `cathedral.reactive_world` or key `R`.
   `waves` and `wobble` are the user's sliders (`cathedral.land_waves`, `cathedral.building_wobble`).
-- **Controllers:** `osc-app/src/pad.rs` (gilrs on Windows; the rest is pure). Sticks go into `WalkInput` (`turn` is an angle, unlike the mouse's `look`), buttons are key commands. Flying, `WalkInput::drone` holds an FPV drone's sticks and `osc-cathedral/src/walk/drone.rs` flies it (`CathedralCamera::roll` is then any angle); `controller_fpv = false` flies as it walks.
+- **Controllers:** `osc-app/src/pad.rs` (gilrs on Windows; the rest is pure). Sticks go into `WalkInput` (`turn` is an angle, unlike the mouse's `look`), buttons are key commands. Flying, `WalkInput::drone` holds an FPV drone's sticks and `osc-cathedral/src/walk/drone.rs` flies it (`CathedralCamera::roll` is then any angle); `controller_fpv = false` flies as it walks. An RC radio (`Pad::radio`) bypasses gilrs's names: its first four axes by number, in `radio_channels` order.
 - **`osc-cathedral`** (pure): plan and model of the church, `Conductor` (music → `CathedralState`), `Walker` (camera).
 - **Upscaling** (Phase 18): `cathedral.dlss` or key `U`. `osc-cathedral-render` draws small and hands an `Upscaler` (`upscale.rs`) the
   picture, depth, motion and jitter; `osc-dlss` implements it with NVIDIA DLSS behind the cargo feature `dlss`. The flash guard comes after it.

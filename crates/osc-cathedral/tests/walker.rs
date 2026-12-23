@@ -326,6 +326,13 @@ const ZERO: Sticks = Sticks {
     pitch: 0.0,
     roll: 0.0,
     boost: false,
+    awake: true,
+};
+
+/// The throttle that carries its weight.
+const HOVER: Sticks = Sticks {
+    throttle: 650.0 / 2300.0,
+    ..ZERO
 };
 
 fn drone(w: &mut Walker, secs: f32, fps: f32, sticks: impl Fn(f32) -> Option<Sticks>) {
@@ -362,10 +369,15 @@ fn a_drone_waits_for_its_sticks_and_starts_without_a_jump() {
     let show = CathedralState::default();
     let mut w = in_the_air();
     let (at, saw) = (w.eye(), w.camera(&show));
-    drone(&mut w, 2.0, FPS, |_| Some(ZERO));
+    drone(&mut w, 2.0, FPS, |_| {
+        Some(Sticks {
+            awake: false,
+            ..HOVER
+        })
+    });
     assert!(moved(at, w.eye()) < 0.01);
     drone(&mut w, 1.0 / FPS, FPS, |_| {
-        Some(Sticks { yaw: 0.2, ..ZERO })
+        Some(Sticks { yaw: 0.2, ..HOVER })
     });
     let c = w.camera(&show);
     assert!(moved(at, w.eye()) < 0.05);
@@ -387,7 +399,7 @@ fn a_drone_flies_like_one() {
         fly(
             Sticks {
                 throttle: 1.0,
-                ..ZERO
+                ..HOVER
             },
             0.8
         )
@@ -397,8 +409,8 @@ fn a_drone_flies_like_one() {
     assert!(
         fly(
             Sticks {
-                throttle: -1.0,
-                ..ZERO
+                throttle: 0.0,
+                ..HOVER
             },
             0.8
         )
@@ -406,18 +418,24 @@ fn a_drone_flies_like_one() {
             < -1.5
     );
     // Leaning right goes right (+x, facing the altar) and the view leans right with it.
-    let (d, c) = fly(Sticks { roll: 0.5, ..ZERO }, 0.8);
+    let (d, c) = fly(Sticks { roll: 0.5, ..HOVER }, 0.8);
     assert!(d[0] > 0.3 && c.roll < -0.3, "{d:?} {c:?}");
     // Nose down goes ahead and looks down; turning right turns right.
-    let (d, c) = fly(Sticks { pitch: 0.5, ..ZERO }, 0.6);
+    let (d, c) = fly(
+        Sticks {
+            pitch: 0.5,
+            ..HOVER
+        },
+        0.6,
+    );
     assert!(d[2] < -0.5 && c.pitch < -0.3, "{d:?} {c:?}");
-    assert!(fly(Sticks { yaw: 0.5, ..ZERO }, 0.5).1.yaw < -0.2);
+    assert!(fly(Sticks { yaw: 0.5, ..HOVER }, 0.5).1.yaw < -0.2);
     // Nothing rights it: it keeps the bank it was left in.
     let mut w = in_the_air();
-    drone(&mut w, 0.4, FPS, |_| Some(Sticks { roll: 0.6, ..ZERO }));
-    drone(&mut w, 0.3, FPS, |_| Some(ZERO));
+    drone(&mut w, 0.4, FPS, |_| Some(Sticks { roll: 0.6, ..HOVER }));
+    drone(&mut w, 0.3, FPS, |_| Some(HOVER));
     let was = w.camera(&show).roll;
-    drone(&mut w, 0.5, FPS, |_| Some(ZERO));
+    drone(&mut w, 0.5, FPS, |_| Some(HOVER));
     assert!(was < -0.3 && (w.camera(&show).roll - was).abs() < 0.02);
     // Nobody there: it stops where it is, as it is.
     let at = w.eye();
@@ -435,6 +453,7 @@ fn a_drone_stays_in_the_world_at_any_frame_rate() {
             pitch: (t * 0.9).sin() * 0.4,
             roll: (t * 0.4).sin() * 0.3,
             boost: t > 5.0,
+            awake: true,
         })
     };
     let end = |fps| {
@@ -487,4 +506,32 @@ fn keys_take_over_and_walking_stands_up_again() {
         }
         assert_eq!(last, 0.0);
     }
+}
+
+#[test]
+fn thrust_lifts_and_mass_weighs() {
+    let climb = |thrust, mass| {
+        let mut w = in_the_air();
+        w.set_config(&CathedralConfig {
+            drone_thrust_g: thrust,
+            drone_mass_g: mass,
+            ..Default::default()
+        });
+        let from = w.eye()[1];
+        let up = Sticks {
+            throttle: 1.0,
+            ..ZERO
+        };
+        drone(&mut w, 0.6, FPS, |_| Some(up));
+        w.eye()[1] - from
+    };
+    let usual = climb(2300.0, 650.0);
+    assert!(climb(4000.0, 650.0) > usual * 1.5);
+    assert!(climb(2300.0, 500.0) > usual * 1.2);
+    // Too heavy to lift.
+    assert!(climb(400.0, 650.0) < 0.0);
+    // A tiny whoop lifts itself, and not at the speed of sound with a 5"'s motors.
+    let whoop = climb(100.0, 25.0);
+    assert!(whoop > 1.0 && whoop < 10.0, "{whoop}");
+    assert!(climb(5000.0, 25.0) < 25.0);
 }

@@ -20,7 +20,7 @@ use osc_panel::{Panel, Tab};
 use std::path::Path;
 use toml::Value;
 
-const SIZE: [u32; 2] = [900, 640];
+const SIZE: [u32; 2] = [900, 700];
 
 fn panel() -> Panel {
     Panel::new(Box::new(MockStore::new()), Box::new(MockHost::default()))

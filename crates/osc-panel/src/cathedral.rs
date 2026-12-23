@@ -335,7 +335,13 @@ pub fn ui(panel: &mut Panel, ui: &mut Ui) {
     });
     group_box(&mut r, "VIEW & PICTURE", |ui| {
         let h = ui.available_height() - 10.0;
-        crt_pane(ui, h, |ui| view_settings(panel, ui))
+        crt_pane(ui, h, |ui| {
+            // All of it fits the usual window; a smaller one scrolls.
+            egui::ScrollArea::vertical()
+                .id_salt("view")
+                .auto_shrink([false, false])
+                .show(ui, |ui| view_settings(panel, ui));
+        })
     });
     keys(ui, help);
 }
@@ -781,6 +787,7 @@ pub(crate) enum Unit {
     Seconds,
     /// Frames per second; 0 = off.
     Fps,
+    Grams,
 }
 
 impl Unit {
@@ -794,6 +801,7 @@ impl Unit {
             Unit::Seconds => format!("{v:.0} s"),
             Unit::Fps if v <= 0.0 => "off".into(),
             Unit::Fps => format!("{v:.0} fps"),
+            Unit::Grams => format!("{v:.0} g"),
         }
     }
 }
@@ -835,6 +843,12 @@ const PAD_SPEED: Slider = (
     0.1,
     Unit::Times,
 );
+#[rustfmt::skip]
+const DRONE: [Slider; 3] = [
+    ("DRONE THRUST", "cathedral.drone_thrust_g", 50.0, 5000.0, 50.0, Unit::Grams),
+    ("DRONE MASS", "cathedral.drone_mass_g", 25.0, 700.0, 25.0, Unit::Grams),
+    ("CAMERA ANGLE", "cathedral.drone_camera_tilt_deg", 0.0, 60.0, 5.0, Unit::Degrees),
+];
 const DEPTH: Slider = strength("cathedral.stereo_strength");
 /// The visualiser's, for the Simple tab.
 pub(crate) const VISUALISER_DEPTH: Slider = strength("render.stereo_strength");
@@ -940,7 +954,7 @@ fn show_settings(panel: &mut Panel, ui: &mut Ui) {
 }
 
 fn view_settings(panel: &mut Panel, ui: &mut Ui) {
-    // No gap between rows: the box is full at the smallest window.
+    // No gap between rows, to have as many as possible in sight.
     ui.spacing_mut().item_spacing.y = 0.0;
     for s in VIEW_SLIDERS {
         slider(panel, ui, s);
@@ -980,16 +994,24 @@ fn view_settings(panel: &mut Panel, ui: &mut Ui) {
         let rest = ui.available_width() - 4.0;
         drop_down(panel, ui, "cathedral.quality", &QUALITIES, rest);
     });
-    // The smallest window has no room left; the Advanced tab has it too.
-    if ui.available_height() > 20.0 {
-        slider(panel, ui, PAD_SPEED);
-        let mut fpv = panel.settings.bool_at(PAD_FPV);
-        if crt_check(ui, &mut fpv, "Pad flies like an FPV drone")
-            .on_hover_text(format!("Off: like walking in the air.\n{PAD_FPV}"))
-            .changed()
-        {
-            let r = panel.apply(PAD_FPV, Value::Boolean(fpv));
-            err(panel, r);
+    slider(panel, ui, PAD_SPEED);
+    let mut fpv = panel.settings.bool_at(PAD_FPV);
+    let ticked = crt_check(ui, &mut fpv, "Pad flies like an FPV drone")
+        .on_hover_text(format!(
+            "Off: like walking in the air. An RC radio always flies a drone.\nIts rates and the radio's channels are on the Advanced tab.\n{PAD_FPV}"
+        ))
+        .changed();
+    if ticked {
+        let r = panel.apply(PAD_FPV, Value::Boolean(fpv));
+        err(panel, r);
+    }
+    if fpv {
+        for s in DRONE {
+            slider(panel, ui, s);
+        }
+        if ticked {
+            // They have just appeared, perhaps below the edge.
+            ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
         }
     }
 }
@@ -1081,6 +1103,7 @@ mod tests {
             .chain(LAND_SLIDERS)
             .chain(VIEW_SLIDERS)
             .chain([DEPTH, VISUALISER_DEPTH, PAD_SPEED])
+            .chain(DRONE)
         {
             let mut p = panel();
             for v in [lo, hi] {

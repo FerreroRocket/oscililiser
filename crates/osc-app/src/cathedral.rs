@@ -967,12 +967,17 @@ impl App {
         if let Some(s) = &mut self.silence {
             s.feed();
         }
-        let mut pad = self.pads.poll();
+        let mut pad = self.pads.poll(&self.config.cathedral);
         if !self.focused {
             pad = Pad::default();
         }
         for cmd in pad.pressed.iter().filter_map(|b| pad::command(*b)) {
             self.key(event_loop, cmd);
+        }
+        if self.legs.takes_off(&pad, self.walker.mode()) {
+            self.tour.last_input = now;
+            self.walker.set_mode(WalkMode::Fly);
+            outln!("Fly");
         }
         let (time, dt) = self.feed.tick();
         let Some(gpu) = &mut self.gpu else { return };
@@ -990,7 +995,7 @@ impl App {
                     || walk.right != 0.0
                     || walk.up != 0.0
                     || walk.turn != [0.0; 2]
-                    || walk.drone.is_some_and(|s| s.touched())
+                    || walk.drone.is_some_and(|s| s.awake)
                     || walk.look[0].abs() + walk.look[1].abs() >= LOOK_WAKES;
                 let after = self.config.cathedral.tour_after_s;
                 if let Some(m) = self.tour.update(self.walker.mode(), moving, after, now) {
@@ -1146,7 +1151,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(true) => {
                 // What was pressed meanwhile was meant for something else.
-                self.pads.poll();
+                self.pads.poll(&self.config.cathedral);
                 self.focused = true;
             }
             WindowEvent::Focused(false) => {

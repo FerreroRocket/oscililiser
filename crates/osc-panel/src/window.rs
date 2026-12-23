@@ -54,7 +54,7 @@ impl WinApp {
             el.create_window(
                 Window::default_attributes()
                     .with_title("oscililiser — Control Panel")
-                    .with_inner_size(LogicalSize::new(900.0, 640.0))
+                    .with_inner_size(LogicalSize::new(900.0, 700.0))
                     .with_min_inner_size(LogicalSize::new(820.0, 600.0)),
             )?,
         );

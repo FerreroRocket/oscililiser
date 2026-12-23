@@ -34,7 +34,13 @@ CONTROLLER (Cathedral; Xbox, PlayStation and most others): left stick walks
 (click it to run), right stick looks, A jumps, Y flies, left
 trigger breaks the building, LB and RB change the world, Menu starts the tour,
 D-pad down turns the strobe off and on. H prints the rest.
-Flying is like an FPV drone: left stick throttle and turn, right stick pitch
-and roll, right trigger boost. Y twice puts you back on your feet. For plain
+Flying is like an FPV drone: left stick throttle (off in the middle) and turn,
+right stick pitch and roll, right trigger boost. Y twice puts you back on your feet. For plain
 flying (A up, B down) turn off "Pad flies like an FPV drone" in the control
-panel, or cathedral.controller_fpv on its Advanced tab.
+panel (Cathedral tab). The drone's thrust, mass and camera angle are under it.
+
+RC RADIO (Cathedral): plug it in by USB and choose joystick on it. Raise the
+throttle from the bottom to take off; V lands. If a stick does the wrong thing,
+set cathedral.radio_channels on the Advanced tab (AETR, TAER, ...; a small
+letter reverses a channel). If it is taken for a game controller, set
+cathedral.radio to yes.

@@ -4,12 +4,12 @@ use super::{axis, finite};
 use osc_core::cathedral::CathedralCamera;
 
 const G: f32 = 9.8;
-/// Fastest turns, the sticks all the way over: nose, heading, roll. Radians per second.
-const RATE: [f32; 3] = [7.0, 3.8, 7.0];
-/// How much of that is in proportion to the stick; the rest goes with its cube, for fine aim near the middle.
-const LINEAR: f32 = 0.25;
+/// The mass that the lag and the drag are for, a 5" with its battery. g
+const USUAL: f32 = 650.0;
+/// The most thrust over weight.
+const PUNCH: f32 = 12.0;
 /// The motors take this long to change a turn. s
-const LAG: f32 = 0.04;
+const LAG: f32 = 0.02;
 /// Air drag, 1/s and 1/m.
 const DRAG: (f32, f32) = (0.25, 0.035);
 /// The boost button: this much more thrust.
@@ -17,23 +17,49 @@ const BOOST: f32 = 1.5;
 /// Longest step of the sums. s
 const STEP: f32 = 1.0 / 240.0;
 
-/// The sticks, each −1..1. Right, up and forward are positive.
+/// The sticks. Right and forward are positive.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Sticks {
-    /// 0 carries the drone's own weight, −1 is motors off, 1 is full thrust.
+    /// 0 is motors off, 1 is full thrust.
     pub throttle: f32,
+    /// −1..1, as the next two.
     pub yaw: f32,
     /// Forward puts the nose down.
     pub pitch: f32,
     pub roll: f32,
     /// More thrust.
     pub boost: bool,
+    /// Somebody is moving them (a radio's throttle stays where it is left).
+    pub awake: bool,
 }
 
-impl Sticks {
-    /// Is anybody flying?
-    pub fn touched(&self) -> bool {
-        [self.throttle, self.yaw, self.pitch, self.roll] != [0.0; 4]
+/// What is flown.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Craft {
+    /// Full thrust, grams.
+    pub thrust: f32,
+    /// Grams.
+    pub mass: f32,
+    pub rates: Rates,
+}
+
+/// How fast it turns for how far a stick is pushed: Betaflight's rates, by its names.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rates {
+    pub rc_rate: f32,
+    pub super_rate: f32,
+    pub expo: f32,
+}
+
+impl Rates {
+    /// Radians per second at `x`, −1..1.
+    pub fn at(&self, x: f32) -> f32 {
+        let far = x.abs();
+        let eased = x * (far.powi(3) * self.expo + 1.0 - self.expo);
+        // Betaflight's own bend, so that high numbers mean the same here.
+        let rc = self.rc_rate + 14.54 * (self.rc_rate - 2.0).max(0.0);
+        let boost = (1.0 - far * self.super_rate).clamp(0.01, 1.0);
+        (200.0 * rc * eased / boost).to_radians()
     }
 }
 
@@ -140,27 +166,20 @@ impl Drone {
         self.body.nose_up(tilt).angles(yaw)
     }
 
-    /// Fly for `dt` seconds. `power`: full thrust over weight; `quick`: how fast it turns, 1 = normal.
-    pub fn fly(
-        &mut self,
-        s: &Sticks,
-        pos: &mut V,
-        vel: &mut V,
-        (power, quick): (f32, f32),
-        dt: f32,
-    ) {
+    /// Fly for `dt` seconds.
+    pub fn fly(&mut self, s: &Sticks, pos: &mut V, vel: &mut V, craft: &Craft, dt: f32) {
         let n = (dt / STEP).ceil().max(1.0);
         for _ in 0..n as usize {
-            self.step(s, pos, vel, (power, quick), dt / n);
+            self.step(s, pos, vel, craft, dt / n);
         }
     }
 
-    fn step(&mut self, s: &Sticks, pos: &mut V, vel: &mut V, (power, quick): (f32, f32), dt: f32) {
-        let (throttle, yaw) = (axis(s.throttle), axis(s.yaw));
-        let (pitch, roll) = (axis(s.pitch), axis(s.roll));
-        let rate = |x: f32, i: usize| x * (LINEAR + (1.0 - LINEAR) * x * x) * RATE[i] * quick;
-        let want = [rate(-pitch, 0), rate(-yaw, 1), rate(roll, 2)];
-        let ease = (-dt / LAG).exp();
+    fn step(&mut self, s: &Sticks, pos: &mut V, vel: &mut V, craft: &Craft, dt: f32) {
+        let throttle = axis(s.throttle).max(0.0);
+        let want = [-s.pitch, -s.yaw, s.roll].map(|x| craft.rates.at(axis(x)));
+        // Small ones answer sooner, and are held back more by the air.
+        let heavy = craft.mass / USUAL;
+        let ease = (-dt / (LAG * heavy.sqrt())).exp();
         self.spin = std::array::from_fn(|i| want[i] + (self.spin[i] - want[i]) * ease);
         let [r, u, f] = self.body.0;
         let by = add(
@@ -172,13 +191,9 @@ impl Drone {
 
         let up = self.body.0[1];
         let speed = dot(*vel, *vel).sqrt();
-        let drag = DRAG.0 + DRAG.1 * speed;
-        let full = power * if s.boost { BOOST } else { 1.0 };
-        let lift = if throttle > 0.0 {
-            1.0 + throttle * (full - 1.0)
-        } else {
-            1.0 + throttle
-        };
+        let drag = (DRAG.0 + DRAG.1 * speed) / heavy.cbrt();
+        let full = (craft.thrust / craft.mass).min(PUNCH) * if s.boost { BOOST } else { 1.0 };
+        let lift = throttle * full;
         let mut push = up.map(|x| x * lift * G);
         push[1] -= G;
         for i in [0, 1, 2] {
@@ -194,6 +209,20 @@ impl Drone {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rates_are_betaflights() {
+        let r = Rates {
+            rc_rate: 1.2,
+            super_rate: 0.75,
+            expo: 0.3,
+        };
+        let deg = |x| r.at(x).to_degrees();
+        // What its configurator shows for these.
+        assert!((deg(1.0) - 960.0).abs() < 0.1 && (deg(-1.0) + 960.0).abs() < 0.1);
+        assert!((deg(0.5) - 141.6).abs() < 0.1, "{}", deg(0.5));
+        assert_eq!(deg(0.0), 0.0);
+    }
 
     #[test]
     fn angles_round_trip_however_it_turns() {

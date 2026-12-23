@@ -46,13 +46,17 @@ scanned materials, soft and contact shadows and lit haze. **Classic** is the 0.5
 | LB RB · Menu · View | world before / after · tour · frames per second |
 | D-pad down · up · left right | strobe on / off · 3D · 3D strength |
 
-Flying with a controller is like an FPV drone (acro: nothing levels it). Left stick: up and down is throttle, with the middle
-just carrying its weight, left and right turn it. Right stick: forward and back tip the nose, left and right roll. Right
+Flying with a controller is like an FPV drone (acro: nothing levels it). Left stick: up is throttle,
+off in the middle, left and right turn it. Right stick: forward and back tip the nose, left and right roll. Right
 trigger: boost. `Y` twice puts you back on your feet. With `cathedral.controller_fpv` off the sticks fly as they walk, A
 goes up and B down. Keys and mouse always fly the plain way.
 
-`cathedral.controller_sensitivity`, `controller_invert_y` (looking), `drone_camera_tilt_deg` and `drone_power` are on the
-Advanced tab.
+With it on, the drone's thrust, mass and camera angle are under that checkbox on the Cathedral tab. Its Betaflight rates
+(`cathedral.drone_rc_rate`, `drone_super_rate`, `drone_expo`) and `controller_invert_y` (looking) are on the Advanced tab.
+
+An RC radio plugged in by USB as a joystick (EdgeTX, OpenTX and most others) flies the drone too, with its throttle off at the
+bottom. Raise the throttle from there to take off; `V` lands. On foot the right stick walks and the left one turns. Its first
+four channels are taken as AETR: see `cathedral.radio_channels`, and `cathedral.radio` if it isn't recognised.
 
 > **Photosensitivity warning:** this project produces flashing images. All strobes are rate-limited
 > (default ≤3 flashes/second) and can be turned off entirely.

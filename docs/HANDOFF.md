@@ -26,7 +26,7 @@ Updated 2026-12-23: v0.8.0 (DLSS for the Cathedral) is released from the Phase 1
   4.3 s on the first frame with DLSS, and frame generation (not built).
 - **Phase 19** (stereoscopic 3D in the visualiser and the Cathedral: cross-eye, parallel, squeezed for the user's BenQ W1070) is built on the same
   branch, **not released**: `docs/history/PHASE19.md`. The user has to try it.
-- **Controllers in the Cathedral** (`osc-app/src/pad.rs`), not released: no real controller has been tried, only the arithmetic.
+- **Controllers in the Cathedral** (`osc-app/src/pad.rs`), not released: no real controller or RC radio has been tried here, only the arithmetic.
 - **Licence:** GPL-3.0 (the user's choice), with a permission to combine it with NVIDIA's SDK (`LICENSE-EXCEPTION`). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
 - **Version:** root `Cargo.toml` is at 0.8.0. Bump it for the next release.
