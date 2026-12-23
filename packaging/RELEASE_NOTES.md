@@ -1,3 +1,12 @@
+## New in 0.8.0: NVIDIA DLSS in the Cathedral
+- **DLSS upscaling** for NVIDIA RTX cards: the church is drawn smaller and DLSS rebuilds it at your screen's size. Switch it on in the panel's Cathedral tab, or press `U` inside. It's off by default.
+- **Faster:** in a benchmark on an RTX 4060 Ti at 3440x1440, about 20 % more frames per second, 25 % with reactive worlds, and the slowest moments improved most.
+- **Neon lines and floor reflections stay sharp and steady:** they are drawn at full size, over DLSS's picture.
+- It works together with the adaptive resolution and its frame rate target.
+- The picture may stop for a few seconds the first time DLSS starts.
+- Without DLSS, or without an RTX card, the Cathedral looks as in 0.7.0.
+- The flash safety limits are unchanged, and cover DLSS too.
+
 ## New in 0.7.0: reactive worlds
 - **The worlds outside the Cathedral dance too.** Tick **REACTIVE WORLDS** on the Cathedral tab, or press `R` inside. It's off by default.
 - **The land changes shape with the music:** hills, mountains, canyons, rings and spirals rise and turn, change colour and send out waves of light. It plays its own part rather than copying the church.

@@ -1,9 +1,9 @@
 # Handoff: read this first
 
-Updated 2026-12-22: v0.7.0 (reactive worlds) is released from the Phase 16/17 branch.
+Updated 2026-12-23: v0.8.0 (DLSS for the Cathedral) is released from the Phase 16-18 branch.
 
 ## Where things stand
-- **Latest release:** v0.7.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.7.0
+- **Latest release:** v0.8.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.8.0
   - It has a portable zip and an Inno Setup installer, built from the `release` branch.
   - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets), v0.3.0 (light show), v0.3.1 (more lights), v0.4.0 (Oscilliscape),
     v0.5.0 (the Cathedral), v0.6.0 (its new look), v0.6.1 (faster).
@@ -20,11 +20,13 @@ Updated 2026-12-22: v0.7.0 (reactive worlds) is released from the Phase 16/17 br
 - **Phase 17** (reactive environments: the land and skies outside the Cathedral change shape and colour and dance) is built on the same
   branch, off by default, released as v0.7.0: `docs/history/PHASE17.md`. The first preview ran at about 90 fps on the user's PC; open: the fps
   with the clouds that came after it.
-- **Phase 18** (NVIDIA DLSS upscaling for the Cathedral, off by default) is built on the same branch, **not released**:
-  `docs/history/PHASE18.md`. It has never run on an NVIDIA card; the user has to try it. A release needs their go-ahead.
+- **Phase 18** (NVIDIA DLSS upscaling for the Cathedral, off by default) is built on the same branch, released as v0.8.0:
+  `docs/history/PHASE18.md`. On the user's RTX 4060 Ti at 3440x1440 it gave about 21 % more fps, 26 % with reactive worlds
+  (measured before the last change to the floor's reflections); they find the picture much better since. Open: one stop of
+  4.3 s on the first frame with DLSS, and frame generation (not built).
 - **Licence:** GPL-3.0 (the user's choice), with a permission to combine it with NVIDIA's SDK (`LICENSE-EXCEPTION`). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
-- **Version:** root `Cargo.toml` is at 0.7.0. Bump it for the next release.
+- **Version:** root `Cargo.toml` is at 0.8.0. Bump it for the next release.
 
 ## What the app does now (brief)
 Live WASAPI loopback goes to analysis: tempo/beat PLL, sections, drops, onsets, sweeps, motifs and impacts. The Director turns
