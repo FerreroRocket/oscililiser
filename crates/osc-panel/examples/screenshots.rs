@@ -77,6 +77,18 @@ fn main() {
         &off.render(&mut p, SIZE, 3, vec![], t),
     );
 
+    // 1b. Simple tab in 3D, default and minimum window size.
+    let mut p = panel();
+    p.apply("render.stereo", Value::String("side_by_side".into()))
+        .unwrap();
+    for (name, size) in [("simple_3d", SIZE), ("simple_3d_min", MIN)] {
+        save_sized(
+            &out.join(format!("{name}.png")),
+            &off.render(&mut p, size, 3, vec![], t),
+            size,
+        );
+    }
+
     // 2. Simple tab, edge mode, a lowered flash rate and a nudged feel slider.
     let mut p = panel();
     p.apply("display.mode", Value::String("edge".into()))

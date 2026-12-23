@@ -1357,6 +1357,12 @@ pub struct RenderConfig {
     pub bloom_levels: u32,
     /// Base post strengths (`[render.post]`), same meaning as `SceneParams::post`.
     pub post: crate::scene::Post,
+    /// Stereoscopic 3D: a picture for each eye. Not in edge mode.
+    pub stereo: StereoMode,
+    /// How deep the 3D is: 1 = comfortable. 0.05..5.
+    pub stereo_strength: f32,
+    /// 3D: what appears at the screen, as a share of the way from the eyes to the scope. 0.3..1.5.
+    pub stereo_screen: f32,
     /// Hot-reload `.wgsl` files (debug builds only).
     pub hot_reload_shaders: bool,
     /// Phase 14 stage light look (`[render.stage]`).
@@ -2072,6 +2078,15 @@ impl Config {
         ] {
             if !(lo..=hi).contains(&x) {
                 errs.push(format!("cathedral.{name} must be in {lo}..={hi}"));
+            }
+        }
+        let r = &self.render;
+        for (name, x, lo, hi) in [
+            ("stereo_strength", r.stereo_strength, 0.05, 5.0),
+            ("stereo_screen", r.stereo_screen, 0.3, 1.5),
+        ] {
+            if !(lo..=hi).contains(&x) {
+                errs.push(format!("render.{name} must be in {lo}..={hi}"));
             }
         }
         if k.alcove_colors.len() > crate::cathedral::NUM_ALCOVES {

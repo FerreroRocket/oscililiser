@@ -11,6 +11,9 @@ while you work.
 Status: early development. See [`docs/PLAN.md`](docs/PLAN.md) for the full plan and [`docs/history/SPIKES.md`](docs/history/SPIKES.md)
 for Phase 0 feasibility results.
 
+**3D:** `X` goes through cross-eye, parallel view, and side by side or top and bottom for 3D projectors; `-` and `+` change
+the strength (Simple tab, or the Cathedral's own tab).
+
 ## The Cathedral
 
 A second app in the same program: a giant Gothic church you walk around in, which plays the music. Every alcove has

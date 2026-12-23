@@ -598,6 +598,9 @@ phosphor_tau_slow_min = 0.12   # s, when flow = 0 (crisp)
 phosphor_tau_slow_max = 1.2    # s, when flow = 1 (long trails)
 phosphor_slow_mix = 0.35
 bloom_levels = 7
+stereo = "off"                 # stereoscopic 3D of the visualiser: off | cross_eye | parallel (both for the bare eyes, not squeezed) | side_by_side | top_bottom (both squeezed, for 3D projectors and televisions). X while running; not in edge mode
+stereo_strength = 1.0          # how deep the 3D is, 0.05..5 (1 = comfortable, 5 = far too much)
+stereo_screen = 0.75           # 3D: what appears at the screen, as a share of the way from the eyes to the scope, 0.3..1.5 (smaller = everything further back)
 hot_reload_shaders = true      # debug builds only
 
 [render.post]                  # base strengths; the Director modulates around these

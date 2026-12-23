@@ -16,9 +16,7 @@ use osc_cathedral_render::CathedralRenderer;
 use osc_cathedral_render::stereo::Stereo;
 use osc_cathedral_render::text::Text;
 use osc_core::cathedral::{CathedralState, World};
-use osc_core::config::{
-    CathedralConfig, CathedralLook, PresentPreference, ShowQuality, StereoMode,
-};
+use osc_core::config::{CathedralConfig, CathedralLook, PresentPreference, ShowQuality};
 use osc_core::{Config, MusicState};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -259,22 +257,6 @@ fn stereo(c: &CathedralConfig) -> Stereo {
         strength: c.stereo_strength,
         screen: c.stereo_screen_m,
     }
-}
-
-/// `steps` stronger or weaker: a quarter more each, so that small and huge strengths are equally easy to set.
-fn deeper(strength: f32, steps: i32) -> f32 {
-    (strength * 1.25f32.powi(steps)).clamp(0.05, 5.0)
-}
-
-fn stereo_line(s: &Stereo) -> String {
-    let how = match s.mode {
-        StereoMode::Off => return "3D off".into(),
-        StereoMode::CrossEye => "cross-eye",
-        StereoMode::Parallel => "parallel view",
-        StereoMode::SideBySide => "side by side, squeezed (3D projector)",
-        StereoMode::TopBottom => "top and bottom, squeezed (3D projector)",
-    };
-    format!("3D: {how}, strength {:.0} %", s.strength * 100.0)
 }
 
 /// The frame-rate display (`F3`).
@@ -715,7 +697,7 @@ impl App {
         if let Some((_, r)) = self.gpu.as_mut().and_then(|g| g.scene.as_mut()) {
             r.set_stereo(self.stereo);
         }
-        outln!("{}", stereo_line(&self.stereo));
+        outln!("{}", self.stereo.describe());
     }
 
     /// Give up (printed, and the exit code says so).
@@ -805,7 +787,7 @@ impl App {
                 self.show_stereo();
             }
             Command::Depth(steps) => {
-                self.stereo.strength = deeper(self.stereo.strength, steps);
+                self.stereo = self.stereo.deeper(steps);
                 self.show_stereo();
             }
             Command::Delay(ms) => match &self.feed.sync {
@@ -1331,6 +1313,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use osc_core::config::StereoMode;
 
     fn ch(c: &str) -> Key {
         Key::Character(c.into())
@@ -1427,16 +1410,16 @@ mod tests {
             seen.push(mode);
         }
         assert_eq!(mode, StereoMode::Off);
-        let mut k = 1.0;
+        let mut k = Stereo::default();
         for _ in 0..40 {
-            k = deeper(k, 1);
+            k = k.deeper(1);
         }
-        assert_eq!(k, 5.0);
+        assert_eq!(k.strength, 5.0);
         for _ in 0..40 {
-            k = deeper(k, -1);
+            k = k.deeper(-1);
         }
-        assert_eq!(k, 0.05);
-        assert_eq!(deeper(1.0, 2), 1.5625);
+        assert_eq!(k.strength, 0.05);
+        assert_eq!(Stereo::default().deeper(2).strength, 1.5625);
     }
 
     #[test]

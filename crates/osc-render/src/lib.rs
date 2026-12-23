@@ -13,6 +13,7 @@
 //! - [`vector`]: Phase 14C scope style: the rig as phosphor vectors through the beam pipeline.
 //! - [`elements`]: Phase 6b zigzag bursts, laser fans, flares, harsh split and repetition ghosts (spawn lifetimes).
 
+pub mod depth;
 pub mod elements;
 pub mod gpu;
 pub mod offscreen;
@@ -62,6 +63,149 @@ mod tests {
             "frame is dark: max green {max_g} ({})",
             off.adapter()
         );
+    }
+
+    /// A bar of light, the scope, lasers and the Oscilliscape in one picture; the last of a few frames.
+    fn in_3d(mode: osc_core::config::StereoMode, size: [u32; 2]) -> Option<(Vec<u8>, f32)> {
+        use osc_core::rig::{Fixture, FixtureKind, ShowStyle};
+        let cfg: Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
+        let mut off = Offscreen::new(size[0], size[1], &cfg.render)
+            .map_err(|e| eprintln!("skipping GPU test: {e}"))
+            .ok()?;
+        off.renderer.set_stereo(osc_core::stereo::Stereo {
+            mode,
+            strength: 3.0,
+            screen: 0.75,
+        });
+        let player = player::FakePlayer::new(cfg, player::FakePlayerConfig::embedded());
+        let state = osc_core::MusicState {
+            time: 1.0,
+            sub_pitch_hz: 55.0,
+            sub_pitch_conf: 1.0,
+            ..Default::default()
+        };
+        let mut scene = player.scene(&state, 1.0 / 60.0);
+        scene.rig.style = ShowStyle::Hybrid;
+        scene.rig.master = 1.0;
+        scene.rig.count = 1;
+        scene.rig.fixtures[0] = Fixture {
+            kind: FixtureKind::MovingHead,
+            position: [-1.0, 1.0, -1.5],
+            direction: [0.3, -1.0, 0.2],
+            color: [0.2, 0.5, 1.0],
+            intensity: 1.0,
+            beam_angle: 0.08,
+            softness: 0.2,
+            ..Default::default()
+        };
+        let wave = player::synth_waveform(&state, &player::FakePlayerConfig::embedded(), 48_000.0);
+        let mut px = Vec::new();
+        for _ in 0..8 {
+            px = off.frame(&scene, &wave);
+        }
+        let light = off.stage_luminance().mean;
+        Some((px, light))
+    }
+
+    fn part(px: &[u8], w: usize, x: std::ops::Range<usize>, y: std::ops::Range<usize>) -> Vec<u8> {
+        y.flat_map(|y| px[(y * w + x.start) * 4..(y * w + x.end) * 4].to_vec())
+            .collect()
+    }
+
+    fn difference(a: &[u8], b: &[u8]) -> f32 {
+        let sum: u32 = a
+            .iter()
+            .zip(b)
+            .map(|(a, b)| u32::from(a.abs_diff(*b)))
+            .sum();
+        sum as f32 / a.len() as f32
+    }
+
+    /// Nothing of one eye's picture leaks into the other's: crossing them only swaps them. Skips without a GPU.
+    #[test]
+    fn a_picture_for_each_eye() {
+        use osc_core::config::StereoMode::{CrossEye, Off, Parallel, SideBySide, TopBottom};
+        let (w, h) = (320usize, 160usize);
+        let size = [w as u32, h as u32];
+        let Some((parallel, light)) = in_3d(Parallel, size) else {
+            return;
+        };
+        let (crossed, _) = in_3d(CrossEye, size).unwrap();
+        let halves = |px: &[u8]| [part(px, w, 0..w / 2, 0..h), part(px, w, w / 2..w, 0..h)];
+        let ([a, b], [c, d]) = (halves(&parallel), halves(&crossed));
+        // The pictures' coordinates are rounded differently in different places of the window.
+        let worst = |x: &[u8], y: &[u8]| x.iter().zip(y).map(|(x, y)| x.abs_diff(*y)).max();
+        let off = [worst(&a, &d), worst(&b, &c)];
+        let mean = [difference(&a, &d), difference(&b, &c)];
+        assert!(off < [Some(3); 2] && mean < [0.02; 2], "{off:?} {mean:?}");
+        assert!(difference(&a, &b) > 1.0, "{}", difference(&a, &b));
+        // Rule 6: what the stage light adds is still measured. An eye's picture is a small window's.
+        let (_, alone) = in_3d(Off, [size[0] / 2, size[1]]).unwrap();
+        assert!(
+            alone > 0.0 && (light / alone - 1.0).abs() < 0.25,
+            "{light} {alone}"
+        );
+        // The squeezed ones show the whole picture in each half.
+        let mean = |px: &[u8]| px.iter().map(|&v| f32::from(v)).sum::<f32>() / px.len() as f32;
+        let (flat, _) = in_3d(Off, size).unwrap();
+        let (sides, _) = in_3d(SideBySide, size).unwrap();
+        let (rows, _) = in_3d(TopBottom, size).unwrap();
+        let [l, r] = halves(&sides);
+        let (t, u) = (
+            part(&rows, w, 0..w, 0..h / 2),
+            part(&rows, w, 0..w, h / 2..h),
+        );
+        for half in [l, r, t, u] {
+            assert!(
+                (mean(&half) / mean(&flat) - 1.0).abs() < 0.15,
+                "{} {}",
+                mean(&half),
+                mean(&flat)
+            );
+        }
+    }
+
+    /// Switching 3D never lights the picture up beyond what it was. Skips without a GPU.
+    #[test]
+    fn switching_3d_does_not_flash() {
+        let cfg: Config = toml::from_str(osc_core::config::DEFAULT_TOML).unwrap();
+        let mut off = match Offscreen::new(160, 90, &cfg.render) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("skipping GPU test: {e}");
+                return;
+            }
+        };
+        let player = player::FakePlayer::new(cfg, player::FakePlayerConfig::embedded());
+        let state = osc_core::MusicState {
+            time: 1.0,
+            sub_pitch_hz: 55.0,
+            sub_pitch_conf: 1.0,
+            ..Default::default()
+        };
+        let scene = player.scene(&state, 1.0 / 60.0);
+        let wave = player::synth_waveform(&state, &player::FakePlayerConfig::embedded(), 48_000.0);
+        let mean = |px: Vec<u8>| px.iter().map(|&v| f32::from(v)).sum::<f32>() / px.len() as f32;
+        let mut steady = 0.0;
+        for _ in 0..90 {
+            steady = mean(off.frame(&scene, &wave));
+        }
+        let mut stereo = osc_core::stereo::Stereo {
+            screen: 0.75,
+            ..Default::default()
+        };
+        for f in 0..30 {
+            if f % 3 == 0 {
+                stereo.mode = stereo.mode.next();
+                off.renderer.set_stereo(stereo);
+            }
+            let now = mean(off.frame(&scene, &wave));
+            assert!(
+                now < steady * 1.1,
+                "{:?} frame {f}: {now} {steady}",
+                stereo.mode
+            );
+        }
     }
 
     /// Edge overlay: the centre is fully transparent, the frame band is opaque-ish and lit. Skips without a GPU.

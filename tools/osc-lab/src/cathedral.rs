@@ -31,14 +31,6 @@ pub enum View {
     Fixed([f32; 3], f32, f32),
 }
 
-fn parse_stereo(s: &str) -> Result<StereoMode, String> {
-    crate::render::parse_enum(
-        s,
-        "stereo",
-        "off | cross_eye | parallel | side_by_side | top_bottom",
-    )
-}
-
 /// `walk`, `tour` or `x,y,z,yaw,pitch` (metres and degrees).
 fn parse_view(s: &str) -> Result<View, String> {
     match s {
@@ -132,7 +124,7 @@ pub struct CathedralArgs {
     #[arg(long)]
     upscale: Option<f32>,
     /// Stereoscopic 3D: off | cross_eye | parallel | side_by_side | top_bottom (default: `cathedral.stereo`).
-    #[arg(long, value_parser = parse_stereo)]
+    #[arg(long, value_parser = crate::render::parse_stereo)]
     stereo: Option<StereoMode>,
     /// Its strength, 0.05..5 (default: `cathedral.stereo_strength`).
     #[arg(long)]

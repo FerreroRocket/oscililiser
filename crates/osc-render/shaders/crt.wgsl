@@ -42,6 +42,8 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
 fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
     // --- barrel curvature: sample further out toward the edges, so straight lines bow and the
     // picture sits on a curved glass face with rounded corners.
+    // Grille and grain are the same in both eyes' pictures.
+    let px = in.pos.xy - vec2(F.origin_x, F.origin_y);
     let p = in.uv * 2.0 - 1.0;
     let aspect = F.size.x * F.inv_size.y;
     let q = p * vec2(1.0, 1.0 / aspect);
@@ -85,7 +87,7 @@ fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
     c *= mix(1.0, profile, F.scanlines);
 
     // --- aperture grille: vertical RGB stripes in output pixels.
-    let stripe = u32(in.pos.x) % 3u;
+    let stripe = u32(px.x) % 3u;
     // Select the lit channel without a dynamically indexed write (FXC/DX12 can't compile those).
     let lit = vec3<f32>(vec3<u32>(0u, 1u, 2u) == vec3(stripe));
     let m = mix(vec3(1.0 - F.mask), vec3(1.0), lit);
@@ -95,7 +97,7 @@ fn fs_crt(in: FsIn) -> @location(0) vec4<f32> {
     c += F.background.rgb;
     let v = clamp(16.0 * uv.x * uv.y * (1.0 - uv.x) * (1.0 - uv.y), 0.0, 1.0);
     c *= pow(v, F.vignette * 0.55);
-    let n = hash12(in.pos.xy + fract(F.time * 7.31) * 517.0) - 0.5;
+    let n = hash12(px + fract(F.time * 7.31) * 517.0) - 0.5;
     c += (c + F.background.rgb) * n * F.grain * 2.0;
     // Edge overlay: the stage light is composited separately below (beams only, fading towards the centre).
     let stage_main = select(stage, vec3(0.0), F.edge_overlay > 0.5);

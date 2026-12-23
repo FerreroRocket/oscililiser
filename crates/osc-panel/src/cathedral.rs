@@ -772,7 +772,7 @@ fn worlds(panel: &mut Panel, ui: &mut Ui) {
 
 /// How a slider shows its value.
 #[derive(Clone, Copy)]
-enum Unit {
+pub(crate) enum Unit {
     Percent,
     Degrees,
     Times,
@@ -799,7 +799,7 @@ impl Unit {
 }
 
 /// `(label, key, low, high, step, unit)`.
-type Slider = (&'static str, &'static str, f64, f64, f64, Unit);
+pub(crate) type Slider = (&'static str, &'static str, f64, f64, f64, Unit);
 
 #[rustfmt::skip]
 const SHOW_SLIDERS: [Slider; 6] = [
@@ -826,14 +826,13 @@ const VIEW_SLIDERS: [Slider; 5] = [
     ("AUTO-SCALE TO", "cathedral.target_fps", 0.0, 240.0, 10.0, Unit::Fps),
 ];
 
-const DEPTH: Slider = (
-    "3D STRENGTH",
-    "cathedral.stereo_strength",
-    0.05,
-    5.0,
-    0.05,
-    Unit::Percent,
-);
+const DEPTH: Slider = strength("cathedral.stereo_strength");
+/// The visualiser's, for the Simple tab.
+pub(crate) const VISUALISER_DEPTH: Slider = strength("render.stereo_strength");
+
+const fn strength(key: &'static str) -> Slider {
+    ("3D STRENGTH", key, 0.05, 5.0, 0.05, Unit::Percent)
+}
 
 /// Width of the label and value columns of a slider row.
 const LABEL_W: f32 = 100.0;
@@ -853,7 +852,7 @@ fn cell(ui: &mut Ui, width: f32, text: &str, color: Color32) -> egui::Response {
 }
 
 /// One line: label, meter, value.
-fn slider(panel: &mut Panel, ui: &mut Ui, (label, key, lo, hi, step, unit): Slider) {
+pub(crate) fn slider(panel: &mut Panel, ui: &mut Ui, (label, key, lo, hi, step, unit): Slider) {
     let cur = panel.settings.f64_at(key);
     let mark = if panel.settings.is_overridden(key) {
         "*"
@@ -896,7 +895,7 @@ fn combo(panel: &mut Panel, ui: &mut Ui, label: &str, key: &str, choices: &[Choi
     });
 }
 
-fn drop_down(panel: &mut Panel, ui: &mut Ui, key: &str, choices: &[Choice], width: f32) {
+pub(crate) fn drop_down(panel: &mut Panel, ui: &mut Ui, key: &str, choices: &[Choice], width: f32) {
     let cur = panel.settings.str_at(key);
     let shown = choices
         .iter()
@@ -1046,6 +1045,7 @@ mod tests {
             ("cathedral.look", &LOOKS[..]),
             ("cathedral.quality", &QUALITIES[..]),
             (STEREO, &STEREO_MODES[..]),
+            ("render.stereo", &STEREO_MODES[..]),
         ] {
             let mut p = panel();
             for c in choices {
@@ -1058,7 +1058,7 @@ mod tests {
             .into_iter()
             .chain(LAND_SLIDERS)
             .chain(VIEW_SLIDERS)
-            .chain([DEPTH])
+            .chain([DEPTH, VISUALISER_DEPTH])
         {
             let mut p = panel();
             for v in [lo, hi] {

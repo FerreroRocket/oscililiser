@@ -26,6 +26,7 @@ pub mod music;
 pub mod rig;
 pub mod scape;
 pub mod scene;
+pub mod stereo;
 pub mod voice;
 pub mod waveform;
 

@@ -176,7 +176,7 @@ pub fn run(config: &Config, live: &mut Live) -> Result<()> {
     live.director.set_controls(c);
     // Phase 14D: the light show in edge mode (show.edge_intensity, beams steered out to the edges).
     live.director
-        .set_view(crate::aspect(cfg.width, cfg.height), true);
+        .set_view(cfg.width as f32 / cfg.height.max(1) as f32, true);
     outln!("edge mode running: work normally underneath; Ctrl+C here to quit.");
 
     let mut last_draw = std::time::Instant::now();

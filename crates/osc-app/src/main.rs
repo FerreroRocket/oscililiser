@@ -66,6 +66,7 @@ mod tree;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use osc_analysis::Analyzer;
 use osc_audio::sync_out::{self, CaptureSide, StateDelay, SyncParams};
+use osc_core::stereo::Stereo;
 use osc_core::{Config, Event, MusicState, VoiceFrame, Waveform};
 use osc_director::Director;
 use osc_render::Renderer;
@@ -503,9 +504,13 @@ pub(crate) fn low_latency_present(
     paced.then(|| Duration::from_secs_f64(1.0 / fps.clamp(10.0, 1000.0)))
 }
 
-/// Width / height of an output.
-pub(crate) fn aspect(width: u32, height: u32) -> f32 {
-    width.max(1) as f32 / height.max(1) as f32
+/// The settings' 3D.
+fn stereo(c: &osc_core::config::RenderConfig) -> Stereo {
+    Stereo {
+        mode: c.stereo,
+        strength: c.stereo_strength,
+        screen: c.stereo_screen,
+    }
 }
 
 struct Gpu {
@@ -675,6 +680,10 @@ pub(crate) struct Live {
     voices_wanted: Arc<AtomicBool>,
     /// Phase 14D: `show.quality` / `render.stage` changed; the renderer picks it up (`take_stage_update`).
     stage_update: bool,
+    /// 3D: the settings', until `X`, `-` or `+` changes it for this session.
+    stereo: Stereo,
+    /// It changed; the renderer doesn't know yet.
+    stereo_update: bool,
     /// The Twinkly tree, if `tree.enabled`.
     tree: Option<tree::Tree>,
 }
@@ -747,6 +756,17 @@ impl Live {
         {
             self.stage_update = true;
         }
+        // `X`, `-` and `+` change these too: only what was changed in the settings counts.
+        let was = self.stereo;
+        let want = stereo(&new.render);
+        if r.has("render.stereo") {
+            self.stereo.mode = want.mode;
+        }
+        if r.has("render.stereo_strength") {
+            self.stereo.strength = want.strength;
+        }
+        self.stereo.screen = want.screen;
+        self.stereo_update |= self.stereo != was;
         let mut c = self.director.controls();
         if r.has("director.palette") {
             c.palette = new.director.palette;
@@ -785,9 +805,8 @@ impl ApplicationHandler for App {
         }
         match self.create_gpu(event_loop) {
             Ok(g) => {
-                self.live
-                    .director
-                    .set_view(aspect(g.config.width, g.config.height), false);
+                // The Director hears of the picture's shape with the first frame.
+                self.live.stereo_update = true;
                 self.gpu = Some(g);
             }
             Err(e) => {
@@ -820,9 +839,7 @@ impl ApplicationHandler for App {
                     gpu.surface.configure(&gpu.device, &gpu.config);
                     gpu.renderer.resize(&gpu.device, size.width, size.height);
                     // Phase 14D: the rig follows the window's shape (also on a fullscreen toggle).
-                    self.live
-                        .director
-                        .set_view(aspect(size.width, size.height), false);
+                    self.live.stereo_update = true;
                 }
             }
             WindowEvent::RedrawRequested => self.draw(),
@@ -946,6 +963,15 @@ impl App {
                     Some(ctl) => ctl.nudge(if s.as_str() == "[" { -10.0 } else { 10.0 }),
                     None => outln!("[ / ] change the audio delay in --sync-out mode only"),
                 },
+                "x" => {
+                    self.live.stereo.mode = self.live.stereo.mode.next();
+                    self.live.stereo_update = true;
+                }
+                "-" | "+" | "=" => {
+                    let steps = if s.as_str() == "-" { -1 } else { 1 };
+                    self.live.stereo = self.live.stereo.deeper(steps);
+                    self.live.stereo_update = true;
+                }
                 "s" => {
                     c.strobe_enabled = !c.strobe_enabled;
                     outln!("strobe {}", if c.strobe_enabled { "ON" } else { "off" });
@@ -1002,6 +1028,15 @@ impl App {
             }
             _ => return,
         };
+        if std::mem::take(&mut self.live.stereo_update) {
+            let stereo = self.live.stereo;
+            if stereo != gpu.renderer.stereo() {
+                outln!("{}", stereo.describe());
+                gpu.renderer.set_stereo(stereo);
+            }
+            let view = stereo.view([gpu.config.width, gpu.config.height]);
+            self.live.director.set_view(view, false);
+        }
         stage_frame(&mut gpu.renderer, &gpu.adapter, &mut self.live, frame_s);
         let (scene, wave) = self.live.next();
         let view = frame.texture.create_view(&Default::default());
@@ -1269,6 +1304,8 @@ fn main() -> Result<()> {
         ),
         voices_wanted,
         stage_update: false,
+        stereo: stereo(&config.render),
+        stereo_update: true,
         tree: tree::Tree::start(&config.tree),
     };
     if !config.flash.strobe_enabled {
