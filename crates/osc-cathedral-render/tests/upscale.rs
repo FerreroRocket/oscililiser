@@ -292,23 +292,40 @@ fn floor_errors(at: impl Fn(u32) -> CathedralState) -> Option<[f32; 2]> {
     Some([error(false)?, error(true)?])
 }
 
+/// Walking over the floor under bright windows.
+fn floor_walk(n: u32) -> CathedralState {
+    let mut s = scene(n);
+    let t = n as f32;
+    s.keys[1].target = [0.0, 10.0, -40.0];
+    s.windows = 3.0;
+    s.colors = [[2.0, 0.6, 0.3], [0.3, 0.8, 2.0], [1.0; 3], [1.5; 3]];
+    s.camera.pos[2] = 0.0;
+    s.camera.pos[0] += 0.02 * t;
+    s.camera.pos[2] -= 0.05 * t;
+    s.camera.yaw += 0.006 * t;
+    s.camera.pitch = -0.3;
+    s
+}
+
 #[test]
 fn the_floor_keeps_its_reflections() {
-    let walk = |n: u32| {
-        let mut s = scene(n);
-        let t = n as f32;
-        s.keys[1].target = [0.0, 10.0, -40.0];
-        s.windows = 3.0;
-        s.colors = [[2.0, 0.6, 0.3], [0.3, 0.8, 2.0], [1.0; 3], [1.5; 3]];
-        s.camera.pos[2] = 0.0;
-        s.camera.pos[0] += 0.02 * t;
-        s.camera.pos[2] -= 0.05 * t;
-        s.camera.yaw += 0.006 * t;
-        s.camera.pitch = -0.3;
-        s
+    let Some(e) = floor_errors(floor_walk) else {
+        return;
     };
-    let Some(e) = floor_errors(walk) else { return };
     eprintln!("{e:?}");
     // 1.8 when the upscaler got the reflections with the floor, which moves differently.
+    assert!(e[1] < e[0] * 1.6, "{e:?}");
+}
+
+#[test]
+fn the_neon_floor_dims_its_reflections() {
+    let Some(e) = floor_errors(|n| {
+        let mut s = floor_walk(n);
+        s.floor.neon = 1.0;
+        s
+    }) else {
+        return;
+    };
+    eprintln!("{e:?}");
     assert!(e[1] < e[0] * 1.6, "{e:?}");
 }

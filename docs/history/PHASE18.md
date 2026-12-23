@@ -57,6 +57,11 @@ Reported: the distant neon skeleton turned murky, and lights reflected in the fl
 - **The floor's reflections** neither (`floor_over.wgsl`): a reflection moves differently from the floor it is in, and
   an upscaler follows only one motion per pixel. The mirror image also had no jitter, and shrank with the picture; it is
   now half the finished picture's size, as without an upscaler.
+  They have the floor's own full-size depth (the brass lies 3 mm above the marble) and four samples, are dimmed by the
+  neon floor like the rest of it, and go through `settle.rs`, which steadies the scene without an upscaler. Shimmer of
+  the reflections in a walk (lab, frame against the mean of its neighbours): 2.8 without an upscaler, 4.3 with one
+  before that step, 2.5 after. Brass strips thinner than the small picture can show let the reflection through:
+  the upscaler spreads their light, and cut out they would be black lines.
 - `form_tex` (normals, roughness) is no longer sharpened beyond what the full size shows: glints flickered.
 - Without an upscaler the pictures are unchanged. OptiScaler was looked at for frame generation: its OptiFG needs
   DirectX 12, its other inputs a game that already has frame generation or hooks a DirectX swapchain.

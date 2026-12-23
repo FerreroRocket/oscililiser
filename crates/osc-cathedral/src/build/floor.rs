@@ -11,7 +11,8 @@ use osc_core::cathedral::Zone;
 /// Slab size.
 const S: f32 = 2.0;
 
-/// A brass strip along points on the floor.
+/// A brass strip along points on the floor. Its cell tells the renderer how it lies: the direction across it in
+/// 1/1024 of a half turn from x to z, and above that its width in 0.1 mm.
 fn strip(m: &mut Mesh, pts: &[(f32, f32)], ringed: bool, w: f32) {
     if m.lod {
         return;
@@ -24,9 +25,12 @@ fn strip(m: &mut Mesh, pts: &[(f32, f32)], ringed: bool, w: f32) {
             let d = (b - a).unit();
             let s = d.cross(Y) * (w / 2.0);
             let e = d * (w * 0.25);
+            let across = s.2.atan2(s.0).rem_euclid(std::f32::consts::PI) / std::f32::consts::PI;
+            let lies = ((across * 1024.0) as u32 % 1024) | (((w * 1e4) as u32) << 10);
             let k = [a - s - e, a + s - e, b + s + e, b - s + e].map(|p| m.push(p, Y));
             for q in k {
                 m.verts[q as usize].vein = 1.0;
+                m.verts[q as usize].cell = lies;
             }
             m.quad(k[0], k[1], k[2], k[3]);
         }

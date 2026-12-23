@@ -45,7 +45,8 @@ pub struct Vertex {
     pub edge: u8,
     /// See [`material`].
     pub material: u8,
-    /// Pane id for GLASS (its colour cell), else a carving id. Free to use as a random seed.
+    /// Pane id for GLASS (its colour cell), else a carving id. Free to use as a random seed. For the floor's
+    /// brass: how the strip lies (build/floor.rs).
     pub cell: u32,
 }
 

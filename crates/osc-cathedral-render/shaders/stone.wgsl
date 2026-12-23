@@ -180,6 +180,12 @@ fn dist_to(p: vec3<f32>) -> f32 {
     return dot(p - F.eye.xyz, F.cam_fwd.xyz);
 }
 
+// How far the floor has turned to the neon world's dark glass, which dims everything on it to GLASS.
+const GLASS: f32 = 0.55;
+fn neon_floor(rest: vec3<f32>) -> f32 {
+    let sk = F.skin2.z;
+    return max(smoothstep(0.0, 0.06, sk - dissolve_at(rest) * 0.98) * step(1e-4, sk), F.floor.y);
+}
 // What the mirrored view shows here.
 fn reflection(clip: vec2<f32>, g1: vec4<f32>, g2: vec4<f32>, dist: f32, fres: f32) -> vec3<f32> {
     // It shares our screen coordinates. A breath of waviness, more blur far off.
@@ -204,7 +210,7 @@ fn mirrored_light(i: VsOut) -> vec3<f32> {
     let dist = length(to_eye);
     let nv = max(dot(flat_n, to_eye / max(dist, 1e-3)), 0.02);
     let k = smoothstep(0.8, 0.98, flat_n.y) * step(i.now.y, 0.35) * step(0.5, S.eye.w);
-    return reflection(i.clip.xy, g1, g2, dist, 0.05 + 0.95 * falloff(nv, 4.0)) * k;
+    return reflection(i.clip.xy, g1, g2, dist, 0.05 + 0.95 * falloff(nv, 4.0)) * k * mix(1.0, GLASS, neon_floor(i.rest.xyz));
 }
 
 fn shade(i: VsOut, front: bool) -> vec4<f32> {
@@ -457,12 +463,12 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         // The ground of the neon world: dark glass with a fine grid.
         let sk = F.skin2.z;
         if max(sk, F.floor.y) > 0.0 && zone == ZONE_FLOOR {
-            let gone = max(smoothstep(0.0, 0.06, sk - dissolve_at(rest) * 0.98) * step(1e-4, sk), F.floor.y);
+            let gone = neon_floor(rest);
             let cell = abs(fract(rest.xz / 1.75 + 0.5) - 0.5) * 1.75;
             let line = max(1.0 - smoothstep(0.012, 0.022 + px * 1.3, cell.x), 1.0 - smoothstep(0.012, 0.022 + px * 2.2 / max(nv, 0.12) * 0.35, cell.y));
             let wave = 0.35 + 0.65 * pow(unit(cos(rest.z * 0.16 + F.stone.w * 0.9)), 4.0) + F.world3.y;
             let fadeout = 1.0 / (1.0 + px * 45.0);
-            color = mix(color, color * 0.55 + F.colors[2].rgb * 0.01, gone);
+            color = mix(color, color * GLASS + F.colors[2].rgb * 0.01, gone);
             color += gone * theme * line * wave * fadeout * (0.35 + 0.5 * max(F.skin2.w, F.floor.y));
         }
     }

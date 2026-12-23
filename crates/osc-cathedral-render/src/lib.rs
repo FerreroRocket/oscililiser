@@ -31,6 +31,7 @@ mod post;
 pub mod quality;
 pub mod rebuild;
 pub mod scene;
+mod settle;
 mod skins;
 pub mod text;
 mod timer;
@@ -46,10 +47,11 @@ use osc_cathedral::Model;
 use osc_core::VoiceFrame;
 use osc_core::cathedral::{CathedralState, KeyLight, NUM_KEYS};
 use osc_core::config::{CathedralLook, ShowQuality};
-use pipes::{Builder, OverPipes, PassPipes, SharedPipes};
+use pipes::{Builder, FLOOR_SAMPLES, OverPipes, PassPipes, SharedPipes};
 use post::{Post, attach, make_target, target};
 use quality::{Governor, Tier};
 use scene::{Pick, Scene};
+use settle::{Settle, SettleTargets};
 use timer::Timer;
 use upscale::Upscaler;
 use world::World;
@@ -147,6 +149,9 @@ struct Small {
     depth: wgpu::BindGroup,
     /// Group 3 of what is drawn over it.
     over: wgpu::BindGroup,
+    /// The floor at the full size: depth and reflections.
+    floor_depth: wgpu::TextureView,
+    floor: SettleTargets,
     /// The upscaler's output.
     full: wgpu::TextureView,
     size: [u32; 2],
@@ -161,6 +166,7 @@ struct Moving {
     over: OverPipes,
     view: FrameBind,
     sampler: wgpu::Sampler,
+    settle: Settle,
 }
 
 /// The renderer: owns the church's GPU buffers and every pass.
@@ -292,6 +298,7 @@ impl CathedralRenderer {
         self.governor = Governor::default();
         if let Some(m) = &mut self.moving {
             m.motion.forget();
+            m.settle.forget();
         }
         self.set_quality(self.quality);
     }
@@ -406,6 +413,7 @@ impl CathedralRenderer {
                 pipes,
                 over,
                 view: self.frame.bind(device),
+                settle: Settle::new(device),
                 sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                     label: Some("haze"),
                     mag_filter: wgpu::FilterMode::Linear,
@@ -532,9 +540,20 @@ impl CathedralRenderer {
             _ => None,
         };
         let classic = look.is_none();
-        let small = full.zip(self.moving.as_ref()).map(|(full, m)| {
+        let small = full.zip(self.moving.as_mut()).map(|(full, m)| {
             let joined = target(device, "scene and haze", size, HDR, 1);
             let bind = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+            // Without a mirror nothing is drawn there.
+            let at = if t.tier.mirror { self.output } else { [1, 1] };
+            let floor_depth = target(device, "floor depth", at, DEPTH, FLOOR_SAMPLES);
+            let floor = m.settle.targets(
+                device,
+                &m.over.settle,
+                at,
+                FLOOR_SAMPLES,
+                &floor_depth,
+                &m.sampler,
+            );
             Small {
                 over: device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("over"),
@@ -548,11 +567,14 @@ impl CathedralRenderer {
                 }),
                 join: self.post.join_group(
                     device,
-                    look.as_ref().map_or(&hdr, |l: &LookTargets| &l.color),
+                    look.as_ref()
+                        .map_or(&hdr, |l: &LookTargets| &l.settle.color),
                     &haze,
                 ),
                 motion: target(device, "motion", size, MOTION, 1),
                 depth: m.motion.depth_group(device, &depth),
+                floor_depth,
+                floor,
                 joined,
                 full,
                 size: self.output,
@@ -839,7 +861,7 @@ impl CathedralRenderer {
         {
             let color = match (&targets.look, &targets.msaa) {
                 (Some(l), _) => wgpu::RenderPassColorAttachment {
-                    view: &l.color,
+                    view: &l.settle.color,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -921,14 +943,14 @@ impl CathedralRenderer {
         if let (None, Some(l), Some(t), Some(p)) =
             (&targets.small, &mut self.look, &targets.look, &tiered.look)
         {
-            l.settle(
+            l.settle.encode(
                 queue,
                 encoder,
-                p,
-                t,
-                &targets.hdr,
+                &p.settle,
+                &t.settle,
+                (&targets.hdr, clear),
                 &self.main,
-                (&camera, s.time, s.exposure),
+                (&camera, s.time, Some(s.exposure)),
                 &mut self.timer,
             );
         }
@@ -960,7 +982,7 @@ impl CathedralRenderer {
         // ---- the full size from this frame and the ones before
         let mut failed = None;
         if let (Some(small), Some(m), Some(upscaler)) =
-            (&targets.small, &self.moving, &mut self.upscaler)
+            (&targets.small, &mut self.moving, &mut self.upscaler)
         {
             self.post.join(
                 encoder,
@@ -1003,24 +1025,60 @@ impl CathedralRenderer {
             };
             failed = upscaler.encode(device, queue, encoder, &frame).err();
             // Not over a picture that has them already.
-            if (lines || reflect) && failed.is_none() {
-                let writes = self.timer.as_mut().and_then(|t| t.render("over"));
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("over"),
-                    color_attachments: &[attach(&small.full, wgpu::LoadOp::Load)],
-                    timestamp_writes: writes,
-                    ..Default::default()
-                });
-                pass.set_bind_group(0, &m.view.group, &[]);
-                pass.set_bind_group(1, &scene.group, &[]);
-                pass.set_bind_group(3, &small.over, &[]);
-                pass.set_bind_group(2, &targets.material, &[]);
+            if failed.is_none() {
+                let over = |encoder: &mut wgpu::CommandEncoder,
+                            timer: &mut Option<Timer>,
+                            color,
+                            depth| {
+                    let writes = timer.as_mut().and_then(|t| t.render("over"));
+                    let mut pass = encoder
+                        .begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("over"),
+                            color_attachments: &[color],
+                            depth_stencil_attachment: depth,
+                            timestamp_writes: writes,
+                            ..Default::default()
+                        })
+                        .forget_lifetime();
+                    pass.set_bind_group(0, &m.view.group, &[]);
+                    pass.set_bind_group(1, &scene.group, &[]);
+                    pass.set_bind_group(2, &targets.material, &[]);
+                    pass.set_bind_group(3, &small.over, &[]);
+                    pass
+                };
                 if let Some(list) = &floor_list {
-                    scene.bind_meshes(&mut pass);
-                    pass.set_pipeline(&m.over.floor);
-                    scene.draw(&mut pass, list, false);
+                    {
+                        let color = attach(&small.floor.color, clear);
+                        let depth = depth_ops(&small.floor_depth, wgpu::StoreOp::Store);
+                        let mut pass = over(encoder, &mut self.timer, color, Some(depth));
+                        scene.bind_meshes(&mut pass);
+                        for pipeline in [&m.over.floor_depth, &m.over.floor] {
+                            pass.set_pipeline(pipeline);
+                            scene.draw(&mut pass, list, false);
+                        }
+                    }
+                    let mut camera = camera;
+                    camera.jitter = [0.0; 2];
+                    m.settle.encode(
+                        queue,
+                        encoder,
+                        &m.over.settle,
+                        &small.floor,
+                        (&small.full, wgpu::LoadOp::Load),
+                        &m.view,
+                        (&camera, s.time, tier.new_look.then_some(s.exposure)),
+                        &mut self.timer,
+                    );
+                } else {
+                    m.settle.forget();
                 }
                 if lines {
+                    let mut pass = over(
+                        encoder,
+                        &mut self.timer,
+                        attach(&small.full, wgpu::LoadOp::Load),
+                        None,
+                    );
                     pass.set_pipeline(&m.over.lines);
                     scene.draw_lines(&mut pass, line_list.as_ref().unwrap_or(&main_list));
                 }

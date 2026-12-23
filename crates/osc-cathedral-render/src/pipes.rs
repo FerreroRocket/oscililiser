@@ -3,6 +3,7 @@
 use crate::frame::{DEPTH, HDR, shader};
 use crate::motion;
 use crate::scene::Scene;
+use crate::settle::SettlePipe;
 
 const GEOMETRY: &str = include_str!("../shaders/geometry.wgsl");
 const SKINS: &str = include_str!("../shaders/skins.wgsl");
@@ -54,10 +55,17 @@ pub struct SharedPipes {
     pub mirror_lines: wgpu::RenderPipeline,
 }
 
+/// Samples of the floor drawn after an upscaler.
+pub const FLOOR_SAMPLES: u32 = 4;
+
 /// What is drawn after an upscaler, at the full size, and the layout of its group 3.
 pub struct OverPipes {
     pub lines: wgpu::RenderPipeline,
+    /// The brass lies 3 mm above the marble: the small picture's depth can't tell them apart.
+    pub floor_depth: wgpu::RenderPipeline,
     pub floor: wgpu::RenderPipeline,
+    /// Adds what these two drew.
+    pub settle: SettlePipe,
     pub layout: wgpu::BindGroupLayout,
 }
 
@@ -426,7 +434,17 @@ impl Builder {
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
-        let make = |parts: &[&str], vs, fs, buffers: &[_], cull_mode, blend| {
+        let make = |parts: &[&str],
+                    vs,
+                    fs,
+                    buffers: &[_],
+                    cull_mode,
+                    blend,
+                    depth: Option<(bool, wgpu::CompareFunction)>| {
+            let mask = match depth {
+                Some((true, _)) => wgpu::ColorWrites::empty(),
+                _ => wgpu::ColorWrites::ALL,
+            };
             let module = shader(device, "over", parts);
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("over"),
@@ -441,13 +459,23 @@ impl Builder {
                     cull_mode,
                     ..Default::default()
                 },
-                depth_stencil: None,
-                multisample: Default::default(),
+                depth_stencil: depth.map(|(write, compare)| wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(write),
+                    depth_compare: Some(compare),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    // The floor is smoothed as the scene is without an upscaler.
+                    count: if depth.is_some() { FLOOR_SAMPLES } else { 1 },
+                    ..Default::default()
+                },
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some(fs),
                     compilation_options: Default::default(),
-                    targets: &[hdr(Some(blend), wgpu::ColorWrites::ALL)],
+                    targets: &[hdr(blend, mask)],
                 }),
                 multiview_mask: None,
                 cache: None,
@@ -456,13 +484,24 @@ impl Builder {
         let lines = [GEOMETRY, LINES, OVER, LINES_OVER];
         let floor = [GEOMETRY, SKINS, STONE, LOOK_CLASSIC, OVER, FLOOR_OVER];
         OverPipes {
+            settle: SettlePipe::new(device, &self.frame, FLOOR_SAMPLES, Some(ADD)),
             lines: make(
                 &lines,
                 "vs_line",
                 "fs_line_over",
                 &Scene::LINE_BUFFERS,
                 None,
-                MAX,
+                Some(MAX),
+                None,
+            ),
+            floor_depth: make(
+                &floor,
+                "vs_depth",
+                "fs_none",
+                &Scene::BUFFERS,
+                Some(wgpu::Face::Back),
+                None,
+                Some((true, wgpu::CompareFunction::Greater)),
             ),
             floor: make(
                 &floor,
@@ -470,7 +509,8 @@ impl Builder {
                 "fs_floor_over",
                 &Scene::BUFFERS,
                 Some(wgpu::Face::Back),
-                ADD,
+                None,
+                Some((false, wgpu::CompareFunction::Equal)),
             ),
             layout,
         }
