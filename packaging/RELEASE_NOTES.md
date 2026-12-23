@@ -1,3 +1,11 @@
+## New in 0.8.5: 3D, controllers and an FPV drone
+- **Stereoscopic 3D** in the visualiser and the Cathedral: cross-eye and parallel view for the bare eyes, side by side and top and bottom for 3D projectors and televisions. A strength slider goes from barely there to far too much. In the Cathedral, `X` changes the mode and `-` and `+` the strength. It's off by default.
+- **Controllers in the Cathedral:** plug in an Xbox, PlayStation or most other pads to walk and look around, change the world and break the building. `H` prints the buttons.
+- **Fly it like an FPV drone:** press `Y` for real acro flying, with gravity, momentum, flips and Betaflight rates (960 degrees a second to start with). Thrust, mass (tiny whoop to 5") and camera angle are on the Cathedral tab. Prefer plain flying? Untick **Pad flies like an FPV drone**.
+- **RC radios too:** connect an EdgeTX or OpenTX radio by USB in joystick mode and raise the throttle to take off; `V` lands. If a stick does the wrong thing, change `radio_channels` on the Advanced tab.
+- With 3D off and no controller, everything looks and works as in 0.8.0.
+- The flash safety limits are unchanged, and cover 3D too.
+
 ## New in 0.8.0: NVIDIA DLSS in the Cathedral
 - **DLSS upscaling** for NVIDIA RTX cards: the church is drawn smaller and DLSS rebuilds it at your screen's size. Switch it on in the panel's Cathedral tab, or press `U` inside. It's off by default.
 - **Faster:** in a benchmark on an RTX 4060 Ti at 3440x1440, about 20 % more frames per second, 25 % with reactive worlds, and the slowest moments improved most.

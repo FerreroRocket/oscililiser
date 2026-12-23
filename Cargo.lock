@@ -2573,7 +2573,7 @@ dependencies = [
 
 [[package]]
 name = "osc-analysis"
-version = "0.8.0"
+version = "0.8.5"
 dependencies = [
  "criterion",
  "osc-core",
@@ -2583,7 +2583,7 @@ dependencies = [
 
 [[package]]
 name = "osc-app"
-version = "0.8.0"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2615,14 +2615,14 @@ dependencies = [
 
 [[package]]
 name = "osc-audio"
-version = "0.8.0"
+version = "0.8.5"
 dependencies = [
  "rtrb",
 ]
 
 [[package]]
 name = "osc-cathedral"
-version = "0.8.0"
+version = "0.8.5"
 dependencies = [
  "bytemuck",
  "osc-core",
@@ -2632,7 +2632,7 @@ dependencies = [
 
 [[package]]
 name = "osc-cathedral-render"
-version = "0.8.0"
+version = "0.8.5"
 dependencies = [
  "bytemuck",
  "osc-cathedral",
@@ -2645,7 +2645,7 @@ dependencies = [
 
 [[package]]
 name = "osc-core"
-version = "0.8.0"
+version = "0.8.5"
 dependencies = [
  "serde",
  "toml",
@@ -2653,7 +2653,7 @@ dependencies = [
 
 [[package]]
 name = "osc-director"
-version = "0.8.0"
+version = "0.8.5"
 dependencies = [
  "osc-core",
  "osc-scape",
@@ -2663,7 +2663,7 @@ dependencies = [
 
 [[package]]
 name = "osc-dlss"
-version = "0.8.0"
+version = "0.8.5"
 dependencies = [
  "dlss_wgpu",
  "osc-cathedral-render",
@@ -2673,7 +2673,7 @@ dependencies = [
 
 [[package]]
 name = "osc-lab"
-version = "0.8.0"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "clap",
@@ -2695,7 +2695,7 @@ dependencies = [
 
 [[package]]
 name = "osc-panel"
-version = "0.8.0"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "egui",
@@ -2714,7 +2714,7 @@ dependencies = [
 
 [[package]]
 name = "osc-render"
-version = "0.8.0"
+version = "0.8.5"
 dependencies = [
  "bytemuck",
  "osc-core",
@@ -2728,7 +2728,7 @@ dependencies = [
 
 [[package]]
 name = "osc-scape"
-version = "0.8.0"
+version = "0.8.5"
 dependencies = [
  "osc-core",
  "toml",
@@ -2736,7 +2736,7 @@ dependencies = [
 
 [[package]]
 name = "osc-settings"
-version = "0.8.0"
+version = "0.8.5"
 dependencies = [
  "osc-core",
  "toml",
@@ -2744,7 +2744,7 @@ dependencies = [
 
 [[package]]
 name = "osc-show"
-version = "0.8.0"
+version = "0.8.5"
 dependencies = [
  "osc-core",
  "toml",
