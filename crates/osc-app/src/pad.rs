@@ -4,19 +4,23 @@
 //! but [`Pads`], which asks Windows, is plain arithmetic.
 
 use crate::cathedral::Command;
-use osc_cathedral::WalkInput;
+use osc_cathedral::{Sticks, WalkInput, WalkMode};
 use osc_core::config::CathedralConfig;
 
 /// What the buttons do (printed with the keys).
 pub const HELP: &str = "\
-  controller: left stick walk (click: run) · right stick look · A jump (up) · B down (flying) · right trigger run
-  Y walk / fly · X neon skeleton · left trigger building whole / broken / auto · LB RB world · Menu tour · View frames per second
+  controller: left stick walk (click: run) · right stick look · A jump · right trigger run
+  Y walk / fly, as an FPV drone: left stick throttle and turn · right stick lean · right trigger boost
+    or, with that off (control panel): sticks as in walking · A up · B down
+  X neon skeleton · left trigger building whole / broken / auto · LB RB world · Menu tour · View frames per second
   D-pad down strobe on / off · up 3D · left right 3D strength · right stick click reactive worlds
   (PlayStation: A is cross, B circle, X square, Y triangle)";
 
 /// A stick this near its middle is let go; this far out it is all the way.
 const DEAD: f32 = 0.15;
 const FULL: f32 = 0.95;
+/// The same for one direction of a drone's stick, which must not wake the other.
+const DRONE_DEAD: f32 = 0.1;
 /// Turning with the stick all the way over, at `controller_sensitivity` 1. Radians per second, across and up.
 const TURN: [f32; 2] = [3.0, 2.0];
 
@@ -45,6 +49,8 @@ pub enum Button {
 /// A controller as it is now, and the buttons pressed since the last look at it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Pad {
+    /// Is there one?
+    pub there: bool,
     /// Right and up are positive, −1..1.
     pub left: [f32; 2],
     pub right: [f32; 2],
@@ -83,6 +89,25 @@ fn stick(v: [f32; 2]) -> [f32; 2] {
     v.map(|x| x / len * far)
 }
 
+/// One direction of a drone's stick.
+fn lever(x: f32) -> f32 {
+    if !x.is_finite() {
+        return 0.0;
+    }
+    ((x.abs() - DRONE_DEAD) / (FULL - DRONE_DEAD)).clamp(0.0, 1.0) * x.signum()
+}
+
+/// The controller as a drone's: throttle and heading on the left, lean on the right ("mode 2").
+fn sticks(pad: &Pad) -> Sticks {
+    Sticks {
+        throttle: lever(pad.left[1]),
+        yaw: lever(pad.left[0]),
+        pitch: lever(pad.right[1]),
+        roll: lever(pad.right[0]),
+        boost: pad.right_trigger,
+    }
+}
+
 /// Turns what the controller does into walking.
 #[derive(Debug, Default)]
 pub struct Legs {
@@ -92,7 +117,24 @@ pub struct Legs {
 
 impl Legs {
     /// This frame's movement; all zero when nobody touches the controller.
-    pub fn walk(&mut self, pad: &Pad, config: &CathedralConfig, dt: f32) -> WalkInput {
+    pub fn step(
+        &mut self,
+        pad: &Pad,
+        config: &CathedralConfig,
+        mode: WalkMode,
+        dt: f32,
+    ) -> WalkInput {
+        if mode == WalkMode::Fly && config.controller_fpv {
+            self.sprint = false;
+            return WalkInput {
+                drone: pad.there.then(|| sticks(pad)),
+                ..Default::default()
+            };
+        }
+        self.walk(pad, config, dt)
+    }
+
+    fn walk(&mut self, pad: &Pad, config: &CathedralConfig, dt: f32) -> WalkInput {
         let [right, forward] = stick(pad.left);
         if pad.pressed.contains(&Button::LeftStick) {
             self.sprint = true;
@@ -117,6 +159,7 @@ impl Legs {
             look: [0.0; 2],
             turn: [look[0] * gain * TURN[0], look[1] * gain * TURN[1] * up],
             run: self.sprint || pad.right_trigger,
+            drone: None,
         }
     }
 }
@@ -131,6 +174,7 @@ pub fn both(keys: WalkInput, pad: WalkInput) -> WalkInput {
         look: keys.look,
         turn: pad.turn,
         run: keys.run || pad.run,
+        drone: pad.drone,
     }
 }
 
@@ -200,6 +244,7 @@ impl Pads {
             }
         }
         if let Some(p) = self.active.and_then(|id| g.connected_gamepad(id)) {
+            pad.there = true;
             pad.left = [p.value(Axis::LeftStickX), p.value(Axis::LeftStickY)];
             pad.right = [p.value(Axis::RightStickX), p.value(Axis::RightStickY)];
             pad.south = p.is_pressed(B::South);
@@ -308,6 +353,31 @@ mod tests {
         assert!(!legs.walk(&pad, &config, DT).run);
         pad.right_trigger = true;
         assert!(legs.walk(&pad, &config, DT).run);
+    }
+
+    #[test]
+    fn flying_is_a_drones_sticks() {
+        let pad = Pad {
+            there: true,
+            left: [0.05, 1.0],
+            right: [-1.0, 0.0],
+            ..Default::default()
+        };
+        let fly = |pad: &Pad, fpv| {
+            let config = CathedralConfig {
+                controller_fpv: fpv,
+                ..Default::default()
+            };
+            Legs::default().step(pad, &config, WalkMode::Fly, DT)
+        };
+        let w = fly(&pad, true);
+        let s = w.drone.unwrap();
+        assert_eq!((s.throttle, s.yaw, s.pitch, s.roll), (1.0, 0.0, 0.0, -1.0));
+        assert_eq!((w.forward, w.turn), (0.0, [0.0; 2]));
+        // Unplugged, or the window left: nobody flies it.
+        assert_eq!(fly(&Pad::default(), true).drone, None);
+        // Off: as before there was a drone.
+        assert_eq!(fly(&pad, false), walk(&pad));
     }
 
     #[test]

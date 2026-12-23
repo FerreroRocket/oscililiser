@@ -41,12 +41,18 @@ scanned materials, soft and contact shadows and lit haze. **Classic** is the 0.5
 |---|---|
 | left stick · click it | walk · run |
 | right stick · click it | look · reactive worlds on / off |
-| A (cross) · B (circle) · right trigger | jump, up when flying · down when flying · run |
+| A (cross) · right trigger | jump · run |
 | X (square) · Y (triangle) · left trigger | neon skeleton · walk / fly · building whole / broken / auto |
 | LB RB · Menu · View | world before / after · tour · frames per second |
 | D-pad down · up · left right | strobe on / off · 3D · 3D strength |
 
-`cathedral.controller_sensitivity` and `controller_invert_y` are on the Advanced tab.
+Flying with a controller is like an FPV drone (acro: nothing levels it). Left stick: up and down is throttle, with the middle
+just carrying its weight, left and right turn it. Right stick: forward and back tip the nose, left and right roll. Right
+trigger: boost. `Y` twice puts you back on your feet. With `cathedral.controller_fpv` off the sticks fly as they walk, A
+goes up and B down. Keys and mouse always fly the plain way.
+
+`cathedral.controller_sensitivity`, `controller_invert_y` (looking), `drone_camera_tilt_deg` and `drone_power` are on the
+Advanced tab.
 
 > **Photosensitivity warning:** this project produces flashing images. All strobes are rate-limited
 > (default ≤3 flashes/second) and can be turned off entirely.

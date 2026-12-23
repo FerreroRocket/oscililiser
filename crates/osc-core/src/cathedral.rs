@@ -77,7 +77,7 @@ pub struct CathedralCamera {
     pub yaw: f32,
     /// Radians. Positive looks up.
     pub pitch: f32,
-    /// Radians. Small (shake, tour banking).
+    /// Radians. Positive leans left. Small (shake), but anything in a drone.
     pub roll: f32,
     /// Vertical field of view. Degrees.
     pub fov_deg: f32,

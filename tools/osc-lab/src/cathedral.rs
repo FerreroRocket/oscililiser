@@ -27,11 +27,11 @@ pub enum View {
     Walk,
     /// The automatic tour.
     Tour,
-    /// Fixed: position, yaw and pitch (radians).
-    Fixed([f32; 3], f32, f32),
+    /// Fixed: position; yaw, pitch and roll (radians).
+    Fixed([f32; 3], [f32; 3]),
 }
 
-/// `walk`, `tour` or `x,y,z,yaw,pitch` (metres and degrees).
+/// `walk`, `tour` or `x,y,z,yaw,pitch`, perhaps with `,roll` (metres and degrees).
 fn parse_view(s: &str) -> Result<View, String> {
     match s {
         "walk" => return Ok(View::Walk),
@@ -42,11 +42,16 @@ fn parse_view(s: &str) -> Result<View, String> {
         .split(',')
         .map(|x| x.trim().parse::<f32>().map_err(|e| format!("{x}: {e}")))
         .collect::<Result<_, _>>()?;
+    let finite = v.iter().all(|x| x.is_finite());
     match v[..] {
-        [x, y, z, yaw, pitch] if v.iter().all(|x| x.is_finite()) => {
-            Ok(View::Fixed([x, y, z], yaw.to_radians(), pitch.to_radians()))
+        [x, y, z, yaw, pitch, ref roll @ ..] if finite && roll.len() < 2 => {
+            let roll = roll.first().copied().unwrap_or(0.0);
+            let turned = [yaw, pitch, roll].map(f32::to_radians);
+            Ok(View::Fixed([x, y, z], turned))
         }
-        _ => Err(format!("expected walk, tour or x,y,z,yaw,pitch, got `{s}`")),
+        _ => Err(format!(
+            "expected walk, tour or x,y,z,yaw,pitch[,roll], got `{s}`"
+        )),
     }
 }
 
@@ -98,7 +103,7 @@ pub struct CathedralArgs {
     /// new | classic (default: `cathedral.look`).
     #[arg(long, value_parser = crate::render::parse_look)]
     look: Option<CathedralLook>,
-    /// walk | tour | "x,y,z,yaw,pitch" (metres; degrees, yaw 0 looks at the altar, positive left).
+    /// walk | tour | "x,y,z,yaw,pitch[,roll]" (metres; degrees, yaw 0 looks at the altar, positive left).
     #[arg(long, default_value = "walk", value_parser = parse_view, allow_hyphen_values = true)]
     view: View,
     /// Colour theme (default: `cathedral.theme`).
@@ -268,7 +273,7 @@ impl Show {
         });
         let mut state = self.last;
         state.camera = match self.view {
-            View::Fixed(pos, yaw, pitch) => fixed(pos, yaw, pitch, self.fov_deg, &self.last.camera),
+            View::Fixed(pos, turned) => fixed(pos, turned, self.fov_deg, &self.last.camera),
             _ => self.walker.camera(&self.last),
         };
         (state, voices, music)
@@ -278,8 +283,7 @@ impl Show {
 /// A fixed camera plus the show's offsets (shake).
 fn fixed(
     pos: [f32; 3],
-    yaw: f32,
-    pitch: f32,
+    [yaw, pitch, roll]: [f32; 3],
     fov_deg: f32,
     offset: &CathedralCamera,
 ) -> CathedralCamera {
@@ -287,7 +291,7 @@ fn fixed(
         pos: std::array::from_fn(|i| pos[i] + offset.pos[i]),
         yaw: yaw + offset.yaw,
         pitch: pitch + offset.pitch,
-        roll: offset.roll,
+        roll: roll + offset.roll,
         fov_deg: fov_deg + offset.fov_deg,
     }
 }
@@ -539,11 +543,13 @@ mod tests {
     fn views_parse() {
         assert_eq!(parse_view("walk"), Ok(View::Walk));
         assert_eq!(parse_view("tour"), Ok(View::Tour));
-        let Ok(View::Fixed(p, yaw, pitch)) = parse_view("-5, 1.7,-20,90,-10") else {
+        let Ok(View::Fixed(p, [yaw, pitch, roll])) = parse_view("-5, 1.7,-20,90,-10") else {
             panic!()
         };
         assert_eq!(p, [-5.0, 1.7, -20.0]);
-        assert!((yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6 && pitch < 0.0);
+        assert!((yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6 && pitch < 0.0 && roll == 0.0);
+        assert!(parse_view("1,2,3,4,5,-90").is_ok());
+        assert!(parse_view("1,2,3,4,5,6,7").is_err());
         assert!(parse_view("1,2,3").is_err());
         assert!(parse_view("1,2,3,4,nan").is_err());
     }

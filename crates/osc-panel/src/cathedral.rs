@@ -826,6 +826,7 @@ const VIEW_SLIDERS: [Slider; 5] = [
     ("AUTO-SCALE TO", "cathedral.target_fps", 0.0, 240.0, 10.0, Unit::Fps),
 ];
 
+const PAD_FPV: &str = "cathedral.controller_fpv";
 const PAD_SPEED: Slider = (
     "PAD SPEED",
     "cathedral.controller_sensitivity",
@@ -982,6 +983,14 @@ fn view_settings(panel: &mut Panel, ui: &mut Ui) {
     // The smallest window has no room left; the Advanced tab has it too.
     if ui.available_height() > 20.0 {
         slider(panel, ui, PAD_SPEED);
+        let mut fpv = panel.settings.bool_at(PAD_FPV);
+        if crt_check(ui, &mut fpv, "Pad flies like an FPV drone")
+            .on_hover_text(format!("Off: like walking in the air.\n{PAD_FPV}"))
+            .changed()
+        {
+            let r = panel.apply(PAD_FPV, Value::Boolean(fpv));
+            err(panel, r);
+        }
     }
 }
 
@@ -1065,6 +1074,7 @@ mod tests {
                     .unwrap_or_else(|e| panic!("{key} {}: {e}", c.0));
             }
         }
+        assert!(p.settings.bool_at(PAD_FPV));
         // Both ends of every slider are valid settings.
         for (_, key, lo, hi, ..) in SHOW_SLIDERS
             .into_iter()

@@ -31,6 +31,10 @@ Command line (from a terminal):
 Source and issues: https://github.com/FerreroRocket/oscililiser
 
 CONTROLLER (Cathedral; Xbox, PlayStation and most others): left stick walks
-(click it to run), right stick looks, A jumps, Y flies (A up, B down), left
+(click it to run), right stick looks, A jumps, Y flies, left
 trigger breaks the building, LB and RB change the world, Menu starts the tour,
 D-pad down turns the strobe off and on. H prints the rest.
+Flying is like an FPV drone: left stick throttle and turn, right stick pitch
+and roll, right trigger boost. Y twice puts you back on your feet. For plain
+flying (A up, B down) turn off "Pad flies like an FPV drone" in the control
+panel, or cathedral.controller_fpv on its Advanced tab.

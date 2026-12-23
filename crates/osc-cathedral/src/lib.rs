@@ -16,4 +16,4 @@ pub mod walk;
 pub use build::build;
 pub use conductor::{Conductor, Controls, Input};
 pub use model::Model;
-pub use walk::{WalkInput, WalkMode, Walker};
+pub use walk::{Sticks, WalkInput, WalkMode, Walker};

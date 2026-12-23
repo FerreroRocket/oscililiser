@@ -165,6 +165,12 @@ pub struct CathedralConfig {
     pub controller_sensitivity: f32,
     /// Controller: pushing the right stick up looks down.
     pub controller_invert_y: bool,
+    /// A controller flies an FPV drone; off: like walking in the air.
+    pub controller_fpv: bool,
+    /// The drone's camera looks up by this much from its nose. Degrees, 0..60.
+    pub drone_camera_tilt_deg: f32,
+    /// The drone's full thrust, in its own weights. 1.5..8.
+    pub drone_power: f32,
     /// Walking speed. m/s, 1..12.
     pub walk_speed: f32,
     /// Camera shake on heavy hits (0 = none). 0..1.5.
@@ -206,6 +212,9 @@ impl Default for CathedralConfig {
             mouse_sensitivity: 1.0,
             controller_sensitivity: 1.0,
             controller_invert_y: false,
+            controller_fpv: true,
+            drone_camera_tilt_deg: 20.0,
+            drone_power: 3.5,
             walk_speed: 4.0,
             shake: 0.6,
             tour_after_s: 45.0,
@@ -2079,6 +2088,8 @@ impl Config {
             ("fov_deg", k.fov_deg, 50.0, 100.0),
             ("mouse_sensitivity", k.mouse_sensitivity, 0.1, 5.0),
             ("controller_sensitivity", k.controller_sensitivity, 0.1, 5.0),
+            ("drone_camera_tilt_deg", k.drone_camera_tilt_deg, 0.0, 60.0),
+            ("drone_power", k.drone_power, 1.5, 8.0),
             ("walk_speed", k.walk_speed, 1.0, 12.0),
             ("shake", k.shake, 0.0, 1.5),
             ("tour_after_s", k.tour_after_s, 0.0, 3600.0),

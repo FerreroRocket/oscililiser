@@ -137,6 +137,7 @@ fn walk_input(held: &HashSet<KeyCode>) -> WalkInput {
         up: axis(&[Space], &[KeyC, ControlLeft, ControlRight]),
         look: [0.0; 2],
         turn: [0.0; 2],
+        drone: None,
         run: any(&[ShiftLeft, ShiftRight]),
     }
 }
@@ -982,12 +983,14 @@ impl App {
                 let dt = dt.min(MAX_DT);
                 let mut walk = walk_input(&self.held);
                 walk.look = std::mem::take(&mut self.look);
-                let walk_pad = self.legs.walk(&pad, &self.config.cathedral, dt);
+                let mode = self.walker.mode();
+                let walk_pad = self.legs.step(&pad, &self.config.cathedral, mode, dt);
                 walk = pad::both(walk, walk_pad);
                 let moving = walk.forward != 0.0
                     || walk.right != 0.0
                     || walk.up != 0.0
                     || walk.turn != [0.0; 2]
+                    || walk.drone.is_some_and(|s| s.touched())
                     || walk.look[0].abs() + walk.look[1].abs() >= LOOK_WAKES;
                 let after = self.config.cathedral.tour_after_s;
                 if let Some(m) = self.tour.update(self.walker.mode(), moving, after, now) {

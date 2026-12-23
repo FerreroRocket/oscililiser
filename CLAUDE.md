@@ -39,7 +39,7 @@ TOML config (serde) hot-reloaded with notify.
 - `osc-lab render <track> --at t --out f.png`, or `--clip a..b --out c.mp4`, with `[--style stage|hybrid|scope|classic|oscilliscape]
   [--quality low|medium|high] [--edge]`. Without a GPU, set `WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless`.
 - `osc-lab cathedral <track|annotation.toml> --at t --out f.png`, or `--clip a..b --out c.mp4`, with
-  `[--view walk|tour|"x,y,z,yaw,pitch"] [--look new|classic] [--theme ..] [--world ..] [--whole|--broken] [--skeleton] [--reactive] [--upscale 0.667] [--state-csv f]`;
+  `[--view walk|tour|"x,y,z,yaw,pitch[,roll]"] [--look new|classic] [--theme ..] [--world ..] [--whole|--broken] [--skeleton] [--reactive] [--upscale 0.667] [--state-csv f]`;
   `osc-lab cathedral-song --out song.wav` writes a synthesised drum & bass track to try it with.
 - `cargo run -p osc-app --release` opens the panel (Windows), which runs the visualiser as a child. Flags: `--visualise`,
   `--cathedral`, `--edge`, `--fullscreen`, `--windowed`, `--sync-out`, `--settings <file>`, `--list-devices`.

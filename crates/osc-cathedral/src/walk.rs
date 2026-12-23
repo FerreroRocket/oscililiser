@@ -1,5 +1,6 @@
 //! Walking, flying and the automatic tour.
 
+mod drone;
 mod tour;
 
 use crate::crumble::{Role, front, stands};
@@ -7,6 +8,8 @@ use crate::model::{Collider, Shape};
 use crate::plan::{
     ALTAR_Z, APSE_R, APSE_Z, CHAPEL_BACK, CROSSING_Z0, CROSSING_Z1, CROWN, TRANSEPT_END,
 };
+use drone::Drone;
+pub use drone::Sticks;
 use osc_core::cathedral::{CathedralCamera, CathedralState, Zone};
 use osc_core::config::CathedralConfig;
 use std::f32::consts::{PI, TAU};
@@ -38,10 +41,14 @@ const BOB: f32 = 0.035;
 const STRIDE: f32 = 1.6;
 /// Radians of turn per mouse count at sensitivity 1.
 const LOOK: f32 = 0.0022;
+/// Mouse counts in a frame that take over from a drone.
+const LOOK_TAKES: f32 = 3.0;
 const PITCH_MAX: f32 = 89.0 * PI / 180.0;
 /// The flight bubble: centre and radius. m.
 const BUBBLE: ([f32; 3], f32) = ([0.0, 10.0, -35.0], 160.0);
 /// Where walking is possible at all (the walls do the rest): x, then z from and to.
+/// Nothing flies lower. m
+const LOWEST: f32 = 0.3;
 const BOUND_X: f32 = TRANSEPT_END - RADIUS;
 const BOUND_Z: (f32, f32) = (APSE_Z - APSE_R - 2.0, -RADIUS);
 
@@ -72,6 +79,8 @@ pub struct WalkInput {
     pub turn: [f32; 2],
     /// Move faster.
     pub run: bool,
+    /// Flying as a drone: the sticks. None: nobody holds them (one in the air stops there).
+    pub drone: Option<Sticks>,
 }
 
 /// A glide from a frozen view into the current mode.
@@ -102,6 +111,12 @@ pub struct Walker {
     bob: f32,
     tour: Tour,
     glide: Option<Glide>,
+    /// Flying as a drone, from the first touch of its sticks until a key or the mouse is used.
+    drone: Option<Drone>,
+    /// Its camera's tilt (radians), full thrust over weight, and how fast it turns.
+    tilt: f32,
+    power: f32,
+    quick: f32,
     view: CathedralCamera,
     reach: Reach,
     /// The church was open: see [`Walker::bring_back`].
@@ -342,6 +357,10 @@ impl Walker {
             bob: 0.0,
             tour: Tour::default(),
             glide: None,
+            drone: None,
+            tilt: 0.0,
+            power: 1.0,
+            quick: 1.0,
             view,
             reach: Reach::default(),
             out: false,
@@ -357,6 +376,11 @@ impl Walker {
         self.speed = finite(config.walk_speed, 4.0).clamp(1.0, 12.0);
         self.sensitivity = finite(config.mouse_sensitivity, 1.0).clamp(0.1, 5.0);
         self.fov = finite(config.fov_deg, 72.0).clamp(50.0, 100.0);
+        self.tilt = finite(config.drone_camera_tilt_deg, 20.0)
+            .clamp(0.0, 60.0)
+            .to_radians();
+        self.power = finite(config.drone_power, 3.5).clamp(1.5, 8.0);
+        self.quick = finite(config.controller_sensitivity, 1.0).clamp(0.1, 5.0);
     }
 
     /// Current mode.
@@ -371,9 +395,10 @@ impl Walker {
         }
         self.mode = mode;
         self.glide = None;
+        self.drone = None;
         self.vel = [0.0; 3];
         self.yaw = self.view.yaw;
-        self.pitch = self.view.pitch;
+        self.pitch = self.view.pitch.clamp(-PITCH_MAX, PITCH_MAX);
         self.pos = self.view.pos;
         match mode {
             WalkMode::Walk => {
@@ -382,7 +407,7 @@ impl Walker {
                 self.floor = ground(self.pos[0], self.pos[2]);
                 (self.jump, self.rise, self.bob) = (0.0, 0.0, 0.0);
                 let down = (self.view.pos[1] - EYE - self.floor).abs();
-                self.glide = (down > 0.05).then_some(Glide {
+                self.glide = (down > 0.05 || self.view.roll != 0.0).then_some(Glide {
                     from: self.view,
                     t: 0.0,
                     dur: (0.4 + down * 0.06).min(2.5),
@@ -524,6 +549,62 @@ impl Walker {
         self.pos[1] = self.floor + EYE + self.jump + self.bob * (self.stride * TAU).sin();
     }
 
+    /// Fly as a drone, if that is how it is being flown.
+    fn pilot(&mut self, input: &WalkInput, dt: f32) -> bool {
+        let keys = [input.forward, input.right, input.up].map(axis) != [0.0; 3]
+            || input.turn != [0.0; 2]
+            || input.look[0].abs() + input.look[1].abs() >= LOOK_TAKES;
+        if keys {
+            if self.drone.take().is_some() {
+                self.pitch = self.pitch.clamp(-PITCH_MAX, PITCH_MAX);
+                // Out of the bank it was in.
+                self.glide = Some(Glide {
+                    from: self.view,
+                    t: 0.0,
+                    dur: 0.6,
+                });
+            }
+            return false;
+        }
+        if self.drone.is_none() && input.drone.is_some_and(|s| s.touched()) {
+            self.drone = Some(Drone::new(&self.view, self.tilt));
+            self.pos = self.view.pos;
+            self.glide = None;
+        }
+        let Some(drone) = &mut self.drone else {
+            return false;
+        };
+        let Some(sticks) = input.drone else {
+            self.vel = [0.0; 3];
+            return true;
+        };
+        let how = (self.power, self.quick);
+        drone.fly(&sticks, &mut self.pos, &mut self.vel, how, dt);
+        [self.yaw, self.pitch, self.view.roll] = drone.look(self.tilt, self.yaw);
+        self.fence();
+        // Along the floor, not through it.
+        if self.pos[1] <= LOWEST {
+            self.vel[1] = self.vel[1].max(0.0);
+            for v in [0, 2] {
+                self.vel[v] *= (-3.0 * dt).exp();
+            }
+        }
+        true
+    }
+
+    /// Keep a flight within the world.
+    fn fence(&mut self) {
+        let (centre, radius) = BUBBLE;
+        let off: [f32; 3] = std::array::from_fn(|i| self.pos[i] - centre[i]);
+        let len = off.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if len > radius {
+            self.pos = std::array::from_fn(|i| centre[i] + off[i] * radius / len);
+            let out = (0..3).map(|i| self.vel[i] * off[i]).sum::<f32>().max(0.0) / (len * len);
+            self.vel = std::array::from_fn(|i| self.vel[i] - off[i] * out);
+        }
+        self.pos[1] = self.pos[1].max(LOWEST);
+    }
+
     fn fly(&mut self, input: &WalkInput, dt: f32) {
         let (f, r, u) = (axis(input.forward), axis(input.right), axis(input.up));
         let speed = self.speed * FLY_SPEED * if input.run { RUN } else { 1.0 };
@@ -538,13 +619,7 @@ impl Walker {
         for (p, s) in self.pos.iter_mut().zip(step) {
             *p += s;
         }
-        let (centre, radius) = BUBBLE;
-        let off: [f32; 3] = std::array::from_fn(|i| self.pos[i] - centre[i]);
-        let len = off.iter().map(|x| x * x).sum::<f32>().sqrt();
-        if len > radius {
-            self.pos = std::array::from_fn(|i| centre[i] + off[i] * radius / len);
-        }
-        self.pos[1] = self.pos[1].max(0.3);
+        self.fence();
     }
 
     /// Move for `dt` seconds. `show` is the last frame's state (the tour follows the music through it).
@@ -569,9 +644,14 @@ impl Walker {
                 (cam.pos, cam.yaw, cam.pitch) = (self.pos, self.yaw, self.pitch);
             }
             WalkMode::Fly => {
-                self.turn(input);
-                self.fly(input, dt);
-                (cam.pos, cam.yaw, cam.pitch) = (self.pos, self.yaw, self.pitch);
+                if self.pilot(input, dt) {
+                    (cam.yaw, cam.pitch, cam.roll) = (self.yaw, self.pitch, self.view.roll);
+                } else {
+                    self.turn(input);
+                    self.fly(input, dt);
+                    (cam.yaw, cam.pitch) = (self.yaw, self.pitch);
+                }
+                cam.pos = self.pos;
             }
             WalkMode::Tour => {
                 if self.tour.advance(show, dt) {
@@ -607,6 +687,7 @@ impl Walker {
                 });
                 cam.yaw = wrap(g.from.yaw + wrap(cam.yaw - g.from.yaw) * k);
                 cam.pitch = g.from.pitch + (cam.pitch - g.from.pitch) * k;
+                cam.roll = wrap(g.from.roll + wrap(cam.roll - g.from.roll) * k);
                 let walled = standing(show) && show.skeleton < 0.5;
                 // Near the floor, round the piers and pews rather than through them.
                 if self.mode == WalkMode::Walk && cam.pos[1] < 3.0 && walled {
@@ -639,8 +720,11 @@ impl Walker {
             *p += if d.abs() <= 0.5 { small(d, 0.5) } else { 0.0 };
         }
         c.yaw += small(o.yaw, 0.1);
-        c.pitch = (c.pitch + small(o.pitch, 0.1)).clamp(-PITCH_MAX, PITCH_MAX);
-        c.roll = small(o.roll, 0.1);
+        c.pitch += small(o.pitch, 0.1);
+        if self.drone.is_none() {
+            c.pitch = c.pitch.clamp(-PITCH_MAX, PITCH_MAX);
+        }
+        c.roll += small(o.roll, 0.1);
         let kick = finite(o.fov_deg, 0.0);
         c.fov_deg = self.fov + if kick.abs() <= 8.0 { kick } else { 0.0 };
         c

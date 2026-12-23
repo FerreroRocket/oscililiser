@@ -1,7 +1,7 @@
 use osc_cathedral::crumble::Role;
 use osc_cathedral::model::{Collider, Shape};
 use osc_cathedral::plan;
-use osc_cathedral::{WalkInput, WalkMode, Walker};
+use osc_cathedral::{Sticks, WalkInput, WalkMode, Walker};
 use osc_core::cathedral::{CathedralState, Zone};
 use osc_core::config::CathedralConfig;
 
@@ -84,6 +84,7 @@ fn walking_never_enters_stone() {
                 right: ((x >> 12) % 3) as f32 - 1.0,
                 up: ((x >> 16) % 5 == 0) as u8 as f32,
                 turn: [0.0; 2],
+                drone: None,
                 look: [((x >> 20) % 41) as f32 - 20.0, 0.0],
                 run: x >> 30 > 0,
             };
@@ -314,5 +315,176 @@ fn a_controller_turns_by_angle() {
         let after = w.camera(&show);
         assert!((before.yaw - after.yaw - 0.3).abs() < 1e-4, "right");
         assert!((after.pitch - before.pitch - 0.2).abs() < 1e-4, "up");
+    }
+}
+
+const FPS: f32 = 60.0;
+
+const ZERO: Sticks = Sticks {
+    throttle: 0.0,
+    yaw: 0.0,
+    pitch: 0.0,
+    roll: 0.0,
+    boost: false,
+};
+
+fn drone(w: &mut Walker, secs: f32, fps: f32, sticks: impl Fn(f32) -> Option<Sticks>) {
+    let show = CathedralState::default();
+    for i in 0..(secs * fps).round() as u32 {
+        let input = WalkInput {
+            drone: sticks(i as f32 / fps),
+            ..Default::default()
+        };
+        w.step(&input, &[], &show, 1.0 / fps);
+    }
+}
+
+/// Up over the nave and standing still.
+fn in_the_air() -> Walker {
+    let mut w = walker();
+    w.set_mode(WalkMode::Fly);
+    for i in 0..240 {
+        let input = WalkInput {
+            up: if i < 120 { 1.0 } else { 0.0 },
+            ..Default::default()
+        };
+        w.step(&input, &[], &CathedralState::default(), 1.0 / FPS);
+    }
+    w
+}
+
+fn moved(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
+}
+
+#[test]
+fn a_drone_waits_for_its_sticks_and_starts_without_a_jump() {
+    let show = CathedralState::default();
+    let mut w = in_the_air();
+    let (at, saw) = (w.eye(), w.camera(&show));
+    drone(&mut w, 2.0, FPS, |_| Some(ZERO));
+    assert!(moved(at, w.eye()) < 0.01);
+    drone(&mut w, 1.0 / FPS, FPS, |_| {
+        Some(Sticks { yaw: 0.2, ..ZERO })
+    });
+    let c = w.camera(&show);
+    assert!(moved(at, w.eye()) < 0.05);
+    assert!((c.yaw - saw.yaw).abs() + (c.pitch - saw.pitch).abs() + c.roll.abs() < 0.03);
+}
+
+#[test]
+fn a_drone_flies_like_one() {
+    let show = CathedralState::default();
+    let fly = |s: Sticks, secs| {
+        let mut w = in_the_air();
+        let a = w.eye();
+        drone(&mut w, secs, FPS, |_| Some(s));
+        let (b, c) = (w.eye(), w.camera(&show));
+        ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], c)
+    };
+    // Full throttle climbs, none drops.
+    assert!(
+        fly(
+            Sticks {
+                throttle: 1.0,
+                ..ZERO
+            },
+            0.8
+        )
+        .0[1]
+            > 3.0
+    );
+    assert!(
+        fly(
+            Sticks {
+                throttle: -1.0,
+                ..ZERO
+            },
+            0.8
+        )
+        .0[1]
+            < -1.5
+    );
+    // Leaning right goes right (+x, facing the altar) and the view leans right with it.
+    let (d, c) = fly(Sticks { roll: 0.5, ..ZERO }, 0.8);
+    assert!(d[0] > 0.3 && c.roll < -0.3, "{d:?} {c:?}");
+    // Nose down goes ahead and looks down; turning right turns right.
+    let (d, c) = fly(Sticks { pitch: 0.5, ..ZERO }, 0.6);
+    assert!(d[2] < -0.5 && c.pitch < -0.3, "{d:?} {c:?}");
+    assert!(fly(Sticks { yaw: 0.5, ..ZERO }, 0.5).1.yaw < -0.2);
+    // Nothing rights it: it keeps the bank it was left in.
+    let mut w = in_the_air();
+    drone(&mut w, 0.4, FPS, |_| Some(Sticks { roll: 0.6, ..ZERO }));
+    drone(&mut w, 0.3, FPS, |_| Some(ZERO));
+    let was = w.camera(&show).roll;
+    drone(&mut w, 0.5, FPS, |_| Some(ZERO));
+    assert!(was < -0.3 && (w.camera(&show).roll - was).abs() < 0.02);
+    // Nobody there: it stops where it is, as it is.
+    let at = w.eye();
+    drone(&mut w, 2.0, FPS, |_| None);
+    assert!(moved(at, w.eye()) < 0.01 && (w.camera(&show).roll - was).abs() < 0.02);
+}
+
+#[test]
+fn a_drone_stays_in_the_world_at_any_frame_rate() {
+    let show = CathedralState::default();
+    let wild = |t: f32| {
+        Some(Sticks {
+            throttle: (t * 0.7).sin(),
+            yaw: (t * 1.3).cos() * 0.5,
+            pitch: (t * 0.9).sin() * 0.4,
+            roll: (t * 0.4).sin() * 0.3,
+            boost: t > 5.0,
+        })
+    };
+    let end = |fps| {
+        let mut w = in_the_air();
+        drone(&mut w, 3.0, fps, wild);
+        w.eye()
+    };
+    let d = moved(end(60.0), end(180.0));
+    assert!(d < 0.8, "{d}");
+    let mut w = in_the_air();
+    let mut last = w.eye();
+    for i in 0..6000 {
+        drone(&mut w, 1.0 / 30.0, 30.0, |_| wild(i as f32 / 30.0));
+        let p = w.eye();
+        assert!(moved(p, last) < 3.0 && p[1] >= 0.29);
+        assert!(moved(p, [0.0, 10.0, -35.0]) <= 160.1);
+        last = p;
+    }
+    let bad = Sticks {
+        throttle: f32::NAN,
+        roll: f32::INFINITY,
+        ..ZERO
+    };
+    drone(&mut w, 0.5, FPS, |_| Some(bad));
+    let c = w.camera(&show);
+    let all = [c.yaw, c.pitch, c.roll, c.pos[0], c.pos[1], c.pos[2]];
+    assert!(all.iter().all(|x| x.is_finite()));
+}
+
+#[test]
+fn keys_take_over_and_walking_stands_up_again() {
+    let show = CathedralState::default();
+    for keys in [true, false] {
+        let mut w = in_the_air();
+        drone(&mut w, 0.4, FPS, |_| Some(Sticks { roll: 0.9, ..ZERO }));
+        let mut last = w.camera(&show).roll;
+        assert!(last.abs() > 0.5);
+        if !keys {
+            w.set_mode(WalkMode::Walk);
+        }
+        let go = WalkInput {
+            forward: 1.0,
+            ..Default::default()
+        };
+        for _ in 0..240 {
+            w.step(&go, &[], &show, 1.0 / FPS);
+            let roll = w.camera(&show).roll;
+            assert!((roll - last).abs() < 0.25, "no jolt");
+            last = roll;
+        }
+        assert_eq!(last, 0.0);
     }
 }

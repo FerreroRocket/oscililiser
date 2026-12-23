@@ -683,8 +683,11 @@ stereo_strength = 1.0          # how deep the 3D is, 0.05..5 (1 = comfortable, 5
 stereo_screen_m = 4.0          # 3D: what is this far away appears at the screen, nearer things in front of it, m, 1..30
 fov_deg = 72.0                 # vertical field of view, degrees, 50..100
 mouse_sensitivity = 1.0        # mouse look speed, 0.1..5
-controller_sensitivity = 1.0   # how fast a controller's right stick looks around, 0.1..5
+controller_sensitivity = 1.0   # how fast a controller's right stick looks around and its drone turns, 0.1..5
 controller_invert_y = false    # controller: pushing the right stick up looks down
+controller_fpv = true          # flying with a controller: true = like an FPV drone, false = like walking in the air
+drone_camera_tilt_deg = 20.0   # the drone's camera looks up by this much, degrees, 0..60 (more = made for flying faster)
+drone_power = 3.5              # the drone's full thrust, times its weight, 1.5..8
 walk_speed = 4.0               # m/s, 1..12
 shake = 0.6                    # camera shake on heavy hits, 0..1.5 (0 = none)
 tour_after_s = 45.0            # the camera tours by itself after this long without input, s (0 = never)
