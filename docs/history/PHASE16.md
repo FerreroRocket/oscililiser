@@ -105,3 +105,17 @@ On the software renderer broken scenes take 9-14 % less time, the whole church a
 - The choir walls are plain, and the statues are simple.
 - Low quality has no reflections in the floor.
 - The church is at its budget (5,982 stones, 2.5 M triangles): new detail has to replace something.
+
+## Bursting on the beat (after v0.8.5)
+The user found the explosions sluggish. `osc-lab cathedral-hits` follows the stones ahead of the walker after every drop, as
+the app would show it live. Before: drops were found at the right time and reported about 70 ms after the hit, but the stones were
+seen to move only 300-500 ms after it, and in Selecta two drops of four hardly broke the church at all.
+- **The blast is quick:** the shock front runs at 500 m/s (75 before), and the hard start of `Ease::Blast` takes under
+  0.4 s (1.2 before), then the same long glide. Shapes let go in half a second.
+- **It catches up:** a drop reported late bursts as if it had started on the hit (`Ear::drop_hit`, up to 120 ms).
+- **A drop always explodes.** It could pick a slow crumble or the neon skeleton before; those are left to the score and the
+  bars in between.
+- **The score's bursts are on phrase starts** (`arc.rs`: bars 16, 24 and 32; before 15, 21 and 28). The one at bar 15 broke the church a
+  bar before the music's own next drop, which then had nothing left to break. A drop 8 bars or more into the score starts it again.
+- **Now:** on Selecta (real audio) and six scripted songs, 20 of 22 drops have nearly every loose panel moving 150 ms after the hit.
+  The two others, both in Liquor & Cigarettes, land while the stones are already out.

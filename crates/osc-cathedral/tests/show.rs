@@ -240,13 +240,19 @@ fn the_show_holds_together() {
         for w in flashes.windows(4) {
             assert!(w[3] - w[0] > 1.0 - 1.5 / fps, "too many flashes: {w:?}");
         }
-        // Every drop bursts the building at once.
+        // Every drop bursts the building at once, and nearly all of it within a sixteenth.
         for &d in &song.drops {
             let f = frames.iter().find(|f| f.t >= d + 0.030).unwrap();
             assert!(
                 f.state.broken.zones[Zone::NaveVault as usize].out > 0.0,
                 "{d}"
             );
+        }
+        for &d in &song.drops {
+            let f = frames.iter().find(|f| f.t >= d + 0.130).unwrap();
+            let vault = f.state.broken.zones[Zone::NaveVault as usize].out;
+            assert!(vault > 0.15, "{d}: {vault}");
+            assert!(f.state.broken.shock > 60.0, "{d}: {}", f.state.broken.shock);
         }
         // The show is not one thing.
         let mut looks: Vec<&str> = frames.iter().map(|f| f.look).collect();
@@ -408,4 +414,46 @@ fn settles_in_silence() {
         assert!((0.02..0.4).contains(&level), "{level}");
         assert!(s.keys.iter().any(|k| k.color[0] > 0.1));
     }
+}
+
+/// Music that drops again sixteen bars on: the church stands again by then, and blows again.
+#[test]
+fn a_drop_a_phrase_later_bursts_again() {
+    use osc_core::Section::{BuildUp, Drop};
+    let parts = [(BuildUp, 32), (Drop, 16), (Drop, 16), (Drop, 16)];
+    let song = song(174.0, &parts);
+    let frames = play(&song, &mut Conductor::new(&config()), 90.0, |_, _| {});
+    let bar = 4.0 * 60.0 / 174.0;
+    let vault = |t: f64| {
+        let f = frames.iter().find(|f| f.t >= t).unwrap();
+        f.state.broken.zones[Zone::NaveVault as usize].out
+    };
+    for d in [32.0, 48.0, 64.0].map(|b| b * bar) {
+        assert!(vault(d - 0.05) < 0.05, "{d}: open before the drop");
+        assert!(vault(d + 0.15) > 0.25, "{d}: {}", vault(d + 0.15));
+    }
+}
+
+/// The analysis reports a drop some 70 ms after the hit: the burst catches up with the music.
+#[test]
+fn a_late_report_costs_no_time() {
+    let burst = |late: f64| {
+        let mut song = song(
+            174.0,
+            &[
+                (osc_core::Section::BuildUp, 8),
+                (osc_core::Section::Drop, 4),
+            ],
+        );
+        let hit = song.drops[0];
+        song.drop_lag = late;
+        let frames = play(&song, &mut Conductor::new(&config()), 100.0, |_, _| {});
+        let f = frames.iter().find(|f| f.t >= hit + 0.15).unwrap();
+        f.state.broken.zones[Zone::NaveVault as usize].out
+    };
+    let (prompt, late) = (burst(0.0), burst(0.07));
+    assert!(
+        prompt > 0.2 && (prompt - late).abs() < 0.03,
+        "{prompt} {late}"
+    );
 }

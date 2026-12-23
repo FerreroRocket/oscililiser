@@ -247,8 +247,15 @@ impl Breakup {
         self.phase == Phase::Open && self.variant == NEON
     }
 
-    pub fn since_burst(&self, t: f64) -> f64 {
-        t - self.burst_at
+    /// Blown apart a moment ago and still flying: another drop has nothing to add. (A slow way of breaking
+    /// doesn't count.)
+    pub fn just_exploded(&self, t: f64) -> bool {
+        self.is_out() && self.variant == EXPLODE && t - self.burst_at <= REBURST_GAP_S
+    }
+
+    /// The stones are out, and not on their way home.
+    pub fn is_out(&self) -> bool {
+        self.phase == Phase::Open
     }
 
     fn whole(&self, t: f64) -> bool {
@@ -316,7 +323,7 @@ impl Breakup {
             self.aim(eye);
         }
         self.bones_wait = if self.bursts > 1 && variant == EXPLODE {
-            1.0
+            0.0
         } else {
             BONES_WAIT_BEATS
         };
@@ -358,14 +365,19 @@ impl Breakup {
                 };
                 // Out of the way early, a long glide after; or slowly down, faster and faster.
                 let (long, ease) = match variant {
-                    EXPLODE => ((24.0 * beat).max(7.0), Ease::Blast),
+                    EXPLODE => ((24.0 * beat).clamp(7.0, 9.0), Ease::Blast),
                     VAULT_FIRST => ((14.0 * beat).max(5.0), Ease::Smooth),
                     _ => ((20.0 * beat).max(7.0), Ease::Smooth),
                 };
                 z[OUT].go(out * a, start, long, ease);
                 z[FALL].go(fall * a, start, (24.0 * beat).max(9.0), Ease::Smooth);
                 z[FLOAT].go(float * a, start, dur.max(2.0), Ease::Smooth);
-                z[GATHER].go(0.0, start, dur, Ease::Smooth);
+                if variant == EXPLODE {
+                    // Out of any shape at once.
+                    z[GATHER].go(0.0, start, 0.5, Ease::Out);
+                } else {
+                    z[GATHER].go(0.0, start, dur, Ease::Smooth);
+                }
                 z[BONES].go(bones, start + wait, 12.0 * beat, Ease::Smooth);
                 continue;
             }

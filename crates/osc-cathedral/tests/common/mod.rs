@@ -36,6 +36,8 @@ pub struct Song {
     pub events: Vec<Event>,
     pub drops: Vec<f64>,
     pub length: f64,
+    /// Drops are reported this long after they hit. s.
+    pub drop_lag: f64,
 }
 
 impl Song {
@@ -63,6 +65,7 @@ pub fn song(bpm: f32, arrangement: &[(Section, u32)]) -> Song {
         events: Vec::new(),
         drops: Vec::new(),
         length: 0.0,
+        drop_lag: 0.0,
     };
     let period = 60.0 / f64::from(bpm);
     s.length = arrangement.iter().map(|x| f64::from(x.1)).sum::<f64>() * s.bar();
@@ -182,6 +185,16 @@ pub fn play(
     let voices = VoiceFrame::default();
     let mut out = Vec::new();
     let (mut ei, mut i) = (0, 1u32);
+    let told = |e: &Event| {
+        let lag = if e.kind == EventKind::DropStart {
+            song.drop_lag
+        } else {
+            0.0
+        };
+        e.time + lag
+    };
+    let mut events = song.events.clone();
+    events.sort_by(|a, b| told(a).total_cmp(&told(b)));
     loop {
         let t = f64::from(i) / fps;
         if t >= song.length {
@@ -189,7 +202,7 @@ pub fn play(
         }
         let hop = (((t / HOP) as usize).max(1) - 1).min(song.states.len() - 1);
         let from = ei;
-        while ei < song.events.len() && song.events[ei].time <= t {
+        while ei < events.len() && told(&events[ei]) <= t {
             ei += 1;
         }
         let mut c = conductor.controls();
@@ -199,7 +212,7 @@ pub fn play(
             time: t,
             dt: (1.0 / fps) as f32,
             state: &song.states[hop],
-            events: &song.events[from..ei],
+            events: &events[from..ei],
             voices: &voices,
             eye: [0.0, 1.7, -8.0],
         });

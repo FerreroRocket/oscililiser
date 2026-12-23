@@ -14,6 +14,7 @@ mod analyze;
 mod annotation;
 mod blinders;
 mod cathedral;
+mod cathedral_hits;
 mod cathedral_song;
 mod direct;
 mod eval;
@@ -133,6 +134,14 @@ enum Cmd {
     },
     /// Render a frame (--at t) or a clip (--clip a..b) through the renderer.
     Render(render::RenderArgs),
+    /// Does the Cathedral burst on the drop? How far its stones have moved after each one, nothing drawn.
+    CathedralHits {
+        /// A .wav / .flac, or an annotation .toml
+        input: PathBuf,
+        /// Frames per second
+        #[arg(long, default_value_t = 90.0)]
+        fps: f64,
+    },
     /// Phase 16: render a frame (--at t) or a clip (--clip a..b) of the Cathedral.
     Cathedral(cathedral::CathedralArgs),
     /// Write a synthesised ~90 s 174 BPM drum & bass demo song (intro, build, drop, breakdown, drop).
@@ -557,6 +566,9 @@ fn main() -> Result<()> {
         }
         Cmd::Render(args) => render::render(args, load_config(cli.config.as_deref())?),
         Cmd::Cathedral(args) => cathedral::run(args, load_config(cli.config.as_deref())?),
+        Cmd::CathedralHits { input, fps } => {
+            cathedral_hits::run(&input, &load_config(cli.config.as_deref())?, fps)
+        }
         Cmd::CathedralSong { out } => cathedral_song::run(&out),
     }
 }

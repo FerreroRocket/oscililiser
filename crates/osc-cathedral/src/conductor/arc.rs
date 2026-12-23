@@ -1,5 +1,7 @@
 //! The shape of a drop: a fixed score of big moments, in bars from the downbeat it lands on.
 //! It repeats every [`CYCLE`] bars for as long as the drop lasts, so no drop fades out early.
+//! Bursts fall on the starts of phrases (bars 16, 24, 32), where the music's own next drop lands too: a bar
+//! sooner, and the church would lie open already when that comes.
 
 /// Length of the score. Bars.
 pub const CYCLE: u32 = 32;
@@ -29,13 +31,13 @@ pub fn cue(k: u32) -> Option<Cue> {
         return None;
     }
     match k % CYCLE {
-        4 | 25 => Some(Cue::Gather),
+        0 => Some(Cue::Surge),
+        4 | 28 => Some(Cue::Gather),
         8 => Some(Cue::Tron),
-        14 => Some(Cue::Stone),
-        15 => Some(Cue::Burst),
-        19 => Some(Cue::Slam),
-        21 => Some(Cue::Peak),
-        28 => Some(Cue::Surge),
+        15 => Some(Cue::Stone),
+        16 => Some(Cue::Burst),
+        22 => Some(Cue::Slam),
+        24 => Some(Cue::Peak),
         _ => None,
     }
 }

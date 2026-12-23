@@ -140,7 +140,7 @@ pub struct CathedralArgs {
 }
 
 /// The music: analysed audio or a scripted song.
-struct Source {
+pub struct Source {
     audio: Option<(PathBuf, wav::Audio, Box<Analyzer>)>,
     script: Option<Script>,
     fed_frames: usize,
@@ -159,7 +159,7 @@ fn audio_of(annotation: &Path, file: &str) -> Option<PathBuf> {
 }
 
 impl Source {
-    fn open(input: &Path, config: &Config) -> Result<Source> {
+    pub fn open(input: &Path, config: &Config) -> Result<Source> {
         let is_toml = input
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("toml"));
@@ -193,7 +193,7 @@ impl Source {
         })
     }
 
-    fn duration(&self) -> f64 {
+    pub fn duration(&self) -> f64 {
         match (&self.audio, &self.script) {
             (Some((_, a, _)), _) => a.duration(),
             (None, Some(s)) => s.duration,
@@ -201,8 +201,14 @@ impl Source {
         }
     }
 
+    /// The voices behind the last state.
+    pub fn voices(&self) -> VoiceFrame {
+        let a = self.audio.as_ref();
+        a.map_or_else(VoiceFrame::default, |(_, _, a)| a.voices().clone())
+    }
+
     /// State and new events at stream time `t` (which only moves forward).
-    fn at(&mut self, t: f64) -> (MusicState, Vec<Event>) {
+    pub fn at(&mut self, t: f64) -> (MusicState, Vec<Event>) {
         let mut events = Vec::new();
         if let Some((_, audio, analyzer)) = &mut self.audio {
             let total = audio.samples.len() / 2;
@@ -246,11 +252,7 @@ impl Show {
     /// The frame at `t`: what to draw, the voices and the analysis behind it.
     fn frame(&mut self, t: f64, dt: f32) -> (CathedralState, VoiceFrame, MusicState) {
         let (music, events) = self.source.at(t);
-        let voices = self
-            .source
-            .audio
-            .as_ref()
-            .map_or_else(VoiceFrame::default, |(_, _, a)| a.voices().clone());
+        let voices = self.source.voices();
         let eye = match self.view {
             View::Fixed(pos, ..) => pos,
             _ => {

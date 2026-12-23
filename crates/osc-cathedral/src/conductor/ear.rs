@@ -53,6 +53,8 @@ pub struct Ear {
     pending: Vec<Event>,
     /// Events due this frame, in time order.
     pub due: Vec<Event>,
+    /// When the last drop really hit (its event in `due` may start later).
+    pub drop_hit: f64,
     /// Beats that fell this frame.
     pub beats: Vec<Beat>,
     /// The clock jumped: (old time, new time).
@@ -92,6 +94,7 @@ impl Default for Ear {
             bass_prev: 0.0,
             pending: Vec::new(),
             due: Vec::new(),
+            drop_hit: f64::NEG_INFINITY,
             beats: Vec::new(),
             seek: None,
         }
@@ -305,6 +308,7 @@ impl Ear {
         self.due.clear();
         let t = self.t;
         let due = &mut self.due;
+        let drop_hit = &mut self.drop_hit;
         self.pending.retain(|e| {
             if e.time > t {
                 return true;
@@ -316,6 +320,9 @@ impl Ear {
             };
             if t - e.time <= limit {
                 let mut e = *e;
+                if e.kind == EventKind::DropStart {
+                    *drop_hit = e.time.max(t - DROP_CATCH_UP_S);
+                }
                 // A late one starts now, so its attack isn't skipped.
                 e.time = e.time.max(t - 0.012);
                 due.push(e);

@@ -52,8 +52,10 @@ pub const HOME_BARS: u32 = 22;
 pub const OPEN_STEP_BARS: u32 = 4;
 /// Time a new drop can't burst the building again. s.
 pub const REBURST_GAP_S: f64 = 4.0;
-/// Speed of the shock front. m/s.
-pub const SHOCK_MPS: f32 = 75.0;
+/// Speed of the shock front: the far end of the nave must still go on the hit. m/s.
+pub const SHOCK_MPS: f32 = 500.0;
+/// A drop reported late bursts as if it had started on the hit, up to this long ago. s.
+pub const DROP_CATCH_UP_S: f64 = 0.12;
 /// Shock radius that reaches every stone. m.
 pub const SHOCK_ALL: f32 = 1000.0;
 /// After a church's first burst the bare stone skeleton stands this long. Beats.

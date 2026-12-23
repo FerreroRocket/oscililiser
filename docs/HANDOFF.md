@@ -29,6 +29,7 @@ Updated 2026-12-23: v0.8.5 (3D, controllers, FPV drone) is released from the Pha
   branch, released as v0.8.5: `docs/history/PHASE19.md`. Open: whether the strength and depth are right on the projector.
 - **Controllers in the Cathedral** (`osc-app/src/pad.rs`, `osc-cathedral/src/walk/drone.rs`), released as v0.8.5: flying is an FPV drone in acro. The user
   has a RadioMaster Pocket (EdgeTX) and wants no self-levelling and nothing heavier than a 5". No controller could be tried here.
+- **Explosions on the beat** (after v0.8.5, **not released**): see "Bursting on the beat" in PHASE16.md. The user has to judge the feel.
 - **Licence:** GPL-3.0 (the user's choice), with a permission to combine it with NVIDIA's SDK (`LICENSE-EXCEPTION`). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
 - **Version:** root `Cargo.toml` is at 0.8.5. Bump it for the next release.

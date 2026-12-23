@@ -495,21 +495,21 @@ impl Conductor {
             }
             Cue::Burst | Cue::Peak => {
                 if let Some(amount) = self.may_burst() {
-                    let loose = self.breakup.is_open();
-                    let variant = if cue == Cue::Peak {
-                        breakup::EXPLODE
-                    } else {
-                        breakup::WALLS_FALL + self.drops % 2
-                    };
                     if cue == Cue::Peak {
                         // Onto another world as it opens.
                         self.outside.advance();
                     }
-                    if loose {
+                    if self.breakup.is_out() {
                         self.breakup.surge(at, &self.ear);
                     } else {
-                        self.breakup
-                            .burst_as(variant, at, &self.ear, eye, amount, self.bar);
+                        self.breakup.burst_as(
+                            breakup::EXPLODE,
+                            at,
+                            &self.ear,
+                            eye,
+                            amount,
+                            self.bar,
+                        );
                     }
                 }
                 self.flash(at, FLASH_IMPACT);
@@ -528,8 +528,11 @@ impl Conductor {
         self.ear.align_downbeat(at);
         self.ear.beats.clear();
         self.bar += 1;
-        // A second hit inside a drop only strikes; the score runs on.
-        let fresh = self.section != Section::Drop || self.score.is_none();
+        // A second hit soon after only strikes and the score runs on; a phrase later it's the next drop.
+        let fresh = self.section != Section::Drop
+            || self
+                .score
+                .is_none_or(|s| self.bar.saturating_sub(s.bar) >= PHRASE_BARS);
         self.section = Section::Drop;
         self.ear.section = Section::Drop;
         self.section_bar = self.bar;
@@ -546,10 +549,11 @@ impl Conductor {
         self.key_bar = self.bar;
         let amount = self.cfg.destruction.min(1.0);
         let free = self.controls.whole != Some(true);
-        if amount > 0.0 && free && self.breakup.since_burst(at) > REBURST_GAP_S {
-            let neon = self.cfg.skeleton;
+        if amount > 0.0 && free && !self.breakup.just_exploded(at) {
+            // Always the explosion, and already under way when the news of the hit comes late.
+            let hit = self.ear.drop_hit.min(at);
             self.breakup
-                .burst(at, &self.ear, eye, amount, neon, self.bar);
+                .burst_as(breakup::EXPLODE, hit, &self.ear, eye, amount, self.bar);
         }
         self.flash(at, FLASH_DROP);
         self.impact(at, 1.0);
