@@ -37,6 +37,17 @@ scanned materials, soft and contact shadows and lit haze. **Classic** is the 0.5
 | G | new look / classic (0.5) look, until you quit |
 | F3 or P · [ ] · I | frames per second on / off · sync-out delay · debug line |
 
+| Controller (Xbox; PlayStation in brackets) | |
+|---|---|
+| left stick · click it | walk · run |
+| right stick · click it | look · reactive worlds on / off |
+| A (cross) · B (circle) · right trigger | jump, up when flying · down when flying · run |
+| X (square) · Y (triangle) · left trigger | neon skeleton · walk / fly · building whole / broken / auto |
+| LB RB · Menu · View | world before / after · tour · frames per second |
+| D-pad down · up · left right | strobe on / off · 3D · 3D strength |
+
+`cathedral.controller_sensitivity` and `controller_invert_y` are on the Advanced tab.
+
 > **Photosensitivity warning:** this project produces flashing images. All strobes are rate-limited
 > (default ≤3 flashes/second) and can be turned off entirely.
 

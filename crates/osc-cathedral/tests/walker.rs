@@ -83,6 +83,7 @@ fn walking_never_enters_stone() {
                 forward: ((x >> 8) % 3) as f32 - 0.6,
                 right: ((x >> 12) % 3) as f32 - 1.0,
                 up: ((x >> 16) % 5 == 0) as u8 as f32,
+                turn: [0.0; 2],
                 look: [((x >> 20) % 41) as f32 - 20.0, 0.0],
                 run: x >> 30 > 0,
             };
@@ -292,4 +293,26 @@ fn standing_ribs_still_stop_you() {
         ));
     }
     assert!(n >= 12);
+}
+
+#[test]
+fn a_controller_turns_by_angle() {
+    // Whatever the mouse's speed is.
+    for speed in [0.1, 5.0] {
+        let config = CathedralConfig {
+            mouse_sensitivity: speed,
+            ..Default::default()
+        };
+        let mut w = Walker::new(&config);
+        let show = CathedralState::default();
+        let before = w.camera(&show);
+        let input = WalkInput {
+            turn: [0.3, -0.2],
+            ..Default::default()
+        };
+        w.step(&input, &[], &show, 1.0 / 60.0);
+        let after = w.camera(&show);
+        assert!((before.yaw - after.yaw - 0.3).abs() < 1e-4, "right");
+        assert!((after.pitch - before.pitch - 0.2).abs() < 1e-4, "up");
+    }
 }

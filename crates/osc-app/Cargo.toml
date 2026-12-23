@@ -41,6 +41,8 @@ osc-settings = { path = "../osc-settings" }
 osc-panel = { path = "../osc-panel" }
 
 [target.'cfg(windows)'.dependencies]
+# Game controllers (Windows.Gaming.Input).
+gilrs = "0.11.2"
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_UI_HiDpi",

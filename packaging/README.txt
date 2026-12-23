@@ -29,3 +29,8 @@ Command line (from a terminal):
   oscililiser.exe --edge | --fullscreen | --windowed | --sync-out --output "Speakers"
 
 Source and issues: https://github.com/FerreroRocket/oscililiser
+
+CONTROLLER (Cathedral; Xbox, PlayStation and most others): left stick walks
+(click it to run), right stick looks, A jumps, Y flies (A up, B down), left
+trigger breaks the building, LB and RB change the world, Menu starts the tour,
+D-pad down turns the strobe off and on. H prints the rest.

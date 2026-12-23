@@ -68,6 +68,8 @@ pub struct WalkInput {
     pub up: f32,
     /// Mouse movement since the last frame, raw counts: right and down positive.
     pub look: [f32; 2],
+    /// Turn by this much, whatever the mouse's speed: right and down positive. Radians.
+    pub turn: [f32; 2],
     /// Move faster.
     pub run: bool,
 }
@@ -403,10 +405,11 @@ impl Walker {
         self.view.pos
     }
 
-    fn turn(&mut self, look: [f32; 2]) {
+    fn turn(&mut self, input: &WalkInput) {
         let k = LOOK * self.sensitivity;
-        self.yaw = wrap(self.yaw - finite(look[0], 0.0) * k);
-        self.pitch = (self.pitch - finite(look[1], 0.0) * k).clamp(-PITCH_MAX, PITCH_MAX);
+        let by = |i: usize| finite(input.look[i], 0.0) * k + finite(input.turn[i], 0.0);
+        self.yaw = wrap(self.yaw - by(0));
+        self.pitch = (self.pitch - by(1)).clamp(-PITCH_MAX, PITCH_MAX);
     }
 
     /// Ease the velocity towards `want`; returns how far that moves in `dt`.
@@ -561,12 +564,12 @@ impl Walker {
         cam.roll = 0.0;
         match self.mode {
             WalkMode::Walk => {
-                self.turn(input.look);
+                self.turn(input);
                 self.walk(input, colliders, show, dt);
                 (cam.pos, cam.yaw, cam.pitch) = (self.pos, self.yaw, self.pitch);
             }
             WalkMode::Fly => {
-                self.turn(input.look);
+                self.turn(input);
                 self.fly(input, dt);
                 (cam.pos, cam.yaw, cam.pitch) = (self.pos, self.yaw, self.pitch);
             }

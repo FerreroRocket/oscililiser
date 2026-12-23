@@ -9,6 +9,7 @@
 //! letters on the keys. After `cathedral.tour_after_s` without input the camera tours by itself; moving
 //! gives control back.
 
+use crate::pad::{self, Legs, Pad, Pads};
 use crate::{Args, Feed, Snapshot, host, low_latency_present, reload, start_audio, sync};
 use anyhow::{Context, Result};
 use osc_cathedral::{Conductor, Controls, Input, Model, WalkInput, WalkMode, Walker};
@@ -49,7 +50,7 @@ const LOOK_WAKES: f32 = 3.0;
 
 /// A key command (movement is separate, see [`walk_input`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Command {
+pub(crate) enum Command {
     Escape,
     Fullscreen,
     Panel,
@@ -59,6 +60,8 @@ enum Command {
     Tour,
     Fly,
     World(usize),
+    /// Hold the world this many further on; before the first and after the last the music decides.
+    NextWorld(i32),
     Whole,
     Skeleton,
     Strobe,
@@ -133,6 +136,7 @@ fn walk_input(held: &HashSet<KeyCode>) -> WalkInput {
         right: axis(&[KeyD, ArrowRight], &[KeyA, ArrowLeft]),
         up: axis(&[Space], &[KeyC, ControlLeft, ControlRight]),
         look: [0.0; 2],
+        turn: [0.0; 2],
         run: any(&[ShiftLeft, ShiftRight]),
     }
 }
@@ -205,16 +209,27 @@ fn word(x: Option<bool>, on: &'static str, off: &'static str) -> &'static str {
     }
 }
 
+fn world_line(held: Option<World>) -> String {
+    match held {
+        Some(w) => format!("world held: {w:?}"),
+        None => "world: the music decides".into(),
+    }
+}
+
 /// Change `c` for the commands that only hold the show; returns the line to print.
 fn hold(c: &mut Controls, cmd: Command) -> Option<String> {
     match cmd {
         Command::World(i) => {
             let w = *World::ALL.get(i)?;
             c.world = (c.world != Some(w)).then_some(w);
-            Some(match c.world {
-                Some(w) => format!("world held: {w:?}"),
-                None => "world: the music decides".into(),
-            })
+            Some(world_line(c.world))
+        }
+        Command::NextWorld(by) => {
+            let n = World::ALL.len() as i32 + 1;
+            let at = World::ALL.iter().position(|w| c.world == Some(*w));
+            let to = (at.map_or(0, |i| i as i32 + 1) + by).rem_euclid(n);
+            c.world = (to > 0).then(|| World::ALL[to as usize - 1]);
+            Some(world_line(c.world))
         }
         Command::Whole => {
             c.whole = cycle(c.whole);
@@ -527,6 +542,10 @@ struct App {
     held: HashSet<KeyCode>,
     look: [f32; 2],
     captured: bool,
+    pads: Pads,
+    legs: Legs,
+    /// The window is in front: a controller belongs to it.
+    focused: bool,
     tour: Tour,
     fps: Fps,
     /// The look asked for: the settings', until `G` changes it for this session.
@@ -750,7 +769,7 @@ impl App {
                 self.capture(false);
                 host::open_panel(&self.settings);
             }
-            Command::Help => outln!("\n{KEYS}\n"),
+            Command::Help => outln!("\n{KEYS}\n{}\n", pad::HELP),
             Command::Debug => self.debug_line(),
             Command::Fps => self.fps.shown = !self.fps.shown,
             Command::Tour => {
@@ -947,6 +966,13 @@ impl App {
         if let Some(s) = &mut self.silence {
             s.feed();
         }
+        let mut pad = self.pads.poll();
+        if !self.focused {
+            pad = Pad::default();
+        }
+        for cmd in pad.pressed.iter().filter_map(|b| pad::command(*b)) {
+            self.key(event_loop, cmd);
+        }
         let (time, dt) = self.feed.tick();
         let Some(gpu) = &mut self.gpu else { return };
         let view = frame.texture.create_view(&Default::default());
@@ -956,9 +982,12 @@ impl App {
                 let dt = dt.min(MAX_DT);
                 let mut walk = walk_input(&self.held);
                 walk.look = std::mem::take(&mut self.look);
+                let walk_pad = self.legs.walk(&pad, &self.config.cathedral, dt);
+                walk = pad::both(walk, walk_pad);
                 let moving = walk.forward != 0.0
                     || walk.right != 0.0
                     || walk.up != 0.0
+                    || walk.turn != [0.0; 2]
                     || walk.look[0].abs() + walk.look[1].abs() >= LOOK_WAKES;
                 let after = self.config.cathedral.tour_after_s;
                 if let Some(m) = self.tour.update(self.walker.mode(), moving, after, now) {
@@ -1112,7 +1141,13 @@ impl ApplicationHandler for App {
                     self.capture(true);
                 }
             }
+            WindowEvent::Focused(true) => {
+                // What was pressed meanwhile was meant for something else.
+                self.pads.poll();
+                self.focused = true;
+            }
             WindowEvent::Focused(false) => {
+                self.focused = false;
                 self.held.clear();
                 if self.captured {
                     self.capture(false);
@@ -1281,6 +1316,9 @@ pub(crate) fn run(args: &Args) -> Result<()> {
         held: HashSet::new(),
         look: [0.0; 2],
         captured: false,
+        pads: Pads::new(),
+        legs: Legs::default(),
+        focused: true,
         tour: Tour::new(Instant::now()),
         fps: Fps::default(),
         style: config.cathedral.look,
@@ -1420,6 +1458,23 @@ mod tests {
         }
         assert_eq!(k.strength, 0.05);
         assert_eq!(Stereo::default().deeper(2).strength, 1.5625);
+    }
+
+    #[test]
+    fn the_worlds_go_round_past_the_music() {
+        let mut c =
+            Conductor::new(&toml::from_str(osc_core::config::DEFAULT_TOML).unwrap()).controls();
+        assert_eq!(c.world, None);
+        let mut seen = Vec::new();
+        for _ in 0..World::ALL.len() {
+            hold(&mut c, Command::NextWorld(1)).unwrap();
+            seen.extend(c.world);
+        }
+        assert_eq!(seen, World::ALL);
+        hold(&mut c, Command::NextWorld(1)).unwrap();
+        assert_eq!(c.world, None);
+        hold(&mut c, Command::NextWorld(-1)).unwrap();
+        assert_eq!(c.world, World::ALL.last().copied());
     }
 
     #[test]

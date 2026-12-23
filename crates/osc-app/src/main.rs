@@ -60,6 +60,7 @@ mod cathedral;
 #[cfg(windows)]
 mod edge;
 mod host;
+mod pad;
 mod reload;
 mod sync;
 mod tree;

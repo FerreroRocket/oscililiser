@@ -161,6 +161,10 @@ pub struct CathedralConfig {
     pub fov_deg: f32,
     /// Mouse look speed. 0.1..5.
     pub mouse_sensitivity: f32,
+    /// How fast a controller's right stick looks around. 0.1..5.
+    pub controller_sensitivity: f32,
+    /// Controller: pushing the right stick up looks down.
+    pub controller_invert_y: bool,
     /// Walking speed. m/s, 1..12.
     pub walk_speed: f32,
     /// Camera shake on heavy hits (0 = none). 0..1.5.
@@ -200,6 +204,8 @@ impl Default for CathedralConfig {
             stereo_screen_m: 4.0,
             fov_deg: 72.0,
             mouse_sensitivity: 1.0,
+            controller_sensitivity: 1.0,
+            controller_invert_y: false,
             walk_speed: 4.0,
             shake: 0.6,
             tour_after_s: 45.0,
@@ -2072,6 +2078,7 @@ impl Config {
             ("stereo_screen_m", k.stereo_screen_m, 1.0, 30.0),
             ("fov_deg", k.fov_deg, 50.0, 100.0),
             ("mouse_sensitivity", k.mouse_sensitivity, 0.1, 5.0),
+            ("controller_sensitivity", k.controller_sensitivity, 0.1, 5.0),
             ("walk_speed", k.walk_speed, 1.0, 12.0),
             ("shake", k.shake, 0.0, 1.5),
             ("tour_after_s", k.tour_after_s, 0.0, 3600.0),

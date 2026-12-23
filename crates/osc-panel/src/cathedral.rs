@@ -826,6 +826,14 @@ const VIEW_SLIDERS: [Slider; 5] = [
     ("AUTO-SCALE TO", "cathedral.target_fps", 0.0, 240.0, 10.0, Unit::Fps),
 ];
 
+const PAD_SPEED: Slider = (
+    "PAD SPEED",
+    "cathedral.controller_sensitivity",
+    0.1,
+    5.0,
+    0.1,
+    Unit::Times,
+);
 const DEPTH: Slider = strength("cathedral.stereo_strength");
 /// The visualiser's, for the Simple tab.
 pub(crate) const VISUALISER_DEPTH: Slider = strength("render.stereo_strength");
@@ -971,6 +979,10 @@ fn view_settings(panel: &mut Panel, ui: &mut Ui) {
         let rest = ui.available_width() - 4.0;
         drop_down(panel, ui, "cathedral.quality", &QUALITIES, rest);
     });
+    // The smallest window has no room left; the Advanced tab has it too.
+    if ui.available_height() > 20.0 {
+        slider(panel, ui, PAD_SPEED);
+    }
 }
 
 #[cfg(test)]
@@ -1058,7 +1070,7 @@ mod tests {
             .into_iter()
             .chain(LAND_SLIDERS)
             .chain(VIEW_SLIDERS)
-            .chain([DEPTH, VISUALISER_DEPTH])
+            .chain([DEPTH, VISUALISER_DEPTH, PAD_SPEED])
         {
             let mut p = panel();
             for v in [lo, hi] {
