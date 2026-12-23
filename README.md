@@ -30,6 +30,7 @@ scanned materials, soft and contact shadows and lit haze. **Classic** is the 0.5
 | B · N · L | building whole / broken / auto · neon skeleton on / off / auto · strobe on / off |
 | F11 or F · F1 · H | fullscreen · control panel · print the keys |
 | U | NVIDIA DLSS on / off (RTX cards; also in the panel) |
+| X, - and + | 3D: off, cross-eye, parallel view, side by side or top and bottom for 3D projectors; and its strength |
 | G | new look / classic (0.5) look, until you quit |
 | F3 or P · [ ] · I | frames per second on / off · sync-out delay · debug line |
 

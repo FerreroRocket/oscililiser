@@ -33,6 +33,7 @@ pub mod rebuild;
 pub mod scene;
 mod settle;
 mod skins;
+pub mod stereo;
 pub mod text;
 mod timer;
 pub mod upscale;
@@ -46,12 +47,13 @@ use motion::{MOTION, Motion};
 use osc_cathedral::Model;
 use osc_core::VoiceFrame;
 use osc_core::cathedral::{CathedralState, KeyLight, NUM_KEYS};
-use osc_core::config::{CathedralLook, ShowQuality};
+use osc_core::config::{CathedralLook, ShowQuality, StereoMode};
 use pipes::{Builder, FLOOR_SAMPLES, OverPipes, PassPipes, SharedPipes};
 use post::{Post, attach, make_target, target};
 use quality::{Governor, Tier};
 use scene::{Pick, Scene};
 use settle::{Settle, SettleTargets};
+use stereo::{Place, Stereo};
 use timer::Timer;
 use upscale::Upscaler;
 use world::World;
@@ -124,6 +126,8 @@ impl Kit {
 
 /// What depends on the internal size.
 struct Targets {
+    /// See [`CathedralRenderer::built`].
+    built: u32,
     size: [u32; 2],
     /// Multisampled colour, if any.
     msaa: Option<wgpu::TextureView>,
@@ -169,6 +173,27 @@ struct Moving {
     settle: Settle,
 }
 
+/// What the second eye of a 3D picture has for itself: everything that depends on the view or remembers the
+/// last picture. It changes places with the renderer's own while that eye is drawn.
+struct Eye {
+    main: FrameBind,
+    mirror: FrameBind,
+    post: Post,
+    settle: Settle,
+    targets: Option<Targets>,
+    upscaler: Option<Box<dyn Upscaler>>,
+    moving: Option<Moving>,
+}
+
+/// Which picture is being drawn, and where to.
+struct Shot {
+    second: bool,
+    /// How far the eye is to the right of the head, m.
+    half: f32,
+    aspect: f32,
+    place: Place,
+}
+
 /// The renderer: owns the church's GPU buffers and every pass.
 pub struct CathedralRenderer {
     frame: FrameLayout,
@@ -191,7 +216,16 @@ pub struct CathedralRenderer {
     choice: CathedralLook,
     want: Tier,
     targets: Option<Targets>,
+    /// Counts what makes targets obsolete besides their size.
+    built: u32,
+    window: [u32; 2],
+    /// One picture's size: the window, or an eye's part of it.
     output: [u32; 2],
+    stereo: Stereo,
+    other: Option<Box<Eye>>,
+    format: wgpu::TextureFormat,
+    /// The generation of light probes to draw with.
+    probes: usize,
     governor: Governor,
     timer: Option<Timer>,
     stats: Stats,
@@ -252,7 +286,13 @@ impl CathedralRenderer {
             choice: CathedralLook::Classic,
             want: Tier::pick(quality, adapter),
             targets: None,
+            built: 0,
+            window: [0, 0],
             output: [0, 0],
+            stereo: Stereo::default(),
+            other: None,
+            format,
+            probes: 0,
             governor: Governor::default(),
             timer: Timer::new(device),
             stats: Stats::default(),
@@ -292,15 +332,57 @@ impl CathedralRenderer {
 
     /// Rebuild the full size from smaller frames with this (`None` = draw every pixel, as without it).
     pub fn set_upscaler(&mut self, upscaler: Option<Box<dyn Upscaler>>) {
+        if let Some(o) = &mut self.other {
+            o.upscaler = upscaler.as_ref().map(|u| u.another());
+        }
         self.upscaler = upscaler;
         self.upscale_error = None;
-        self.targets = None;
+        self.built += 1;
         self.governor = Governor::default();
-        if let Some(m) = &mut self.moving {
+        self.forget();
+        self.set_quality(self.quality);
+    }
+
+    /// The next pictures have nothing to do with the last ones.
+    fn forget(&mut self) {
+        let other = self.other.as_mut().and_then(|o| o.moving.as_mut());
+        for m in self.moving.as_mut().into_iter().chain(other) {
             m.motion.forget();
             m.settle.forget();
         }
-        self.set_quality(self.quality);
+    }
+
+    /// Draw a picture for each eye, or just one.
+    pub fn set_stereo(&mut self, stereo: Stereo) {
+        if stereo.mode != self.stereo.mode {
+            self.forget();
+            self.governor = Governor::default();
+        }
+        self.stereo = stereo;
+        if stereo.mode == StereoMode::Off {
+            self.other = None;
+        }
+        self.fit();
+    }
+
+    /// What was asked for with [`CathedralRenderer::set_stereo`].
+    pub fn stereo(&self) -> Stereo {
+        self.stereo
+    }
+
+    /// Size of one picture: the output's, or an eye's part of it.
+    pub fn picture(&self) -> [u32; 2] {
+        self.output
+    }
+
+    /// Where the pictures are in the window.
+    pub fn places(&self) -> Vec<Place> {
+        stereo::places(self.stereo.mode, self.window)
+    }
+
+    fn fit(&mut self) {
+        let [_, _, w, h] = stereo::places(self.stereo.mode, self.window)[0];
+        self.output = [w, h];
     }
 
     /// How much of each edge an upscaler gets while the resolution isn't adaptive (2/3 unless told).
@@ -325,7 +407,8 @@ impl CathedralRenderer {
 
     /// Output size in pixels.
     pub fn resize(&mut self, _device: &wgpu::Device, width: u32, height: u32) {
-        self.output = [width, height];
+        self.window = [width, height];
+        self.fit();
     }
 
     /// Tell the renderer how long the last frame took, so it can change its internal resolution to hold
@@ -441,7 +524,7 @@ impl CathedralRenderer {
             if let Some(t) = &mut self.kit.tiered {
                 t.drawn = [None; NUM_KEYS];
             }
-            self.targets = None;
+            self.built += 1;
         }
         if self.kit.tiered.as_ref().is_none_or(|t| t.tier != self.want) {
             let tier = self.want;
@@ -492,12 +575,12 @@ impl CathedralRenderer {
                 shadow_array,
                 drawn: [None; NUM_KEYS],
             });
-            self.targets = None;
+            self.built += 1;
         }
         let size = self.internal();
         let fits = |t: &Targets| {
             let full = t.small.as_ref().is_none_or(|s| s.size == self.output);
-            t.size == size && full
+            t.size == size && full && t.built == self.built
         };
         if self.targets.as_ref().is_some_and(fits) {
             return;
@@ -581,6 +664,7 @@ impl CathedralRenderer {
             }
         });
         self.targets = Some(Targets {
+            built: self.built,
             size,
             msaa: (samples > 1 && classic)
                 .then(|| target(device, "scene msaa", size, HDR, samples)),
@@ -616,9 +700,85 @@ impl CathedralRenderer {
         state: &CathedralState,
         voices: &VoiceFrame,
     ) {
-        if self.output[0] == 0 || self.output[1] == 0 {
+        if self.window[0] == 0 || self.window[1] == 0 {
             return;
         }
+        if let Some(t) = &mut self.timer {
+            t.begin();
+        }
+        let head = View::camera(state, 1.0);
+        for (i, place) in stereo::places(self.stereo.mode, self.window)
+            .into_iter()
+            .enumerate()
+        {
+            let aspect = self.stereo.aspect(self.window, place);
+            let shot = Shot {
+                second: i > 0,
+                half: self.stereo.eye(i, head.tan[1] * aspect),
+                aspect,
+                place,
+            };
+            if shot.second {
+                if self.other.is_none() {
+                    let mut eye = self.eye(device);
+                    eye.post.follow(encoder, &self.post);
+                    self.other = Some(Box::new(eye));
+                }
+                // The same buffers get the second picture's numbers: the first must be on its way.
+                let fresh = device.create_command_encoder(&Default::default());
+                queue.submit([std::mem::replace(encoder, fresh).finish()]);
+                self.swap();
+            }
+            self.shoot(device, queue, encoder, view, state, voices, &shot);
+            if shot.second {
+                self.swap();
+            }
+        }
+        if let Some(t) = &self.timer {
+            t.end(encoder);
+        }
+    }
+
+    /// Everything a second eye needs of its own.
+    fn eye(&self, device: &wgpu::Device) -> Eye {
+        Eye {
+            main: self.frame.bind(device),
+            mirror: self.frame.bind(device),
+            post: Post::new(device, &self.frame.layout, self.format),
+            settle: Settle::new(device),
+            targets: None,
+            upscaler: self.upscaler.as_ref().map(|u| u.another()),
+            moving: None,
+        }
+    }
+
+    /// The eyes change places.
+    fn swap(&mut self) {
+        use std::mem::swap;
+        let Some(o) = &mut self.other else { return };
+        swap(&mut self.main, &mut o.main);
+        swap(&mut self.mirror, &mut o.mirror);
+        swap(&mut self.post, &mut o.post);
+        swap(&mut self.targets, &mut o.targets);
+        swap(&mut self.upscaler, &mut o.upscaler);
+        swap(&mut self.moving, &mut o.moving);
+        if let Some(l) = &mut self.look {
+            swap(&mut l.settle, &mut o.settle);
+        }
+    }
+
+    /// Draw one picture.
+    #[allow(clippy::too_many_arguments)]
+    fn shoot(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        state: &CathedralState,
+        voices: &VoiceFrame,
+        shot: &Shot,
+    ) {
         self.prepare(device, queue);
         let (Some(tiered), Some(targets)) = (&mut self.kit.tiered, &self.targets) else {
             return;
@@ -626,16 +786,23 @@ impl CathedralRenderer {
         let tier = tiered.tier;
         let scene = &mut self.scene;
         let s = state;
-        let aspect = self.output[0] as f32 / self.output[1] as f32;
-        let mut camera = View::camera(s, aspect);
+        let mut camera = View::camera(s, shot.aspect);
+        if self.stereo.mode != StereoMode::Off {
+            camera = camera.for_eye(shot.half, self.stereo.screen.clamp(1.0, 30.0));
+        }
         let size = targets.size;
-        let jitter = upscale::jitter(self.count, size, self.output);
-        if targets.small.is_some() {
+        // The same for both eyes.
+        if !shot.second {
             self.count = self.count.wrapping_add(1);
+        }
+        let jitter = upscale::jitter(self.count.wrapping_sub(1), size, self.output);
+        if targets.small.is_some() {
             // Clip space points up.
             let step = |i: usize| 2.0 * jitter[i] / size[i] as f32;
             camera.jitter = [step(0), -step(1)];
-            scene.remember(queue);
+            if !shot.second {
+                scene.remember(queue);
+            }
         }
         let mirrored = camera.mirrored();
         let stone = s.skeleton < SKELETON_ONLY;
@@ -646,9 +813,11 @@ impl CathedralRenderer {
         let reflect = tier.mirror && s.camera.pos[1] > 0.05;
 
         // ---- this frame's data
-        scene.update(queue, s, tier.detail, reflect);
-        if let Some((_, _, d)) = &mut tiered.bits {
-            d.update(queue, s, &scene.poses);
+        if !shot.second {
+            scene.update(queue, s, tier.detail, reflect);
+            if let Some((_, _, d)) = &mut tiered.bits {
+                d.update(queue, s, &scene.poses);
+            }
         }
         scene.begin_lists();
         let main_pick = if stone { Pick::All } else { Pick::Floor };
@@ -710,10 +879,7 @@ impl CathedralRenderer {
                 &FrameUniform::pack(s, voices, &mirrored, targets.mirror_size),
             );
         }
-        self.post.write(queue, s, self.output);
-        if let Some(t) = &mut self.timer {
-            t.begin();
-        }
+        self.post.write(queue, s, shot.place);
 
         self.stats = Stats {
             size: targets.size,
@@ -783,9 +949,8 @@ impl CathedralRenderer {
         }
 
         // ---- bounced light
-        let mut probes = 0;
-        if let (Some(l), Some(_)) = (&mut self.look, &targets.look) {
-            probes = l.bounce.encode(
+        if let (Some(l), Some(_), false) = (&mut self.look, &targets.look, shot.second) {
+            self.probes = l.bounce.encode(
                 queue,
                 encoder,
                 &self.main,
@@ -795,6 +960,8 @@ impl CathedralRenderer {
                 &mut self.timer,
             );
         }
+
+        let probes = self.probes;
 
         // ---- the floor's mirror image
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
@@ -1084,11 +1251,19 @@ impl CathedralRenderer {
                 }
             }
         }
-        self.post
-            .encode(encoder, &self.main, view, tier.new_look, &mut self.timer);
-        if let Some(t) = &self.timer {
-            t.end(encoder);
-        }
+        // The second picture goes beside the first.
+        let load = if shot.second {
+            wgpu::LoadOp::Load
+        } else {
+            clear
+        };
+        self.post.encode(
+            encoder,
+            &self.main,
+            (view, load, shot.place),
+            tier.new_look,
+            &mut self.timer,
+        );
         if let Some(why) = failed {
             // This frame shows the last picture; the next one is drawn without it.
             self.drop_upscaler(why);

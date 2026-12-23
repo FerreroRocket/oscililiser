@@ -31,6 +31,9 @@ impl Upscaler for Liar {
     fn name(&self) -> &'static str {
         "liar"
     }
+    fn another(&self) -> Box<dyn Upscaler> {
+        Box::new(Liar(Rebuild::default(), self.1, None))
+    }
     fn ready(
         &mut self,
         device: &wgpu::Device,

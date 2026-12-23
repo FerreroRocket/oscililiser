@@ -177,7 +177,7 @@ struct StoneOut {
 }
 
 fn dist_to(p: vec3<f32>) -> f32 {
-    return dot(p - F.eye.xyz, F.cam_fwd.xyz);
+    return dot(p - F.eye.xyz, F.cam_fwd.xyz + F.cam_right.xyz * F.formation.z);
 }
 
 // How far the floor has turned to the neon world's dark glass, which dims everything on it to GLASS.

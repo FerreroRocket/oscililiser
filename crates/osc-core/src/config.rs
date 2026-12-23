@@ -83,6 +83,37 @@ pub enum CathedralLook {
     Classic,
 }
 
+/// The Cathedral in 3D: a picture for each eye.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StereoMode {
+    /// One picture.
+    #[default]
+    Off,
+    /// Side by side, not squeezed, swapped: look at it cross-eyed.
+    CrossEye,
+    /// Side by side, not squeezed: let the eyes drift apart (or use a viewer).
+    Parallel,
+    /// Side by side, each squeezed to half its width, for 3D projectors and televisions.
+    SideBySide,
+    /// One over the other, each squeezed to half its height, for the same.
+    TopBottom,
+}
+
+impl StereoMode {
+    /// The next one, round and round.
+    pub fn next(self) -> StereoMode {
+        use StereoMode::*;
+        match self {
+            Off => CrossEye,
+            CrossEye => Parallel,
+            Parallel => SideBySide,
+            SideBySide => TopBottom,
+            TopBottom => Off,
+        }
+    }
+}
+
 /// `[cathedral]`: Phase 16, the Cathedral.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -120,6 +151,12 @@ pub struct CathedralConfig {
     pub dlss: bool,
     /// Start fullscreen.
     pub fullscreen: bool,
+    /// Stereoscopic 3D.
+    pub stereo: StereoMode,
+    /// How deep the 3D is: 1 = comfortable, 5 = far too much. 0.05..5.
+    pub stereo_strength: f32,
+    /// What is this far away appears at the screen, nearer things in front of it. m, 1..30.
+    pub stereo_screen_m: f32,
     /// Vertical field of view. Degrees, 50..100.
     pub fov_deg: f32,
     /// Mouse look speed. 0.1..5.
@@ -158,6 +195,9 @@ impl Default for CathedralConfig {
             target_fps: 0.0,
             dlss: false,
             fullscreen: false,
+            stereo: StereoMode::Off,
+            stereo_strength: 1.0,
+            stereo_screen_m: 4.0,
             fov_deg: 72.0,
             mouse_sensitivity: 1.0,
             walk_speed: 4.0,
@@ -2022,6 +2062,8 @@ impl Config {
             ("land_waves", k.land_waves, 0.0, 2.0),
             ("building_wobble", k.building_wobble, 0.0, 2.0),
             ("target_fps", k.target_fps, 0.0, 360.0),
+            ("stereo_strength", k.stereo_strength, 0.05, 5.0),
+            ("stereo_screen_m", k.stereo_screen_m, 1.0, 30.0),
             ("fov_deg", k.fov_deg, 50.0, 100.0),
             ("mouse_sensitivity", k.mouse_sensitivity, 0.1, 5.0),
             ("walk_speed", k.walk_speed, 1.0, 12.0),

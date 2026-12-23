@@ -310,6 +310,7 @@ turned to neon by the same analysis. Detail and results: `docs/history/PHASE16.m
 - **`osc-cathedral`** (pure): plan and model of the church, `Conductor` (music → `CathedralState`), `Walker` (camera).
 - **Upscaling** (Phase 18): `cathedral.dlss` or key `U`. `osc-cathedral-render` draws small and hands an `Upscaler` (`upscale.rs`) the
   picture, depth, motion and jitter; `osc-dlss` implements it with NVIDIA DLSS behind the cargo feature `dlss`. The flash guard comes after it.
+- **Stereoscopic 3D** (Phase 19): `StereoMode` in `osc-core`'s config; `CathedralRenderer::set_stereo` draws a picture per eye, each with its own flash guard.
 - **`osc-cathedral-render`**: draws a `CathedralState`. `strobe` comes from the `FlashLimiter`; all other brightening passes
   the renderer's guard, which limits how fast the picture can get brighter.
 - **Tunables:** `[cathedral]` in `config/default.toml`. `cathedral.look` = `new` (default: bounced light, scanned

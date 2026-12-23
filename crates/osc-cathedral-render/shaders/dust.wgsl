@@ -46,7 +46,7 @@ fn fs_puff(i: PuffOut) -> @location(0) vec4<f32> {
     // It ends softly on the stone behind it, and never slaps the visitor in the face.
     let full = vec2<i32>(textureDimensions(depth_tex));
     let z = textureLoad(depth_tex, min(vec2<i32>(i.clip.xy) * 2, full - 1), 0);
-    let wall = 0.05 / max(z, 0.0004) / max(dot(dir, F.cam_fwd.xyz), 0.1);
+    let wall = 0.05 / max(z, 0.0004) / max(dot(dir, F.cam_fwd.xyz + F.cam_right.xyz * F.formation.z), 0.1);
     let soft = clamp((wall - far) / r + 0.5, 0.0, 1.0) * smoothstep(0.6, 4.0, far);
     if soft <= 0.0 { discard; }
     // Billows: eaten away by noise that turns over slowly.

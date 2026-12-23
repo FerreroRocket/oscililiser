@@ -1,6 +1,7 @@
 //! A few lines of small text on top of the finished picture (the frame-rate display). Steady and small, so it
 //! needs no flash guard.
 
+use crate::stereo::Place;
 use bytemuck::{Pod, Zeroable};
 
 const SOURCE: &str = include_str!("../shaders/text.wgsl");
@@ -176,10 +177,13 @@ impl Text {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
-        size: [u32; 2],
+        places: &[Place],
         text: &str,
     ) {
-        let rects = rects(text, size);
+        let Some(&[_, _, w, h]) = places.first() else {
+            return;
+        };
+        let rects = rects(text, [w, h]);
         if rects.is_empty() {
             return;
         }
@@ -199,7 +203,12 @@ impl Text {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
-        pass.draw(0..4, 0..rects.len() as u32);
+        // The same in every picture: at the depth of the screen.
+        for p in places {
+            let [x, y, w, h] = p.map(|v| v as f32);
+            pass.set_viewport(x, y, w, h, 0.0, 1.0);
+            pass.draw(0..4, 0..rects.len() as u32);
+        }
     }
 }
 

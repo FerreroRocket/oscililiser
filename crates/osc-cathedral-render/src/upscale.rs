@@ -31,6 +31,9 @@ pub trait Upscaler: Send {
     /// For the log and the fps overlay.
     fn name(&self) -> &'static str;
 
+    /// Another one with a past of its own, for the second eye of a 3D picture.
+    fn another(&self) -> Box<dyn Upscaler>;
+
     /// Get ready for an output of `size` pixels: the smallest and largest input it takes. Cheap when nothing
     /// changed.
     fn ready(

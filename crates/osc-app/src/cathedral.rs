@@ -13,9 +13,12 @@ use crate::{Args, Feed, Snapshot, host, low_latency_present, reload, start_audio
 use anyhow::{Context, Result};
 use osc_cathedral::{Conductor, Controls, Input, Model, WalkInput, WalkMode, Walker};
 use osc_cathedral_render::CathedralRenderer;
+use osc_cathedral_render::stereo::Stereo;
 use osc_cathedral_render::text::Text;
 use osc_core::cathedral::{CathedralState, World};
-use osc_core::config::{CathedralLook, PresentPreference, ShowQuality};
+use osc_core::config::{
+    CathedralConfig, CathedralLook, PresentPreference, ShowQuality, StereoMode,
+};
 use osc_core::{Config, MusicState};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -38,7 +41,8 @@ const KEYS: &str = "\
   V walk / fly · T tour on / off · 1-6 hold a world (again: let go)
   B building whole / broken / auto · N neon skeleton on / off / auto · L strobe on / off
   F11 or F fullscreen · G look new / classic · R reactive worlds on / off · F1 control panel · [ ] sync delay (sync-out) · I debug line · H this help
-  F3 or P frames per second on / off · U NVIDIA DLSS on / off";
+  F3 or P frames per second on / off · U NVIDIA DLSS on / off
+  X 3D: off / cross-eye / parallel / side by side / top-bottom · - and + 3D strength";
 
 /// Longest time step the walker takes (after a stall it must not jump through a wall).
 const MAX_DT: f32 = 0.1;
@@ -66,6 +70,10 @@ enum Command {
     Reactive,
     /// DLSS upscaling on / off.
     Dlss,
+    /// The next way to show 3D.
+    Stereo,
+    /// 3D strength, steps.
+    Depth(i32),
     /// Sync-out delay, ms.
     Delay(f64),
 }
@@ -167,6 +175,9 @@ fn command(code: Option<KeyCode>, logical: &Key) -> Option<Command> {
             "g" => Some(Command::Look),
             "r" => Some(Command::Reactive),
             "u" => Some(Command::Dlss),
+            "x" => Some(Command::Stereo),
+            "-" => Some(Command::Depth(-1)),
+            "+" | "=" => Some(Command::Depth(1)),
             "[" => Some(Command::Delay(-10.0)),
             "]" => Some(Command::Delay(10.0)),
             _ => None,
@@ -239,6 +250,31 @@ fn look_name(look: CathedralLook) -> &'static str {
         CathedralLook::New => "NEW",
         CathedralLook::Classic => "CLASSIC",
     }
+}
+
+/// The settings' 3D.
+fn stereo(c: &CathedralConfig) -> Stereo {
+    Stereo {
+        mode: c.stereo,
+        strength: c.stereo_strength,
+        screen: c.stereo_screen_m,
+    }
+}
+
+/// `steps` stronger or weaker: a quarter more each, so that small and huge strengths are equally easy to set.
+fn deeper(strength: f32, steps: i32) -> f32 {
+    (strength * 1.25f32.powi(steps)).clamp(0.05, 5.0)
+}
+
+fn stereo_line(s: &Stereo) -> String {
+    let how = match s.mode {
+        StereoMode::Off => return "3D off".into(),
+        StereoMode::CrossEye => "cross-eye",
+        StereoMode::Parallel => "parallel view",
+        StereoMode::SideBySide => "side by side, squeezed (3D projector)",
+        StereoMode::TopBottom => "top and bottom, squeezed (3D projector)",
+    };
+    format!("3D: {how}, strength {:.0} %", s.strength * 100.0)
 }
 
 /// The frame-rate display (`F3`).
@@ -515,6 +551,8 @@ struct App {
     style: CathedralLook,
     /// Reactive environments: the settings', until `R` changes it for this session.
     reactive: bool,
+    /// 3D: the settings', until `X`, `-` or `+` changes it for this session.
+    stereo: Stereo,
     /// DLSS asked for: the settings', until `U` changes it for this session.
     dlss: bool,
     /// Why DLSS can't be had here, once that is known.
@@ -672,6 +710,14 @@ impl App {
         }
     }
 
+    /// The 3D changed.
+    fn show_stereo(&mut self) {
+        if let Some((_, r)) = self.gpu.as_mut().and_then(|g| g.scene.as_mut()) {
+            r.set_stereo(self.stereo);
+        }
+        outln!("{}", stereo_line(&self.stereo));
+    }
+
     /// Give up (printed, and the exit code says so).
     fn fail(&mut self, event_loop: &ActiveEventLoop, e: anyhow::Error) {
         self.error = Some(e);
@@ -754,6 +800,14 @@ impl App {
                 );
             }
             Command::Dlss => self.set_dlss(!self.dlss),
+            Command::Stereo => {
+                self.stereo.mode = self.stereo.mode.next();
+                self.show_stereo();
+            }
+            Command::Depth(steps) => {
+                self.stereo.strength = deeper(self.stereo.strength, steps);
+                self.show_stereo();
+            }
             Command::Delay(ms) => match &self.feed.sync {
                 Some(ctl) => ctl.nudge(ms),
                 None => outln!("[ / ] change the audio delay in sync-out mode only"),
@@ -813,6 +867,19 @@ impl App {
             self.reactive = r.config.cathedral.reactive_world;
         }
         self.conductor.set_reactive(self.reactive);
+        // `X`, `-` and `+` too.
+        let was = self.stereo;
+        let new = stereo(&r.config.cathedral);
+        if r.has("cathedral.stereo") {
+            self.stereo.mode = new.mode;
+        }
+        if r.has("cathedral.stereo_strength") {
+            self.stereo.strength = new.strength;
+        }
+        self.stereo.screen = new.screen;
+        if self.stereo != was {
+            self.show_stereo();
+        }
         // And `U`.
         if r.has("cathedral.dlss") {
             self.set_dlss(r.config.cathedral.dlss);
@@ -840,6 +907,7 @@ impl App {
         // The settings may have changed meanwhile.
         renderer.set_quality(self.config.cathedral.quality);
         renderer.set_look(self.style);
+        renderer.set_stereo(self.stereo);
         if self.dlss
             && let Some(dlss) = &gpu.dlss
         {
@@ -947,7 +1015,7 @@ impl App {
                     self.dlss = false;
                     outln!("DLSS was switched off: {why}");
                 }
-                let output = [gpu.config.width, gpu.config.height];
+                let output = renderer.picture();
                 let quality = renderer.tier().name();
                 let look = renderer.look();
                 let upscaler = renderer.upscaling();
@@ -960,8 +1028,13 @@ impl App {
                     upscaler,
                 );
                 if self.fps.shown {
-                    gpu.text
-                        .draw(&gpu.queue, &mut encoder, &view, output, &self.fps.text);
+                    gpu.text.draw(
+                        &gpu.queue,
+                        &mut encoder,
+                        &view,
+                        &renderer.places(),
+                        &self.fps.text,
+                    );
                 }
             }
             None => {
@@ -1230,6 +1303,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
         fps: Fps::default(),
         style: config.cathedral.look,
         reactive: config.cathedral.reactive_world,
+        stereo: stereo(&config.cathedral),
         dlss: config.cathedral.dlss,
         no_dlss: None,
         rebuild: false,
@@ -1304,6 +1378,19 @@ mod tests {
         assert!(KEYS.contains("R reactive worlds"));
         assert_eq!(command(Some(KeyCode::KeyU), &ch("u")), Some(Command::Dlss));
         assert!(KEYS.contains("U NVIDIA DLSS"));
+        assert_eq!(
+            command(Some(KeyCode::KeyX), &ch("x")),
+            Some(Command::Stereo)
+        );
+        assert!(KEYS.contains("X 3D"));
+        assert_eq!(
+            command(Some(KeyCode::Minus), &ch("-")),
+            Some(Command::Depth(-1))
+        );
+        // With and without Shift, and on the number pad.
+        for key in ["=", "+"] {
+            assert_eq!(command(None, &ch(key)), Some(Command::Depth(1)));
+        }
         let f3 = Key::Named(NamedKey::F3);
         assert_eq!(command(Some(KeyCode::F3), &f3), Some(Command::Fps));
         // AZERTY's digit row types punctuation.
@@ -1328,6 +1415,28 @@ mod tests {
             Some(Command::Escape)
         );
         assert_eq!(command(Some(KeyCode::KeyQ), &ch("q")), None);
+    }
+
+    #[test]
+    fn the_3d_goes_round_and_stays_in_range() {
+        let mut mode = StereoMode::Off;
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            mode = mode.next();
+            assert!(!seen.contains(&mode));
+            seen.push(mode);
+        }
+        assert_eq!(mode, StereoMode::Off);
+        let mut k = 1.0;
+        for _ in 0..40 {
+            k = deeper(k, 1);
+        }
+        assert_eq!(k, 5.0);
+        for _ in 0..40 {
+            k = deeper(k, -1);
+        }
+        assert_eq!(k, 0.05);
+        assert_eq!(deeper(1.0, 2), 1.5625);
     }
 
     #[test]

@@ -22,6 +22,9 @@ pub const REACTIVE: &str = "cathedral.reactive_world";
 /// NVIDIA DLSS upscaling.
 pub const DLSS: &str = "cathedral.dlss";
 
+/// Stereoscopic 3D.
+pub const STEREO: &str = "cathedral.stereo";
+
 /// Text size of the compact rows.
 const SZ: f32 = 17.0;
 
@@ -40,7 +43,7 @@ pub const THEMES: [Choice; 7] = [
 
 pub const LOOKS: [Choice; 2] = [
     ("new", "New", "the new materials and lighting"),
-    ("classic", "Classic (0.5)", "the church as it looked in 0.5"),
+    ("classic", "Classic", "the church as it looked in 0.5"),
 ];
 
 pub const QUALITIES: [Choice; 4] = [
@@ -48,6 +51,30 @@ pub const QUALITIES: [Choice; 4] = [
     ("low", "Low", "integrated graphics"),
     ("medium", "Medium", "laptop graphics"),
     ("high", "High", "desktop graphics (RTX 4060 Ti)"),
+];
+
+pub const STEREO_MODES: [Choice; 5] = [
+    ("off", "Off", "one picture"),
+    (
+        "cross_eye",
+        "Cross-eye",
+        "side by side, not squeezed: cross your eyes until the two pictures become one",
+    ),
+    (
+        "parallel",
+        "Parallel view",
+        "side by side, not squeezed: relax your eyes as if looking far away, or use a viewer",
+    ),
+    (
+        "side_by_side",
+        "Projector: side by side",
+        "squeezed to half the width: set the 3D projector or TV to side by side",
+    ),
+    (
+        "top_bottom",
+        "Projector: top-bottom",
+        "squeezed to half the height: set the 3D projector or TV to top and bottom",
+    ),
 ];
 
 /// The worlds that can be ticked (the night sky is what's left without any).
@@ -398,7 +425,7 @@ fn keys(ui: &mut Ui, rect: Rect) {
 
 pub const KEY_HELP: [&str; 2] = [
     "CLICK look · ESC release/quit · WASD walk · SPACE up · CTRL/C down · SHIFT run · V fly · G look · U DLSS",
-    "T tour · 1-6 world · B break · N skeleton · L strobe · R reactive · F11 full screen · F1 panel · F3 fps · H help",
+    "T tour · 1-6 world · B break · N skeleton · L strobe · R reactive · X 3D · F11 full screen · F1 panel · F3 fps · H help",
 ];
 
 // ------------------------------------------------------------------------------------- lamps
@@ -799,6 +826,15 @@ const VIEW_SLIDERS: [Slider; 5] = [
     ("AUTO-SCALE TO", "cathedral.target_fps", 0.0, 240.0, 10.0, Unit::Fps),
 ];
 
+const DEPTH: Slider = (
+    "3D STRENGTH",
+    "cathedral.stereo_strength",
+    0.05,
+    5.0,
+    0.05,
+    Unit::Percent,
+);
+
 /// Width of the label and value columns of a slider row.
 const LABEL_W: f32 = 100.0;
 const VALUE_W: f32 = 56.0;
@@ -852,34 +888,39 @@ fn slider(panel: &mut Panel, ui: &mut Ui, (label, key, lo, hi, step, unit): Slid
 }
 
 fn combo(panel: &mut Panel, ui: &mut Ui, label: &str, key: &str, choices: &[Choice]) {
-    let cur = panel.settings.str_at(key);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         cell(ui, LABEL_W, label, GREEN).on_hover_text(key);
-        let shown = choices
-            .iter()
-            .find(|c| c.0 == cur)
-            .map_or(cur.clone(), |c| c.1.to_owned());
-        let mut picked = None;
-        egui::ComboBox::from_id_salt(key)
-            .selected_text(shown)
-            .width(ui.available_width() - 4.0)
-            .show_ui(ui, |ui| {
-                for &(value, name, blurb) in choices {
-                    if ui
-                        .selectable_label(value == cur, name)
-                        .on_hover_text(format!("{key} = \"{value}\"\n{blurb}"))
-                        .clicked()
-                    {
-                        picked = Some(value);
-                    }
-                }
-            });
-        if let Some(v) = picked.filter(|v| *v != cur) {
-            let r = panel.apply(key, Value::String(v.into()));
-            err(panel, r);
-        }
+        let width = ui.available_width() - 4.0;
+        drop_down(panel, ui, key, choices, width);
     });
+}
+
+fn drop_down(panel: &mut Panel, ui: &mut Ui, key: &str, choices: &[Choice], width: f32) {
+    let cur = panel.settings.str_at(key);
+    let shown = choices
+        .iter()
+        .find(|c| c.0 == cur)
+        .map_or(cur.clone(), |c| c.1.to_owned());
+    let mut picked = None;
+    egui::ComboBox::from_id_salt(key)
+        .selected_text(shown)
+        .width(width)
+        .show_ui(ui, |ui| {
+            for &(value, name, blurb) in choices {
+                if ui
+                    .selectable_label(value == cur, name)
+                    .on_hover_text(format!("{key} = \"{value}\"\n{blurb}"))
+                    .clicked()
+                {
+                    picked = Some(value);
+                }
+            }
+        });
+    if let Some(v) = picked.filter(|v| *v != cur) {
+        let r = panel.apply(key, Value::String(v.into()));
+        err(panel, r);
+    }
 }
 
 fn show_settings(panel: &mut Panel, ui: &mut Ui) {
@@ -919,8 +960,18 @@ fn view_settings(panel: &mut Panel, ui: &mut Ui) {
             err(panel, r);
         }
     });
-    combo(panel, ui, "LOOK", "cathedral.look", &LOOKS);
-    combo(panel, ui, "QUALITY", "cathedral.quality", &QUALITIES);
+    combo(panel, ui, "3D (X)", STEREO, &STEREO_MODES);
+    slider(panel, ui, DEPTH);
+    // These two share a row for the same reason.
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        cell(ui, LABEL_W, "LOOK, QUALITY", GREEN)
+            .on_hover_text("cathedral.look, cathedral.quality");
+        let width = ui.available_width() - 4.0;
+        drop_down(panel, ui, "cathedral.look", &LOOKS, width * 0.5 - 6.0);
+        let rest = ui.available_width() - 4.0;
+        drop_down(panel, ui, "cathedral.quality", &QUALITIES, rest);
+    });
 }
 
 #[cfg(test)]
@@ -994,6 +1045,7 @@ mod tests {
             ("cathedral.theme", &THEMES[..]),
             ("cathedral.look", &LOOKS[..]),
             ("cathedral.quality", &QUALITIES[..]),
+            (STEREO, &STEREO_MODES[..]),
         ] {
             let mut p = panel();
             for c in choices {
@@ -1006,6 +1058,7 @@ mod tests {
             .into_iter()
             .chain(LAND_SLIDERS)
             .chain(VIEW_SLIDERS)
+            .chain([DEPTH])
         {
             let mut p = panel();
             for v in [lo, hi] {

@@ -35,6 +35,10 @@ impl Upscaler for Rebuild {
         "TAA"
     }
 
+    fn another(&self) -> Box<dyn Upscaler> {
+        Box::new(Rebuild::default())
+    }
+
     fn ready(
         &mut self,
         device: &wgpu::Device,

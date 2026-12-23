@@ -11,8 +11,9 @@ use clap::Args;
 use osc_analysis::Analyzer;
 use osc_cathedral::{Conductor, Input, Model, WalkInput, WalkMode, Walker};
 use osc_cathedral_render::offscreen::Offscreen;
+use osc_cathedral_render::stereo::Stereo;
 use osc_core::cathedral::{CathedralCamera, CathedralState, World};
-use osc_core::config::{CathedralLook, CathedralTheme, ShowQuality};
+use osc_core::config::{CathedralLook, CathedralTheme, ShowQuality, StereoMode};
 use osc_core::{Config, Event, MusicState, VoiceFrame};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,14 @@ pub enum View {
     Tour,
     /// Fixed: position, yaw and pitch (radians).
     Fixed([f32; 3], f32, f32),
+}
+
+fn parse_stereo(s: &str) -> Result<StereoMode, String> {
+    crate::render::parse_enum(
+        s,
+        "stereo",
+        "off | cross_eye | parallel | side_by_side | top_bottom",
+    )
 }
 
 /// `walk`, `tour` or `x,y,z,yaw,pitch` (metres and degrees).
@@ -122,6 +131,12 @@ pub struct CathedralArgs {
     /// DLSS that gets the same inputs. It gathers during `--history`.
     #[arg(long)]
     upscale: Option<f32>,
+    /// Stereoscopic 3D: off | cross_eye | parallel | side_by_side | top_bottom (default: `cathedral.stereo`).
+    #[arg(long, value_parser = parse_stereo)]
+    stereo: Option<StereoMode>,
+    /// Its strength, 0.05..5 (default: `cathedral.stereo_strength`).
+    #[arg(long)]
+    stereo_strength: Option<f32>,
     /// Also write the show's state, one row per output frame.
     #[arg(long)]
     state_csv: Option<PathBuf>,
@@ -351,6 +366,12 @@ pub fn run(args: CathedralArgs, mut config: Config) -> Result<()> {
         config.cathedral.look = l;
     }
     config.cathedral.reactive_world |= args.reactive;
+    if let Some(m) = args.stereo {
+        config.cathedral.stereo = m;
+    }
+    if let Some(x) = args.stereo_strength {
+        config.cathedral.stereo_strength = x;
+    }
     if !(args.fps >= 1.0 && args.width > 0 && args.height > 0) {
         bail!("--width, --height and --fps must be positive");
     }
@@ -377,6 +398,11 @@ pub fn run(args: CathedralArgs, mut config: Config) -> Result<()> {
     let mut off = Offscreen::new(args.width, args.height, &model, config.cathedral.quality)
         .map_err(|e| anyhow!("can't start the renderer: {e}"))?;
     off.renderer().set_look(config.cathedral.look);
+    off.renderer().set_stereo(Stereo {
+        mode: config.cathedral.stereo,
+        strength: config.cathedral.stereo_strength,
+        screen: config.cathedral.stereo_screen_m,
+    });
     if let Some(share) = args.upscale {
         off.renderer().set_upscaled_share(share);
         off.renderer().set_upscaler(Some(Box::new(

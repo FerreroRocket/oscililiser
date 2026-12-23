@@ -1,6 +1,7 @@
 //! After the scene: bloom, tone mapping, the photosensitivity guard, output.
 
 use crate::frame::{FrameBind, HDR, shader};
+use crate::stereo::Place;
 use crate::timer::Timer;
 use bytemuck::{Pod, Zeroable};
 use osc_core::cathedral::CathedralState;
@@ -19,6 +20,7 @@ struct PostUniform {
     strobe: [f32; 4],
     guard: [f32; 4],
     out: [f32; 4],
+    place: [f32; 4],
 }
 
 /// A pipeline that fills the screen.
@@ -272,7 +274,13 @@ impl Post {
                 mapped_at_creation: false,
             })
         };
-        let shown = buf("guard state", 80, wgpu::BufferUsages::STORAGE);
+        let shown = buf(
+            "guard state",
+            80,
+            wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+        );
         Post {
             first: pipe(&plain, "fs_first", HDR, None),
             down: pipe(&plain, "fs_down", HDR, None),
@@ -433,8 +441,17 @@ impl Post {
         });
     }
 
-    /// Upload this frame's numbers.
-    pub fn write(&mut self, queue: &wgpu::Queue, s: &CathedralState, output: [u32; 2]) {
+    /// Go on from what `other`'s guard showed last: a second picture must not start without a past.
+    pub fn follow(&mut self, encoder: &mut wgpu::CommandEncoder, other: &Post) {
+        encoder.copy_buffer_to_buffer(&other.shown, 0, &self.shown, 0, 80);
+        self.last_time = other.last_time;
+        // Its own count is one on already.
+        self.frame = other.frame.wrapping_sub(1);
+    }
+
+    /// Upload this frame's numbers. `place` = where the picture goes in the window.
+    pub fn write(&mut self, queue: &wgpu::Queue, s: &CathedralState, place: Place) {
+        let output = [place[2], place[3]];
         // Time that jumps back (or stands still) allows no rise; a long gap counts as a tenth of a second.
         let dt = self.last_time.map_or(0.0, |t| (s.time - t).clamp(0.0, 0.1));
         self.last_time = Some(s.time);
@@ -456,16 +473,17 @@ impl Post {
                 if same { 1.0 } else { 0.5 },
                 (self.frame % 4096) as f32,
             ],
+            place: [place[0] as f32, place[1] as f32, 0.0, 0.0],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
     }
 
-    /// Encode everything after the haze.
+    /// Encode everything after the haze. `load`: what happens to the window outside `place`.
     pub fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &FrameBind,
-        output: &wgpu::TextureView,
+        (output, load, place): (&wgpu::TextureView, wgpu::LoadOp<wgpu::Color>, Place),
         film: bool,
         timer: &mut Option<Timer>,
     ) {
@@ -509,10 +527,12 @@ impl Post {
         }
         let mut p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("output"),
-            color_attachments: &[attach(output, clear)],
+            color_attachments: &[attach(output, load)],
             timestamp_writes: timer.as_mut().and_then(|t| t.render("output")),
             ..Default::default()
         });
+        let [x, y, w, h] = place.map(|v| v as f32);
+        p.set_viewport(x, y, w, h, 0.0, 1.0);
         p.set_pipeline(&self.out);
         p.set_bind_group(0, &frame.group, &[]);
         p.set_bind_group(1, &z.out, &[]);

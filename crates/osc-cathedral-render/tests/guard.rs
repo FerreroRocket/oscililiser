@@ -4,12 +4,13 @@ use osc_cathedral::Model;
 use osc_cathedral::model::{Module, Piece, Vertex, material};
 use osc_cathedral_render::offscreen::Offscreen;
 use osc_cathedral_render::rebuild::Rebuild;
+use osc_cathedral_render::stereo::Stereo;
 use osc_cathedral_render::upscale::{Frame, Upscaler};
 use osc_core::VoiceFrame;
 use osc_core::cathedral::{
     CathedralState, KeyLight, LandShape, LandShock, LandShow, NUM_ZONES, Skin, SkinMix, World,
 };
-use osc_core::config::{CathedralLook, ShowQuality};
+use osc_core::config::{CathedralLook, ShowQuality, StereoMode};
 
 const W: u32 = 192;
 const H: u32 = 108;
@@ -82,6 +83,9 @@ struct Failing(Rebuild, u32);
 impl Upscaler for Failing {
     fn name(&self) -> &'static str {
         "failing"
+    }
+    fn another(&self) -> Box<dyn Upscaler> {
+        Box::new(Failing(Rebuild::default(), self.1))
     }
     fn ready(
         &mut self,
@@ -345,6 +349,32 @@ fn switching_the_upscaler_does_not_reset_it() {
             let most = f as f32 * 0.3 / 60.0 + SLACK;
             let fast = now.iter().filter(|&&v| v > most).count();
             assert!(fast < 4, "{fast}");
+        }
+    }
+}
+
+/// Each eye's picture has a guard of its own; a new one must know what was shown before it.
+#[test]
+fn switching_the_3d_does_not_reset_it() {
+    for (look, up) in [CASES[0], CASES[1], CASES[3]] {
+        let Some(mut gpu) = open(look) else { return };
+        gpu.renderer().set_upscaler(up.then(rebuild));
+        let voices = VoiceFrame::default();
+        gpu.frame(&state(false, 0.0), &voices);
+        let mut mode = StereoMode::Off;
+        for f in 1..12 {
+            // Every mode for a frame, then for a few.
+            if f < 6 || f % 3 == 0 {
+                mode = mode.next();
+            }
+            gpu.renderer().set_stereo(Stereo {
+                mode,
+                ..Default::default()
+            });
+            let now = tiles(&gpu.frame(&state(true, f as f32 / 60.0), &voices));
+            let most = f as f32 * 0.3 / 60.0 + SLACK;
+            let fast = now.iter().filter(|&&v| v > most).count();
+            assert!(fast < 4, "{mode:?} frame {f}: {fast}");
         }
     }
 }

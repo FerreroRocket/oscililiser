@@ -83,7 +83,7 @@ pub struct RenderArgs {
     quality: Option<osc_core::config::ShowQuality>,
 }
 
-fn parse_enum<T: serde::de::DeserializeOwned>(
+pub(crate) fn parse_enum<T: serde::de::DeserializeOwned>(
     s: &str,
     what: &str,
     names: &str,

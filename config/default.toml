@@ -675,6 +675,9 @@ quality = "auto"               # auto | low | medium | high
 target_fps = 0.0               # 0 = always the full resolution of the window; else lower it (softer) to hold this frame rate. With dlss on: how small the picture is drawn (0 = two thirds of the size)
 dlss = false                   # NVIDIA DLSS: draw fewer pixels and rebuild the full size; needs an RTX card (U while running)
 fullscreen = false             # start fullscreen
+stereo = "off"                 # stereoscopic 3D: off | cross_eye | parallel (both for the bare eyes, not squeezed) | side_by_side | top_bottom (both squeezed, for 3D projectors and televisions). X while running
+stereo_strength = 1.0          # how deep the 3D is, 0.05..5 (1 = comfortable, 5 = far too much)
+stereo_screen_m = 4.0          # 3D: what is this far away appears at the screen, nearer things in front of it, m, 1..30
 fov_deg = 72.0                 # vertical field of view, degrees, 50..100
 mouse_sensitivity = 1.0        # mouse look speed, 0.1..5
 walk_speed = 4.0               # m/s, 1..12

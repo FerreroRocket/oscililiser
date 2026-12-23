@@ -86,6 +86,14 @@ impl Upscaler for Dlss {
         "DLSS"
     }
 
+    fn another(&self) -> Box<dyn Upscaler> {
+        Box::new(Dlss {
+            sdk: Arc::clone(&self.sdk),
+            adapter: self.adapter.clone(),
+            context: None,
+        })
+    }
+
     fn ready(
         &mut self,
         device: &wgpu::Device,

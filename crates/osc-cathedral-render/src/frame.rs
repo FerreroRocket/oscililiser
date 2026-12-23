@@ -49,6 +49,8 @@ fn with(a: V3, w: f32) -> [f32; 4] {
 pub struct View {
     /// Eye.
     pub eye: V3,
+    /// What decides how finely things are drawn: the eye, or the middle between two, which must see the same.
+    pub head: V3,
     /// Unit axes: right, up, forward.
     pub right: V3,
     /// See `right`.
@@ -61,6 +63,8 @@ pub struct View {
     pub mirror: bool,
     /// Moves the picture (clip space), for an upscaler.
     pub jitter: [f32; 2],
+    /// The same sideways, for one eye of a 3D picture (see [`View::for_eye`]).
+    pub shift: f32,
 }
 
 impl View {
@@ -78,18 +82,41 @@ impl View {
         let t = (c.fov_deg.clamp(20.0, 130.0).to_radians() / 2.0).tan();
         View {
             eye: c.pos,
+            head: c.pos,
             right: mixv(r0, cr, u0, sr),
             up: mixv(u0, cr, r0, -sr),
             fwd,
             tan: [t * aspect, t],
             mirror: false,
             jitter: [0.0; 2],
+            shift: 0.0,
         }
+    }
+
+    /// One eye's view, `half` metres to the right (< 0: left) of this one. Both look the same way, and
+    /// their pictures are shifted so that they agree at `screen` metres.
+    pub fn for_eye(mut self, half: f32, screen: f32) -> View {
+        for (e, r) in self.eye.iter_mut().zip(self.right) {
+            *e += r * half;
+        }
+        self.shift = half / (screen * self.tan[0]);
+        self
+    }
+
+    /// Everything the picture is moved by.
+    fn moved(&self) -> [f32; 2] {
+        [self.jitter[0] + self.shift, self.jitter[1]]
     }
 
     /// The same view reflected in the plane y = 0.
     pub fn mirrored(mut self) -> View {
-        for v in [&mut self.eye, &mut self.right, &mut self.up, &mut self.fwd] {
+        for v in [
+            &mut self.eye,
+            &mut self.head,
+            &mut self.right,
+            &mut self.up,
+            &mut self.fwd,
+        ] {
             v[1] = -v[1];
         }
         self.mirror = !self.mirror;
@@ -109,12 +136,14 @@ impl View {
         let t = k.cone.clamp(0.2, 1.2).tan();
         View {
             eye: k.pos,
+            head: k.pos,
             right,
             up: cross(right, fwd),
             fwd,
             tan: [t, t],
             mirror: false,
             jitter: [0.0; 2],
+            shift: 0.0,
         }
     }
 
@@ -130,21 +159,23 @@ impl View {
                 [-dot(r, e) * x, -dot(u, e) * y, NEAR, -dot(f, e)]
             }
         });
-        if self.jitter != [0.0; 2] {
+        let by = self.moved();
+        if by != [0.0; 2] {
             for c in &mut m {
-                c[0] += self.jitter[0] * c[3];
-                c[1] += self.jitter[1] * c[3];
+                c[0] += by[0] * c[3];
+                c[1] += by[1] * c[3];
             }
         }
         m
     }
 
-    /// The ray through the middle of the picture, 1 long along `fwd`: with a jitter it isn't quite `fwd`.
+    /// The ray through the middle of the picture, 1 long along `fwd`: moved, it isn't quite `fwd`.
     fn middle(&self) -> V3 {
-        if self.jitter == [0.0; 2] {
+        let by = self.moved();
+        if by == [0.0; 2] {
             return self.fwd;
         }
-        let [x, y] = [0, 1].map(|i| self.jitter[i] * self.tan[i]);
+        let [x, y] = [0, 1].map(|i| by[i] * self.tan[i]);
         std::array::from_fn(|i| self.fwd[i] - self.right[i] * x - self.up[i] * y)
     }
 
@@ -250,7 +281,8 @@ impl FrameUniform {
         let b = &s.broken;
         u.stone = [s.veins, b.crack, b.jolt, b.drift];
         u.epicentre = with(b.epicentre, b.shock);
-        u.formation = [b.formation as u32 as f32, b.turn, 0.0, 0.0];
+        let aside = view.shift * view.tan[0];
+        u.formation = [b.formation as u32 as f32, b.turn, aside, 0.0];
         let f = &s.floor;
         u.floor = [f.sink, f.neon, f.dance, s.overlay];
         u.zones = b.zones.map(|z| [z.out, z.fall, z.float, z.gather]);

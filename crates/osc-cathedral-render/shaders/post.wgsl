@@ -4,6 +4,7 @@ struct Post {
     strobe: vec4<f32>, // rgb, level
     guard: vec4<f32>,  // max rise per second, dt, 1 = off, 0
     out: vec4<f32>,    // 1 = encode sRGB here, bloom strength, internal scale, frame number
+    place: vec4<f32>,  // left, top of the picture in the window (px), 0, 0
 }
 @group(1) @binding(0) var<uniform> P: Post;
 @group(1) @binding(1) var samp: sampler;
@@ -159,9 +160,10 @@ fn shown(p: vec2<i32>) -> vec3<f32> {
 // Upscale, guard, strobe, encode.
 @fragment
 fn fs_out(i: Uv) -> @location(0) vec4<f32> {
+    let px = i.clip.xy - P.place.xy;
     var c: vec3<f32>;
     if P.out.z > 0.999 {
-        c = shown(vec2<i32>(i.clip.xy));
+        c = shown(vec2<i32>(px));
     } else {
         // Bilinear, sharpened a little within the neighbours' range.
         let s = a(i.uv);
@@ -179,7 +181,7 @@ fn fs_out(i: Uv) -> @location(0) vec4<f32> {
     c = clamp(c + P.strobe.rgb * P.strobe.w, vec3<f32>(0.0), vec3<f32>(1.0));
     let enc = select(1.055 * pow(max(c, vec3<f32>(1e-6)), vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
     // Dither in the encoded domain, so 8-bit gradients don't band.
-    let d = hash31(vec3<f32>(i.clip.xy + 0.5, P.out.w % 61.0 * 3.0)) + hash31(vec3<f32>(i.clip.yx + 17.5, P.out.w % 53.0 * 5.0)) - 1.0;
+    let d = hash31(vec3<f32>(px + 0.5, P.out.w % 61.0 * 3.0)) + hash31(vec3<f32>(px.yx + 17.5, P.out.w % 53.0 * 5.0)) - 1.0;
     let e = clamp(enc + d / 255.0 * step(vec3<f32>(0.002), enc), vec3<f32>(0.0), vec3<f32>(1.0));
     let lin = select(pow((e + 0.055) / 1.055, vec3<f32>(2.4)), e / 12.92, e <= vec3<f32>(0.04045));
     return vec4<f32>(select(lin, e, P.out.x > 0.5), 1.0);

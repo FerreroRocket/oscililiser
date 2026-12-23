@@ -390,7 +390,8 @@ impl Scene {
     /// The stones `view` sees. Farther than `lod_dist` metres they are simplified.
     pub fn collect(&mut self, view: &View, pick: Pick, lod_dist: f32) -> DrawList {
         let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let slope = view.tan.map(|t| (1.0 + t * t).sqrt());
+        let slope = [view.tan[0] * (1.0 + view.shift.abs()), view.tan[1]];
+        let slope = slope.map(|t| (1.0 + t * t).sqrt());
         let tiny = match pick {
             Pick::Casters => 0.012,
             Pick::AboveFloor => 0.016,
@@ -424,18 +425,19 @@ impl Scene {
                 let v: [f32; 3] = std::array::from_fn(|k| pose.pos[k] - view.eye[k]);
                 let ahead = dot(v, view.fwd);
                 if ahead < -r
-                    || dot(v, view.right).abs() > ahead * view.tan[0] + r * slope[0]
+                    || (dot(v, view.right) + ahead * view.shift * view.tan[0]).abs()
+                        > ahead * view.tan[0] + r * slope[0]
                     || dot(v, view.up).abs() > ahead * view.tan[1] + r * slope[1]
                 {
                     continue;
                 }
+                let from_head: [f32; 3] = std::array::from_fn(|k| pose.pos[k] - view.head[k]);
+                let far_off = dot(from_head, from_head).sqrt();
                 // Specks far away cost a draw and show nothing in a reflection or a shadow.
-                if tiny > 0.0 && !floor && dot(v, v).sqrt() * tiny > r {
+                if tiny > 0.0 && !floor && far_off * tiny > r {
                     continue;
                 }
-                if pick == Pick::Casters
-                    || dot(v, v).sqrt() - r > lod_dist * (r * 0.5).clamp(0.35, 1.0)
-                {
+                if pick == Pick::Casters || far_off - r > lod_dist * (r * 0.5).clamp(0.35, 1.0) {
                     far.push(i);
                 } else {
                     self.list.push(i);

@@ -37,7 +37,7 @@ struct Frame {
     skin2: vec4<f32>,     // phase, hit, skeleton, lines
     stone: vec4<f32>,     // veins, crack, jolt, drift (s)
     epicentre: vec4<f32>, // xyz, shock radius (m)
-    formation: vec4<f32>, // kind, turn, 0, 0
+    formation: vec4<f32>, // kind, turn, how far cam_fwd is off to the left (one eye of a 3D picture), 0
     floor: vec4<f32>,     // sink, neon, dance (osc_core::cathedral::FloorShow), neon over the stone
     zones: array<vec4<f32>, 12>, // out, fall, float, gather
     world: vec4<f32>,     // kind, next, mix, level  (osc_core::cathedral::World)

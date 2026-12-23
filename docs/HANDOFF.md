@@ -24,6 +24,8 @@ Updated 2026-12-23: v0.8.0 (DLSS for the Cathedral) is released from the Phase 1
   `docs/history/PHASE18.md`. On the user's RTX 4060 Ti at 3440x1440 it gave about 21 % more fps, 26 % with reactive worlds
   (measured before the last change to the floor's reflections); they find the picture much better since. Open: one stop of
   4.3 s on the first frame with DLSS, and frame generation (not built).
+- **Phase 19** (stereoscopic 3D in the Cathedral: cross-eye, parallel, squeezed for the user's BenQ W1070) is built on the same
+  branch, **not released**: `docs/history/PHASE19.md`. The user has to try it.
 - **Licence:** GPL-3.0 (the user's choice), with a permission to combine it with NVIDIA's SDK (`LICENSE-EXCEPTION`). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
 - **Version:** root `Cargo.toml` is at 0.8.0. Bump it for the next release.
