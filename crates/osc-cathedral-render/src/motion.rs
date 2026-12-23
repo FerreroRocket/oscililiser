@@ -22,13 +22,31 @@ struct Uniform {
     size: [f32; 4],
 }
 
+/// Layout of a texture for fragment shaders.
+pub fn texture_entry(
+    binding: u32,
+    sample_type: wgpu::TextureSampleType,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
 /// Group 3 of the motion pass, and the camera's pipeline.
 pub struct Motion {
     /// Layout of group 3.
     pub layout: wgpu::BindGroupLayout,
     group: wgpu::BindGroup,
     was: wgpu::Buffer,
-    uniform: wgpu::Buffer,
+    /// `struct Moved`.
+    pub uniform: wgpu::Buffer,
     camera: wgpu::RenderPipeline,
     depth_layout: wgpu::BindGroupLayout,
     /// The last frame, its jitter and time.
@@ -64,16 +82,7 @@ impl Motion {
         });
         let depth_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("motion depth"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Depth,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
+            entries: &[texture_entry(0, wgpu::TextureSampleType::Depth)],
         });
         let buffer = |label, size: usize| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -129,7 +138,7 @@ impl Motion {
         }
     }
 
-    /// The depth image of the scene, for [`Motion::begin`].
+    /// The depth image of the scene, for [`Motion::camera`].
     pub fn depth_group(&self, device: &wgpu::Device, depth: &wgpu::TextureView) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("motion depth"),

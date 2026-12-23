@@ -8,6 +8,9 @@ const GEOMETRY: &str = include_str!("../shaders/geometry.wgsl");
 const SKINS: &str = include_str!("../shaders/skins.wgsl");
 const STONE: &str = include_str!("../shaders/stone.wgsl");
 const LINES: &str = include_str!("../shaders/lines.wgsl");
+const OVER: &str = include_str!("../shaders/over.wgsl");
+const FLOOR_OVER: &str = include_str!("../shaders/floor_over.wgsl");
+const LINES_OVER: &str = include_str!("../shaders/lines_over.wgsl");
 const HAZE: &str = include_str!("../shaders/haze.wgsl");
 const LOOK_CLASSIC: &str = include_str!("../shaders/look_classic.wgsl");
 const LOOK_NEW: &str = include_str!("../shaders/look_new.wgsl");
@@ -49,6 +52,13 @@ pub struct SharedPipes {
     pub mirror_glass: wgpu::RenderPipeline,
     /// Mirrored view.
     pub mirror_lines: wgpu::RenderPipeline,
+}
+
+/// What is drawn after an upscaler, at the full size, and the layout of its group 3.
+pub struct OverPipes {
+    pub lines: wgpu::RenderPipeline,
+    pub floor: wgpu::RenderPipeline,
+    pub layout: wgpu::BindGroupLayout,
 }
 
 /// The haze, the dust in it (new look), and the layout of their group 3.
@@ -345,13 +355,13 @@ impl Builder {
         }
     }
 
-    /// Pipelines of the motion pass: stones, neon lines, flying chunks. `last` = layout of its group 3.
+    /// Pipelines of the motion pass: stones, flying chunks. `last` = layout of its group 3.
     pub fn motion(
         device: &wgpu::Device,
         frame: &wgpu::BindGroupLayout,
         scene: &wgpu::BindGroupLayout,
         last: &wgpu::BindGroupLayout,
-    ) -> [wgpu::RenderPipeline; 3] {
+    ) -> [wgpu::RenderPipeline; 2] {
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("church motion"),
             bind_group_layouts: &[Some(frame), Some(scene), None, Some(last)],
@@ -359,10 +369,8 @@ impl Builder {
         });
         let parts = [GEOMETRY, SKINS, STONE, LOOK_CLASSIC, DEBRIS];
         let stone = motion::module(device, "stone motion", &parts, &["depth", "chunk"]);
-        let lines = motion::module(device, "line motion", &[GEOMETRY, LINES], &["line"]);
         [
             ("depth", &stone, &Scene::BUFFERS as &[_], true),
-            ("line", &lines, &Scene::LINE_BUFFERS, false),
             ("chunk", &stone, &crate::debris::BUFFERS, false),
         ]
         .map(|(name, module, buffers, exact)| {
@@ -378,6 +386,94 @@ impl Builder {
                 },
             )
         })
+    }
+
+    /// The neon lines and the floor's reflections, drawn over an upscaled picture.
+    pub fn over(&self, device: &wgpu::Device) -> OverPipes {
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty,
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("over"),
+            entries: &[
+                entry(
+                    0,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                motion::texture_entry(1, wgpu::TextureSampleType::Depth),
+                motion::texture_entry(2, wgpu::TextureSampleType::Float { filterable: true }),
+                entry(
+                    3,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
+            ],
+        });
+        let groups = [
+            Some(&self.frame),
+            Some(&self.scene),
+            Some(&self.material),
+            Some(&layout),
+        ];
+        let pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("over"),
+            bind_group_layouts: &groups,
+            immediate_size: 0,
+        });
+        let make = |parts: &[&str], vs, fs, buffers: &[_], cull_mode, blend| {
+            let module = shader(device, "over", parts);
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("over"),
+                layout: Some(&pipe_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some(vs),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                primitive: wgpu::PrimitiveState {
+                    cull_mode,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[hdr(Some(blend), wgpu::ColorWrites::ALL)],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let lines = [GEOMETRY, LINES, OVER, LINES_OVER];
+        let floor = [GEOMETRY, SKINS, STONE, LOOK_CLASSIC, OVER, FLOOR_OVER];
+        OverPipes {
+            lines: make(
+                &lines,
+                "vs_line",
+                "fs_line_over",
+                &Scene::LINE_BUFFERS,
+                None,
+                MAX,
+            ),
+            floor: make(
+                &floor,
+                "vs_stone",
+                "fs_floor_over",
+                &Scene::BUFFERS,
+                Some(wgpu::Face::Back),
+                ADD,
+            ),
+            layout,
+        }
     }
 
     /// Shadow maps and the mirrored view.

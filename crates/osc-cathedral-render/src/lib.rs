@@ -46,7 +46,7 @@ use osc_cathedral::Model;
 use osc_core::VoiceFrame;
 use osc_core::cathedral::{CathedralState, KeyLight, NUM_KEYS};
 use osc_core::config::{CathedralLook, ShowQuality};
-use pipes::{Builder, PassPipes, SharedPipes};
+use pipes::{Builder, OverPipes, PassPipes, SharedPipes};
 use post::{Post, attach, make_target, target};
 use quality::{Governor, Tier};
 use scene::{Pick, Scene};
@@ -145,6 +145,8 @@ struct Small {
     join: wgpu::BindGroup,
     motion: wgpu::TextureView,
     depth: wgpu::BindGroup,
+    /// Group 3 of what is drawn over it.
+    over: wgpu::BindGroup,
     /// The upscaler's output.
     full: wgpu::TextureView,
     size: [u32; 2],
@@ -153,8 +155,12 @@ struct Small {
 /// Compiled when the first upscaler arrives.
 struct Moving {
     motion: Motion,
-    /// Stones, lines, chunks.
-    pipes: [wgpu::RenderPipeline; 3],
+    /// Stones, chunks.
+    pipes: [wgpu::RenderPipeline; 2],
+    /// Drawn after the upscaler with the full size's view.
+    over: OverPipes,
+    view: FrameBind,
+    sampler: wgpu::Sampler,
 }
 
 /// The renderer: owns the church's GPU buffers and every pass.
@@ -394,7 +400,19 @@ impl CathedralRenderer {
             let motion = Motion::new(device, frame, self.scene.last_poses());
             self.world.build_motion(device, frame, &motion.layout);
             let pipes = Builder::motion(device, frame, &self.scene.layout, &motion.layout);
-            self.moving = Some(Moving { motion, pipes });
+            let over = self.kit.builder.over(device);
+            self.moving = Some(Moving {
+                motion,
+                pipes,
+                over,
+                view: self.frame.bind(device),
+                sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                    label: Some("haze"),
+                    mag_filter: wgpu::FilterMode::Linear,
+                    min_filter: wgpu::FilterMode::Linear,
+                    ..Default::default()
+                }),
+            });
         }
         if self.want.new_look && self.look.is_none() {
             let frame = &self.frame.layout;
@@ -479,7 +497,11 @@ impl CathedralRenderer {
         let Some(t) = &self.kit.tiered else { return };
         let samples = t.tier.samples;
         let mirror_size = if t.tier.mirror {
-            size.map(|v| (v / 2).max(1))
+            // Of the finished picture: an upscaler has little to rebuild a reflection from.
+            self.upscaler
+                .as_ref()
+                .map_or(size, |_| self.output)
+                .map(|v| (v / 2).max(1))
         } else {
             [1, 1]
         };
@@ -510,17 +532,31 @@ impl CathedralRenderer {
             _ => None,
         };
         let classic = look.is_none();
-        let small = full.zip(self.moving.as_ref()).map(|(full, m)| Small {
-            joined: target(device, "scene and haze", size, HDR, 1),
-            join: self.post.join_group(
-                device,
-                look.as_ref().map_or(&hdr, |l: &LookTargets| &l.color),
-                &haze,
-            ),
-            motion: target(device, "motion", size, MOTION, 1),
-            depth: m.motion.depth_group(device, &depth),
-            full,
-            size: self.output,
+        let small = full.zip(self.moving.as_ref()).map(|(full, m)| {
+            let joined = target(device, "scene and haze", size, HDR, 1);
+            let bind = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+            Small {
+                over: device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("over"),
+                    layout: &m.over.layout,
+                    entries: &[
+                        bind(0, m.motion.uniform.as_entire_binding()),
+                        bind(1, wgpu::BindingResource::TextureView(&depth)),
+                        bind(2, wgpu::BindingResource::TextureView(&haze)),
+                        bind(3, wgpu::BindingResource::Sampler(&m.sampler)),
+                    ],
+                }),
+                join: self.post.join_group(
+                    device,
+                    look.as_ref().map_or(&hdr, |l: &LookTargets| &l.color),
+                    &haze,
+                ),
+                motion: target(device, "motion", size, MOTION, 1),
+                depth: m.motion.depth_group(device, &depth),
+                joined,
+                full,
+                size: self.output,
+            }
         });
         self.targets = Some(Targets {
             size,
@@ -601,6 +637,8 @@ impl CathedralRenderer {
             .small
             .is_some()
             .then(|| scene.collect(&camera, Pick::Moving, tier.lod_dist));
+        let floor_list = (reflect && targets.small.is_some())
+            .then(|| scene.collect(&camera, Pick::Floor, tier.lod_dist));
         let mirror_list =
             reflect.then(|| scene.collect(&mirrored, Pick::AboveFloor, tier.lod_dist * 0.4));
         let breaking = flight::broken(&s.broken).then_some((s.broken, s.camera.pos));
@@ -634,6 +672,12 @@ impl CathedralRenderer {
         let mut now = FrameUniform::pack(s, voices, &camera, targets.size);
         let mut reset = false;
         if let Some(m) = self.moving.as_mut().filter(|_| targets.small.is_some()) {
+            if lines || reflect {
+                let mut camera = camera;
+                camera.jitter = [0.0; 2];
+                let full = FrameUniform::pack(s, voices, &camera, self.output);
+                m.view.write(queue, &full);
+            }
             now.sharpen(size[1] as f32 / self.output[1] as f32);
             reset = m.motion.write(queue, &now, &camera, s.time, size);
         }
@@ -868,7 +912,7 @@ impl CathedralRenderer {
                 pass.set_pipeline(&p.ghost);
                 scene.draw(&mut pass, l, false);
             }
-            if lines {
+            if lines && targets.small.is_none() {
                 pass.set_pipeline(&p.lines);
                 scene.draw_lines(&mut pass, line_list.as_ref().unwrap_or(&main_list));
             }
@@ -937,7 +981,7 @@ impl CathedralRenderer {
                     .draw_motion(&mut pass, &self.main, s.land.amount > 0.0);
                 pass.set_bind_group(0, &self.main.group, &[]);
                 pass.set_bind_group(1, &scene.group, &[]);
-                let [stones, line, chunks] = &m.pipes;
+                let [stones, chunks] = &m.pipes;
                 if let Some((_, _, d)) = tiered.bits.as_ref().filter(|b| b.2.live[0]) {
                     pass.set_pipeline(chunks);
                     d.draw(&mut pass, 0);
@@ -945,11 +989,6 @@ impl CathedralRenderer {
                 if let Some(list) = moving_list.as_ref().filter(|_| stone) {
                     scene.bind_meshes(&mut pass);
                     scene.draw_depth(&mut pass, list, stones, stones);
-                }
-                // Lines write no depth: without stone behind them they would move like the sky.
-                if lines {
-                    pass.set_pipeline(line);
-                    scene.draw_lines(&mut pass, line_list.as_ref().unwrap_or(&main_list));
                 }
             }
             let frame = upscale::Frame {
@@ -963,6 +1002,29 @@ impl CathedralRenderer {
                 reset,
             };
             failed = upscaler.encode(device, queue, encoder, &frame).err();
+            // Not over a picture that has them already.
+            if (lines || reflect) && failed.is_none() {
+                let writes = self.timer.as_mut().and_then(|t| t.render("over"));
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("over"),
+                    color_attachments: &[attach(&small.full, wgpu::LoadOp::Load)],
+                    timestamp_writes: writes,
+                    ..Default::default()
+                });
+                pass.set_bind_group(0, &m.view.group, &[]);
+                pass.set_bind_group(1, &scene.group, &[]);
+                pass.set_bind_group(3, &small.over, &[]);
+                pass.set_bind_group(2, &targets.material, &[]);
+                if let Some(list) = &floor_list {
+                    scene.bind_meshes(&mut pass);
+                    pass.set_pipeline(&m.over.floor);
+                    scene.draw(&mut pass, list, false);
+                }
+                if lines {
+                    pass.set_pipeline(&m.over.lines);
+                    scene.draw_lines(&mut pass, line_list.as_ref().unwrap_or(&main_list));
+                }
+            }
         }
         self.post
             .encode(encoder, &self.main, view, tier.new_look, &mut self.timer);

@@ -49,3 +49,14 @@ any of the SDK. Still the user's to do: NVIDIA asks for its mark on an about or 
 
 ## Open
 - The user's verdict on an RTX card: does it start, how fast, does anything smear?
+
+## After the first test on an RTX card
+Reported: the distant neon skeleton turned murky, and lights reflected in the floor flickered while moving.
+- **Neon lines** no longer go through the upscaler. They are drawn afterwards at the full size, without the jitter
+  (`lines_over.wgsl`), hidden by the small picture's depth and with its haze.
+- **The floor's reflections** neither (`floor_over.wgsl`): a reflection moves differently from the floor it is in, and
+  an upscaler follows only one motion per pixel. The mirror image also had no jitter, and shrank with the picture; it is
+  now half the finished picture's size, as without an upscaler.
+- `form_tex` (normals, roughness) is no longer sharpened beyond what the full size shows: glints flickered.
+- Without an upscaler the pictures are unchanged. OptiScaler was looked at for frame generation: its OptiFG needs
+  DirectX 12, its other inputs a game that already has frame generation or hooks a DirectX swapchain.

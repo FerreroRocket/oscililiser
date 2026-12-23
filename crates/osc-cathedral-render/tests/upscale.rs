@@ -248,3 +248,67 @@ fn the_motion_follows_the_land() {
     };
     assert!(e[1] > e[0] * 1.05, "{e:?}");
 }
+
+/// Mean difference from the truth in the lower half of the picture, over a few frames: without an upscaler and
+/// with one.
+fn floor_errors(at: impl Fn(u32) -> CathedralState) -> Option<[f32; 2]> {
+    let voices = VoiceFrame::default();
+    let shoot = |w: u32, h: u32, upscaled: bool| {
+        let mut o = Offscreen::new(w, h, church(), ShowQuality::Medium)
+            .map_err(|e| eprintln!("skipped: {e}"))
+            .ok()?;
+        o.renderer().set_look(CathedralLook::Classic);
+        if upscaled {
+            o.renderer()
+                .set_upscaler(Some(Box::new(Rebuild::default())));
+        }
+        // The truth needs no run-up.
+        let from = if upscaled { 0 } else { FRAMES - 4 };
+        let mut all: Vec<Vec<f32>> = Vec::new();
+        for n in from..FRAMES {
+            let px = o.frame(&at(n), &voices);
+            let k = w / W;
+            let rows = (H / 2..H - 4).flat_map(|y| (4..W - 4).map(move |x| (x, y)));
+            all.push(
+                rows.flat_map(|(x, y)| (0..3).map(move |c| (x, y, c)))
+                    .map(|(x, y, c)| {
+                        let sum: u32 = (0..k * k)
+                            .map(|i| ((y * k + i / k) * w + x * k + i % k) * 4 + c)
+                            .map(|i| u32::from(px[i as usize]))
+                            .sum();
+                        sum as f32 / (k * k) as f32
+                    })
+                    .collect(),
+            );
+        }
+        Some(all.split_off(all.len() - 4))
+    };
+    let truth = shoot(W * FINE, H * FINE, false)?;
+    let error = |upscaled| {
+        let got = shoot(W, H, upscaled)?;
+        let all = got.iter().flatten().zip(truth.iter().flatten());
+        Some(all.map(|(a, b)| (a - b).abs()).sum::<f32>() / (got.len() * got[0].len()) as f32)
+    };
+    Some([error(false)?, error(true)?])
+}
+
+#[test]
+fn the_floor_keeps_its_reflections() {
+    let walk = |n: u32| {
+        let mut s = scene(n);
+        let t = n as f32;
+        s.keys[1].target = [0.0, 10.0, -40.0];
+        s.windows = 3.0;
+        s.colors = [[2.0, 0.6, 0.3], [0.3, 0.8, 2.0], [1.0; 3], [1.5; 3]];
+        s.camera.pos[2] = 0.0;
+        s.camera.pos[0] += 0.02 * t;
+        s.camera.pos[2] -= 0.05 * t;
+        s.camera.yaw += 0.006 * t;
+        s.camera.pitch = -0.3;
+        s
+    };
+    let Some(e) = floor_errors(walk) else { return };
+    eprintln!("{e:?}");
+    // 1.8 when the upscaler got the reflections with the floor, which moves differently.
+    assert!(e[1] < e[0] * 1.6, "{e:?}");
+}

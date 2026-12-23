@@ -83,6 +83,9 @@ fn vs_line(@builtin(vertex_index) vi: u32, @location(5) piece: u32) -> LineOut {
 
 @fragment
 fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
+    return line_light(i);
+}
+fn line_light(i: LineOut) -> vec4<f32> {
     if i.worn.x > 0.0 && crumble_at(i.rest, i.zone, i.worn.y) < i.worn.x { discard; }
     let skeleton = F.skin2.z;
     var level = F.skin2.w;

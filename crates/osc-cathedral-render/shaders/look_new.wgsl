@@ -123,7 +123,8 @@ fn wrapped(at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, n: vec3<f32>, layer: i32
         if a == 1 { uv = at.xz; gx = dx.xz; gy = dy.xz; }
         if a == 2 { uv = at.xy; gx = dx.xy; gy = dy.xy; }
         let c = textureSampleGrad(skin_tex, skin_samp, uv, layer, gx * fine, gy * fine).rgb;
-        let m = textureSampleGrad(form_tex, skin_samp, uv, layer, gx * fine, gy * fine);
+        // Shapes no finer than the finished picture shows: glints on them would flicker.
+        let m = textureSampleGrad(form_tex, skin_samp, uv, layer, gx * F.land3.w, gy * F.land3.w);
         let t = m.xy * 2.0 - 1.0;
         o.skin += c * w[a];
         o.form += vec4<f32>(m.zw, 0.0, 0.0) * w[a];

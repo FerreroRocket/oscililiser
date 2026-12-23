@@ -180,6 +180,33 @@ fn dist_to(p: vec3<f32>) -> f32 {
     return dot(p - F.eye.xyz, F.cam_fwd.xyz);
 }
 
+// What the mirrored view shows here.
+fn reflection(clip: vec2<f32>, g1: vec4<f32>, g2: vec4<f32>, dist: f32, fres: f32) -> vec3<f32> {
+    // It shares our screen coordinates. A breath of waviness, more blur far off.
+    let wave = (g1.xy + g2.yz - 1.0) * vec2<f32>(0.010, 0.030) / (1.0 + dist * 0.10);
+    let uv = clip * F.size.zw + wave;
+    let blur = vec2<f32>(0.0012, 0.0045) * (0.5 + min(dist, 30.0) * 0.05);
+    var r = textureSampleLevel(mirror_tex, clamp_samp, uv, 0.0).rgb * 0.36;
+    r += textureSampleLevel(mirror_tex, clamp_samp, uv + blur, 0.0).rgb * 0.16;
+    r += textureSampleLevel(mirror_tex, clamp_samp, uv - blur, 0.0).rgb * 0.16;
+    r += textureSampleLevel(mirror_tex, clamp_samp, uv + vec2<f32>(blur.x, -blur.y) * 2.0, 0.0).rgb * 0.16;
+    r += textureSampleLevel(mirror_tex, clamp_samp, uv - vec2<f32>(blur.x, -blur.y) * 2.0, 0.0).rgb * 0.16;
+    let polish = (0.13 + 0.87 * fres) * (0.85 + 0.3 * g2.a);
+    return r * polish;
+}
+// The same for a polished stone by itself, with shade's numbers.
+fn mirrored_light(i: VsOut) -> vec3<f32> {
+    let shift = pieces[i.ids.x].pos.w * vec3<f32>(7.31, 3.77, 5.13);
+    let g1 = textureSample(grain_tex, repeat_samp, i.local.xyz * 0.95 + shift);
+    let g2 = textureSample(grain_tex, repeat_samp, i.local.xyz * 0.21 + shift);
+    let flat_n = quat_rotate(poses[i.ids.x].quat, normalize(i.normal.xyz));
+    let to_eye = F.eye.xyz - i.now.xyz;
+    let dist = length(to_eye);
+    let nv = max(dot(flat_n, to_eye / max(dist, 1e-3)), 0.02);
+    let k = smoothstep(0.8, 0.98, flat_n.y) * step(i.now.y, 0.35) * step(0.5, S.eye.w);
+    return reflection(i.clip.xy, g1, g2, dist, 0.05 + 0.95 * falloff(nv, 4.0)) * k;
+}
+
 fn shade(i: VsOut, front: bool) -> vec4<f32> {
     let piece = i.ids.x;
     let zone = pieces[piece].zone;
@@ -421,17 +448,9 @@ fn shade(i: VsOut, front: bool) -> vec4<f32> {
         let nv = max(dot(flat_n, v), 0.02);
         let fres = 0.05 + 0.95 * falloff(nv, 4.0);
         if S.eye.w > 0.5 && !MIRROR && p.y < 0.35 {
-            // The mirrored view shares our screen coordinates. A breath of waviness, more blur far off.
-            let wave = (g1.xy + g2.yz - 1.0) * vec2<f32>(0.010, 0.030) / (1.0 + dist * 0.10);
-            let uv = i.clip.xy * F.size.zw + wave;
-            let blur = vec2<f32>(0.0012, 0.0045) * (0.5 + min(dist, 30.0) * 0.05);
-            var r = textureSampleLevel(mirror_tex, clamp_samp, uv, 0.0).rgb * 0.36;
-            r += textureSampleLevel(mirror_tex, clamp_samp, uv + blur, 0.0).rgb * 0.16;
-            r += textureSampleLevel(mirror_tex, clamp_samp, uv - blur, 0.0).rgb * 0.16;
-            r += textureSampleLevel(mirror_tex, clamp_samp, uv + vec2<f32>(blur.x, -blur.y) * 2.0, 0.0).rgb * 0.16;
-            r += textureSampleLevel(mirror_tex, clamp_samp, uv - vec2<f32>(blur.x, -blur.y) * 2.0, 0.0).rgb * 0.16;
-            let polish = (0.13 + 0.87 * fres) * (0.85 + 0.3 * g2.a);
-            color = color * (1.0 - fres) + r * polish * reflect_k;
+            color *= 1.0 - fres;
+            // Under an upscaler the floor's own comes later (floor_over.wgsl).
+            if F.land3.z > 0.9 || zone != ZONE_FLOOR { color += reflection(i.clip.xy, g1, g2, dist, fres) * reflect_k; }
         } else {
             color += theme * fres * 0.03 * (F.stone.x + F.ambient.w);
         }
