@@ -1,3 +1,10 @@
+## New in 0.8.6: explosions on the beat
+- **The Cathedral bursts on the drop.** Loose stone is flying about 150 ms after the hit; before, it took about half a second. Both looks are quicker.
+- **Every detected drop explodes.** Some used to crumble slowly or hardly break the church at all.
+- **The show's own bursts land on phrase starts** (16, 24 and 32 bars into a drop), so the church is whole again for a drop that comes 16 bars after the last one.
+- If a drop hits while the church is already partly open, its burst still looks weaker.
+- The flash safety limits are unchanged.
+
 ## New in 0.8.5: 3D, controllers and an FPV drone
 - **Stereoscopic 3D** in the visualiser and the Cathedral: cross-eye and parallel view for the bare eyes, side by side and top and bottom for 3D projectors and televisions. A strength slider goes from barely there to far too much. In the Cathedral, `X` changes the mode and `-` and `+` the strength. It's off by default.
 - **Controllers in the Cathedral:** plug in an Xbox, PlayStation or most other pads to walk and look around, change the world and break the building. `H` prints the buttons.

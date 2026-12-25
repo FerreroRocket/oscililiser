@@ -1,13 +1,13 @@
 # Handoff: read this first
 
-Updated 2026-12-23: v0.8.5 (3D, controllers, FPV drone) is released from the Phase 16-19 branch.
+Updated 2026-12-25: v0.8.6 (explosions on the beat) is released from the Phase 16-19 branch.
 
 ## Where things stand
-- **Latest release:** v0.8.5 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.8.5
+- **Latest release:** v0.8.6 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.8.6
   - It has a portable zip and an Inno Setup installer, built from the `release` branch.
   - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets), v0.3.0 (light show), v0.3.1 (more lights), v0.4.0 (Oscilliscape),
     v0.5.0 (the Cathedral), v0.6.0 (its new look), v0.6.1 (faster),
-    v0.7.0 (reactive worlds), v0.8.0 (DLSS).
+    v0.7.0 (reactive worlds), v0.8.0 (DLSS), v0.8.5 (3D, controllers, FPV drone).
 - **Phase 15** (drops, blinders, Oscilliscape) went up as one PR from `phase-15-oscilliscape` to `main`. Check it is merged, then start new work from `main`:
   one branch and one PR (base `main`) per phase.
 - **Phase 16** (the Cathedral: a walk-in church that plays the music, `osc-app --cathedral` or the panel's Cathedral tab) is on
@@ -29,10 +29,10 @@ Updated 2026-12-23: v0.8.5 (3D, controllers, FPV drone) is released from the Pha
   branch, released as v0.8.5: `docs/history/PHASE19.md`. Open: whether the strength and depth are right on the projector.
 - **Controllers in the Cathedral** (`osc-app/src/pad.rs`, `osc-cathedral/src/walk/drone.rs`), released as v0.8.5: flying is an FPV drone in acro. The user
   has a RadioMaster Pocket (EdgeTX) and wants no self-levelling and nothing heavier than a 5". No controller could be tried here.
-- **Explosions on the beat** (after v0.8.5, **not released**): see "Bursting on the beat" in PHASE16.md. The user has to judge the feel.
+- **Explosions on the beat** released as v0.8.6: see "Bursting on the beat" in PHASE16.md.
 - **Licence:** GPL-3.0 (the user's choice), with a permission to combine it with NVIDIA's SDK (`LICENSE-EXCEPTION`). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
-- **Version:** root `Cargo.toml` is at 0.8.5. Bump it for the next release.
+- **Version:** root `Cargo.toml` is at 0.8.6. Bump it for the next release.
 
 ## What the app does now (brief)
 Live WASAPI loopback goes to analysis: tempo/beat PLL, sections, drops, onsets, sweeps, motifs and impacts. The Director turns
