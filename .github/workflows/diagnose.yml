@@ -1,0 +1,29 @@
+# Temporary: finds out why drawing the Undercity hangs on Windows' software renderer.
+name: Diagnose
+
+on:
+  pull_request:
+
+jobs:
+  undercity:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: forward }
+          - { name: reverse, reverse: "1", on_only: "1" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { shared-key: diagnose }
+      - run: cargo test -p osc-cathedral-render --lib --no-run
+      - name: draw it in parts
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          [ -n "${{ matrix.reverse }}" ] && export REVERSE=1
+          [ -n "${{ matrix.on_only }}" ] && export ON_ONLY=1
+          cargo test -p osc-cathedral-render --lib diagnose_undercity -- --ignored --nocapture

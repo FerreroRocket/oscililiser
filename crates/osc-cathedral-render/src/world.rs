@@ -1090,6 +1090,10 @@ impl World {
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         for (i, p) in pipelines.iter().enumerate() {
+            #[cfg(test)]
+            if !tests::ONLY.with(|o| o.get().is_none_or(|k| k == i)) {
+                continue;
+            }
             pass.set_pipeline(p);
             self.draw_item(pass, i);
         }
@@ -1104,6 +1108,10 @@ mod tests {
     use osc_core::cathedral::{CathedralState, World as Kind};
 
     const SIZE: [u32; 2] = [64, 40];
+    thread_local! {
+        /// Diagnosis: draw only this item.
+        pub static ONLY: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
 
     /// Draw one frame and give back every colour channel.
     fn draw(gpu: &(wgpu::Device, wgpu::Queue), world: &mut World, s: &CathedralState) -> Vec<f32> {
@@ -1216,6 +1224,74 @@ mod tests {
             let px = draw(&gpu, &mut world, &s);
             assert!(px.iter().all(|&v| v == 0.0), "{kind:?} at level 0");
         }
+    }
+
+    /// Temporary: which part of the Undercity differs or hangs on Windows' software renderer.
+    #[test]
+    #[ignore = "diagnosis, run by diagnose.yml"]
+    fn diagnose_undercity() {
+        let Ok((device, queue, info)) = crate::offscreen::open() else {
+            eprintln!("no adapter");
+            return;
+        };
+        eprintln!("adapter {info:?}");
+        device.set_device_lost_callback(|r, m| eprintln!("DEVICE LOST {r:?} {m}"));
+        let layout = FrameLayout::new(&device);
+        let t = std::time::Instant::now();
+        let mut world = World::new(&device, &queue, &layout, &[1]);
+        eprintln!("pipelines {:?}", t.elapsed());
+        let gpu = (device, queue);
+        let base = {
+            let mut s = CathedralState::default();
+            let w = &mut s.world;
+            (w.kind, w.next, w.level, w.reveal) = (Kind::Undercity, Kind::Undercity, 1.0, 1.0);
+            s
+        };
+        let mut off = base.clone();
+        let l = &mut off.land;
+        (l.travel, l.hue, l.bands, l.glow) = (37.0, 0.4, [1.0; 8], 1.0);
+        let mut on = off.clone();
+        (on.land.amount, on.land.height) = (1.0, 1.5);
+        let mut shot = |what: &str, only: Option<usize>, s: &CathedralState| {
+            ONLY.with(|o| o.set(only));
+            let name = only.map_or("all", |i| ITEMS.get(i).map_or("sky only", |it| it.name));
+            eprintln!("> {what} {name}");
+            let t = std::time::Instant::now();
+            let px = draw(&gpu, &mut world, s);
+            let nan = px.iter().filter(|v| !v.is_finite()).count();
+            eprintln!("  {:?}, not finite {nan}", t.elapsed());
+            px
+        };
+        let differ = |a: &[f32], b: &[f32]| {
+            let n = a.iter().zip(b).filter(|(x, y)| x != y).count();
+            let most = a
+                .iter()
+                .zip(b)
+                .map(|(x, y)| (x - y).abs())
+                .fold(0.0, f32::max);
+            eprintln!("  differ {n} of {}, by at most {most}", a.len());
+        };
+        let bit = 1 << Kind::Undercity as u32;
+        let mut parts: Vec<_> = (0..ITEMS.len())
+            .filter(|&i| ITEMS[i].worlds & bit != 0)
+            .collect();
+        if std::env::var_os("REVERSE").is_some() {
+            parts.reverse();
+        }
+        if std::env::var_os("ON_ONLY").is_none() {
+            for only in parts.iter().map(|&i| Some(i)).chain([None]) {
+                let a = shot("bare", only, &base);
+                let b = shot("bare again", only, &base);
+                differ(&a, &b);
+                let c = shot("off", only, &off);
+                differ(&a, &c);
+            }
+        }
+        for &i in &parts {
+            shot("on", Some(i), &on);
+        }
+        shot("on", None, &on);
+        eprintln!("DONE");
     }
 
     #[test]
