@@ -6,16 +6,23 @@
 //! 2. **bloom**: downsample (fast + slow) through `bloom_levels` half-size levels, then tent-upsample back up, additively.
 //! 3. **crt**: curvature, chromatic aberration, bloom/halation/haze, scanlines, mask, vignette, grain, strobe, tonemap.
 
+use crate::depth::{Eye, Layer, Layers};
 use crate::elements::Elements;
 use crate::shaders::ShaderSource;
 use crate::stage::{self, StageLuminance, StagePack, StageQuality, StageTier};
 use crate::trace::{self, Segment, View};
 use crate::vector::{self, VectorRig, VectorStats};
 use bytemuck::{Pod, Zeroable};
-use osc_core::config::{RenderConfig, ShowQuality, StageRenderConfig};
+use osc_core::config::{RenderConfig, ShowQuality, StageRenderConfig, StereoMode};
+use osc_core::stereo::{self, Place, Stereo};
 use osc_core::{ElementSlot, SceneParams, Waveform};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
+
+/// Room for this many beam segments at first.
+const SEGMENTS: usize = 8192;
+/// `SCANLINE_COUNT` in crt.wgsl.
+const SCANLINES: f32 = 300.0;
 
 /// Format of the phosphor accumulators and bloom chain.
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -52,7 +59,7 @@ struct FrameUniform {
     strobe_level: f32,
     edge_overlay: f32,
     stage_bloom: f32,
-    _pad: [f32; 2],
+    origin: [f32; 2],
 }
 
 /// Exponential decay factor for one frame. τ ≤ 0 means "no persistence".
@@ -126,7 +133,7 @@ impl FrameUniform {
             } else {
                 0.5
             },
-            _pad: [0.0; 2],
+            origin: [0.0; 2],
         }
     }
 }
@@ -170,6 +177,8 @@ const SLOT_MAPPING: u8 = 2;
 const SLOT_READY: u8 = 3;
 
 struct LumSlot {
+    /// Which eye's picture it measures.
+    eye: usize,
     buf: wgpu::Buffer,
     state: Arc<AtomicU8>,
     frame: u64,
@@ -180,10 +189,9 @@ struct LumSlot {
 struct StageGpu {
     bgl: wgpu::BindGroupLayout,
     lum_bgl: wgpu::BindGroupLayout,
-    uniform: wgpu::Buffer,
     cones: wgpu::Buffer,
     rays: wgpu::Buffer,
-    bg: wgpu::BindGroup,
+    noise_sampler: wgpu::Sampler,
     lum_target: wgpu::Texture,
     lum_view: wgpu::TextureView,
     slots: Vec<LumSlot>,
@@ -212,23 +220,37 @@ struct Pipelines {
     lum: wgpu::RenderPipeline,
 }
 
+/// Everything that is one eye's own: its phosphor above all, whose trails are where that eye saw the beam.
+struct Picture {
+    frame: wgpu::Buffer,
+    frame_bg: wgpu::BindGroup,
+    stage: wgpu::Buffer,
+    stage_bg: wgpu::BindGroup,
+    targets: Option<Targets>,
+    segment_buf: wgpu::Buffer,
+    segment_capacity: usize,
+}
+
 /// The renderer. Create once per device; call [`Renderer::resize`] before rendering.
 pub struct Renderer {
     target_format: wgpu::TextureFormat,
     encode_srgb: bool,
     bloom_levels: u32,
     shaders: ShaderSource,
-    frame: wgpu::Buffer,
-    frame_bg: wgpu::BindGroup,
     frame_bgl: wgpu::BindGroupLayout,
     tex_bgl: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     black: wgpu::TextureView,
     pipelines: Pipelines,
-    targets: Option<Targets>,
+    /// The window's size, px.
+    window: Option<[u32; 2]>,
+    stereo: Stereo,
+    /// One, or two in 3D.
+    pictures: Vec<Picture>,
+    /// The flat segments of this frame, the same for both eyes, and their depths.
+    flat: Vec<Segment>,
+    layers: Layers,
     segments: Vec<Segment>,
-    segment_buf: wgpu::Buffer,
-    segment_capacity: usize,
     elements: Elements,
     scope_points: Vec<[f32; 2]>,
     edge_overlay: bool,
@@ -337,20 +359,6 @@ impl Renderer {
                 tex_entry(5),
             ],
         });
-        let frame = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("frame uniform"),
-            size: std::mem::size_of::<FrameUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let frame_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("frame"),
-            layout: &frame_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: frame.as_entire_binding(),
-            }],
-        });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("linear clamp"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -370,23 +378,23 @@ impl Renderer {
             &stage.lum_bgl,
             target_format,
         )?;
-        let segment_capacity = 8192;
+        let pictures = vec![Picture::new(device, &frame_bgl, &stage)];
         Ok(Renderer {
             target_format,
             encode_srgb: !target_format.is_srgb(),
             bloom_levels: config.bloom_levels.clamp(1, 8),
             shaders,
-            frame,
-            frame_bg,
             frame_bgl,
             tex_bgl,
             sampler,
             black: hdr_texture(device, "black", 1, 1),
             pipelines,
-            targets: None,
-            segments: Vec::with_capacity(segment_capacity),
-            segment_buf: segment_buffer(device, segment_capacity),
-            segment_capacity,
+            window: None,
+            stereo: Stereo::default(),
+            pictures,
+            flat: Vec::with_capacity(SEGMENTS),
+            layers: Layers::default(),
+            segments: Vec::with_capacity(SEGMENTS),
             elements: Elements::default(),
             scope_points: Vec::new(),
             edge_overlay: false,
@@ -477,7 +485,6 @@ impl Renderer {
         )
     }
 
-    /// Clear the phosphor (e.g. after a seek).
     /// Edge mode on a transparent overlay window: only a frame band around the screen is drawn, with
     /// premultiplied alpha (configure the surface with `CompositeAlphaMode::PreMultiplied`); no curvature
     /// or vignette. Pair with `Controls::edge_mode` in the Director.
@@ -485,19 +492,70 @@ impl Renderer {
         self.edge_overlay = on;
     }
 
+    /// Clear the phosphor (e.g. after a seek).
     pub fn clear(&mut self) {
-        if let Some(t) = &mut self.targets {
+        for t in self.pictures.iter_mut().filter_map(|p| p.targets.as_mut()) {
             t.needs_clear = true;
         }
         self.elements.reset();
     }
 
+    /// Stereoscopic 3D (`render.stereo…`; `screen` is `stereo_screen`). Edge mode has none. A new mode starts
+    /// with dark phosphor, a new strength doesn't.
+    pub fn set_stereo(&mut self, stereo: Stereo) {
+        self.stereo = stereo;
+    }
+
+    /// What was asked for with [`Renderer::set_stereo`].
+    pub fn stereo(&self) -> Stereo {
+        self.stereo
+    }
+
+    fn mode(&self) -> StereoMode {
+        if self.edge_overlay {
+            StereoMode::Off
+        } else {
+            self.stereo.mode
+        }
+    }
+
     /// (Re)create the accumulators and bloom chain for a target of `width` × `height`.
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        let size = [width.max(1), height.max(1)];
-        if self.targets.as_ref().is_some_and(|t| t.size == size) {
-            return;
+        self.window = Some([width.max(1), height.max(1)]);
+        self.fit(device);
+    }
+
+    /// Make the pictures match the window and the 3D. A squeezed picture is drawn in full and squeezed last.
+    fn fit(&mut self, device: &wgpu::Device) {
+        let window = self.window.expect("call resize() before render()");
+        let mode = self.mode();
+        let count = if mode == StereoMode::Off { 1 } else { 2 };
+        if self.pictures.len() != count {
+            self.pictures.truncate(count);
+            while self.pictures.len() < count {
+                self.pictures
+                    .push(Picture::new(device, &self.frame_bgl, &self.stage));
+            }
+            // Both start from the same dark.
+            for p in &mut self.pictures {
+                p.targets = None;
+            }
         }
+        let size = match mode {
+            StereoMode::CrossEye | StereoMode::Parallel => {
+                let [_, _, w, h] = stereo::places(mode, window)[0];
+                [w, h]
+            }
+            _ => window,
+        };
+        for i in 0..count {
+            if self.pictures[i].targets.as_ref().map(|t| t.size) != Some(size) {
+                self.pictures[i].targets = Some(self.new_targets(device, size));
+            }
+        }
+    }
+
+    fn new_targets(&self, device: &wgpu::Device, size: [u32; 2]) -> Targets {
         let fast = hdr_texture(device, "phosphor fast", size[0], size[1]);
         let slow = hdr_texture(device, "phosphor slow", size[0], size[1]);
         // Stop before levels get smaller than a few pixels.
@@ -549,7 +607,7 @@ impl Renderer {
         // Halation/haze read a deep level (≈1/16 size): very wide, soft.
         let halo = &bloom[(bloom.len() - 1).min(3)];
         let crt = group([&fast, &slow, &bloom[0], halo, black]);
-        self.targets = Some(Targets {
+        Targets {
             size,
             fast,
             slow,
@@ -560,13 +618,13 @@ impl Renderer {
             crt,
             needs_clear: true,
             stage: None,
-        });
+        }
     }
 
     /// Create (or re-create, after a tier change) the stage target and its bind groups.
-    fn ensure_stage_target(&mut self, device: &wgpu::Device) {
+    fn ensure_stage_target(&mut self, device: &wgpu::Device, picture: usize) {
         let tier = self.stage.quality.tier();
-        let Some(t) = self.targets.as_mut() else {
+        let Some(t) = self.pictures[picture].targets.as_mut() else {
             return;
         };
         if t.stage.as_ref().is_some_and(|s| s.tier == tier) {
@@ -640,67 +698,106 @@ impl Renderer {
         if !self.stage.noise_uploaded {
             self.stage.upload_noise(queue);
         }
+        self.fit(device);
         let stage_on = stage::stage_wanted(&scene.rig);
+        let window = self.window.unwrap_or([1, 1]);
+        let mode = self.mode();
+        let places = stereo::places(mode, window);
         if stage_on {
-            self.ensure_stage_target(device);
+            for i in 0..places.len() {
+                self.ensure_stage_target(device, i);
+            }
         }
-        let t = self
-            .targets
-            .as_mut()
-            .expect("call resize() before render()");
-        let uniform = FrameUniform::new(
+        let Some([w, h]) = self.pictures[0].targets.as_ref().map(|t| t.size) else {
+            return;
+        };
+        let view = View {
+            width: w as f32,
+            height: h as f32,
+        };
+        trace::build_with_scope(scene, wave, view, &mut self.flat, &mut self.scope_points);
+        self.elements.update(scene, &self.scope_points);
+        self.layers.reset(Layer::Relief(1.0));
+        self.elements.build_layered(
+            scene,
+            &self.scope_points,
+            view.width,
+            view.height,
+            &mut self.flat,
+            &mut self.layers,
+        );
+        for (i, &place) in places.iter().enumerate() {
+            let eye = match mode {
+                StereoMode::Off => Eye::default(),
+                _ => Eye {
+                    far: self.stereo.far(i),
+                    screen: self.stereo.screen.clamp(0.3, 1.5),
+                },
+            };
+            self.picture(device, queue, encoder, target, scene, (i, place, eye));
+        }
+        let stage_free = |s: &LumSlot| s.state.load(Ordering::Acquire) == SLOT_FREE;
+        if !stage_on && self.stage.slots.iter().all(stage_free) {
+            // No stage light: it adds nothing.
+            self.stage.report = StageLuminance {
+                age: 1,
+                ..StageLuminance::default()
+            };
+            self.stage.report_frame = self.stage.frame;
+        }
+    }
+
+    /// Draw one eye's picture into its place.
+    fn picture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        scene: &SceneParams,
+        (index, place, eye): (usize, Place, Eye),
+    ) {
+        let squeezed_lines = self.mode() == StereoMode::TopBottom;
+        let own = &mut self.pictures[index];
+        let Some(t) = own.targets.as_mut() else {
+            return;
+        };
+        let stage_on = stage::stage_wanted(&scene.rig);
+        let mut uniform = FrameUniform::new(
             scene,
             t.size,
             self.encode_srgb,
             self.edge_overlay,
             self.stage.look.bloom,
         );
-        queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&uniform));
-
-        let view = View {
-            width: t.size[0] as f32,
-            height: t.size[1] as f32,
-        };
-        trace::build_with_scope(
-            scene,
-            wave,
-            view,
-            &mut self.segments,
-            &mut self.scope_points,
-        );
-        self.elements.update(scene, &self.scope_points);
-        self.elements.build(
-            scene,
-            &self.scope_points,
-            view.width,
-            view.height,
-            &mut self.segments,
-        );
+        uniform.origin = [place[0] as f32, place[1] as f32];
+        if squeezed_lines {
+            // Scanlines need rows of pixels to be drawn with; too few would make bands instead.
+            uniform.scanlines *= ((place[3] as f32 / SCANLINES - 1.5) / 1.5).clamp(0.0, 1.0);
+        }
+        queue.write_buffer(&own.frame, 0, bytemuck::bytes_of(&uniform));
+        let size = [t.size[0] as f32, t.size[1] as f32];
+        self.segments.clear();
+        self.layers.seen(&self.flat, eye, size, &mut self.segments);
         // Phase 14C: the rig as phosphor vectors (Scope: everything; Hybrid: the lasers).
-        self.vector_stats = VectorRig::build(
+        self.vector_stats = VectorRig::build_for(
             &scene.rig,
             vector::vector_parts(&scene.rig),
             scene.beam.k,
-            view.width,
-            view.height,
+            size,
+            eye,
             &mut self.segments,
         );
         // Phase 15: the Oscilliscape.
         if scene.scape.active {
-            crate::scape::build(
-                &scene.scape,
-                &scene.beam,
-                view.width,
-                view.height,
-                &mut self.segments,
-            );
+            crate::scape::build_for(&scene.scape, &scene.beam, size, eye, &mut self.segments);
         }
-        if self.segments.len() > self.segment_capacity {
-            self.segment_capacity = self.segments.len().next_power_of_two();
-            self.segment_buf = segment_buffer(device, self.segment_capacity);
+        if self.segments.len() > own.segment_capacity {
+            own.segment_capacity = self.segments.len().next_power_of_two();
+            own.segment_buf = segment_buffer(device, own.segment_capacity);
         }
         if !self.segments.is_empty() {
-            queue.write_buffer(&self.segment_buf, 0, bytemuck::cast_slice(&self.segments));
+            queue.write_buffer(&own.segment_buf, 0, bytemuck::cast_slice(&self.segments));
         }
 
         let p = &self.pipelines;
@@ -730,12 +827,12 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_bind_group(0, &self.frame_bg, &[]);
+            pass.set_bind_group(0, &own.frame_bg, &[]);
             pass.set_pipeline(&p.decay);
             pass.draw(0..3, 0..1);
             if !self.segments.is_empty() {
                 pass.set_pipeline(&p.beam);
-                pass.set_vertex_buffer(0, self.segment_buf.slice(..));
+                pass.set_vertex_buffer(0, own.segment_buf.slice(..));
                 pass.draw(0..6, 0..self.segments.len() as u32);
             }
         }
@@ -755,14 +852,21 @@ impl Renderer {
                 self.edge_overlay,
                 stage::stage_draws_lasers(&scene.rig),
             );
-            queue.write_buffer(&sg.uniform, 0, bytemuck::bytes_of(&sg.pack.uniform));
+            let seen = if eye == Eye::default() {
+                sg.pack.uniform
+            } else {
+                sg.pack
+                    .uniform
+                    .for_eye(eye, vector::glass(&scene.rig.camera))
+            };
+            queue.write_buffer(&own.stage, 0, bytemuck::bytes_of(&seen));
             if !sg.pack.cones.is_empty() {
                 queue.write_buffer(&sg.cones, 0, bytemuck::cast_slice(&sg.pack.cones));
             }
             if !sg.pack.rays.is_empty() {
                 queue.write_buffer(&sg.rays, 0, bytemuck::cast_slice(&sg.pack.rays));
             }
-            sg.passes += 1;
+            sg.passes += u64::from(index == 0);
             let pass_to = |encoder: &mut wgpu::CommandEncoder,
                            label: &str,
                            view: &wgpu::TextureView,
@@ -784,17 +888,17 @@ impl Renderer {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                pass.set_bind_group(0, &self.frame_bg, &[]);
+                pass.set_bind_group(0, &own.frame_bg, &[]);
                 pass.set_bind_group(1, group, &[]);
                 pass.set_pipeline(pipeline);
                 pass.draw(0..3, 0..1);
             };
-            pass_to(encoder, "stage light", &st.view, &p.stage, &sg.bg);
+            pass_to(encoder, "stage light", &st.view, &p.stage, &own.stage_bg);
             // Luminance report: reduce to a small grid and copy it out (read back a few frames later).
             if let Some(slot) = sg
                 .slots
                 .iter_mut()
-                .find(|s| s.state.load(Ordering::Acquire) == SLOT_FREE)
+                .find(|s| s.eye == index && s.state.load(Ordering::Acquire) == SLOT_FREE)
             {
                 pass_to(encoder, "stage luminance", &sg.lum_view, &p.lum, &st.lum);
                 encoder.copy_texture_to_buffer(
@@ -822,18 +926,6 @@ impl Renderer {
                 slot.master = scene.rig.master;
                 slot.state.store(SLOT_COPIED, Ordering::Release);
             }
-        } else if self
-            .stage
-            .slots
-            .iter()
-            .all(|s| s.state.load(Ordering::Acquire) == SLOT_FREE)
-        {
-            // No stage light: it adds nothing.
-            self.stage.report = StageLuminance {
-                age: 1,
-                ..StageLuminance::default()
-            };
-            self.stage.report_frame = self.stage.frame;
         }
         let (down_first, crt_group) = match stage_target {
             Some(st) => (&st.down_first, &st.crt),
@@ -863,7 +955,7 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_bind_group(0, &self.frame_bg, &[]);
+            pass.set_bind_group(0, &own.frame_bg, &[]);
             pass.set_bind_group(1, src, &[]);
             pass.set_pipeline(pipeline);
             pass.draw(0..3, 0..1);
@@ -898,8 +990,65 @@ impl Renderer {
             );
         }
 
-        // 3. CRT post + tonemap into the target.
-        fullscreen(encoder, "crt", &p.crt, target, crt_group, clear);
+        // 3. CRT post + tonemap into the target, squeezed into its place.
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("crt"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: if index == 0 {
+                        clear
+                    } else {
+                        wgpu::LoadOp::Load
+                    },
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        let [x, y, w, h] = place.map(|v| v as f32);
+        pass.set_viewport(x, y, w, h, 0.0, 1.0);
+        pass.set_bind_group(0, &own.frame_bg, &[]);
+        pass.set_bind_group(1, crt_group, &[]);
+        pass.set_pipeline(&p.crt);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+impl Picture {
+    fn new(device: &wgpu::Device, frame_bgl: &wgpu::BindGroupLayout, stage: &StageGpu) -> Picture {
+        let uniform = |label, size: usize| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let frame = uniform("frame uniform", std::mem::size_of::<FrameUniform>());
+        let frame_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("frame"),
+            layout: frame_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame.as_entire_binding(),
+            }],
+        });
+        let own = uniform("stage uniform", std::mem::size_of::<stage::StageUniform>());
+        Picture {
+            frame,
+            frame_bg,
+            stage_bg: stage.bind(device, &own),
+            stage: own,
+            targets: None,
+            segment_buf: segment_buffer(device, SEGMENTS),
+            segment_capacity: SEGMENTS,
+        }
     }
 }
 
@@ -977,11 +1126,6 @@ impl StageGpu {
                 mapped_at_creation: false,
             })
         };
-        let uniform = buffer(
-            "stage uniform",
-            std::mem::size_of::<stage::StageUniform>(),
-            wgpu::BufferUsages::UNIFORM,
-        );
         let cones = buffer(
             "stage cones",
             osc_core::rig::MAX_FIXTURES * std::mem::size_of::<stage::ConeGpu>(),
@@ -1016,33 +1160,6 @@ impl StageGpu {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let noise_view = noise.create_view(&Default::default());
-        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("stage"),
-            layout: &bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: cones.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: rays.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&noise_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::Sampler(&repeat),
-                },
-            ],
-        });
         let lum_target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("stage luminance"),
             size: wgpu::Extent3d {
@@ -1058,8 +1175,10 @@ impl StageGpu {
             view_formats: &[],
         });
         let lum_view = lum_target.create_view(&Default::default());
-        let slots = (0..3)
-            .map(|_| LumSlot {
+        // Three for each eye.
+        let slots = (0..6)
+            .map(|i| LumSlot {
+                eye: i % 2,
                 buf: device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("stage luminance readback"),
                     size: u64::from(stage::LUM_GRID[0] * 8 * stage::LUM_GRID[1]),
@@ -1074,10 +1193,9 @@ impl StageGpu {
         StageGpu {
             bgl,
             lum_bgl,
-            uniform,
             cones,
             rays,
-            bg,
+            noise_sampler: repeat,
             lum_target,
             lum_view,
             slots,
@@ -1095,6 +1213,37 @@ impl StageGpu {
             noise,
             noise_uploaded: false,
         }
+    }
+
+    /// The stage as seen by whoever `uniform` belongs to.
+    fn bind(&self, device: &wgpu::Device, uniform: &wgpu::Buffer) -> wgpu::BindGroup {
+        let noise_view = self.noise.create_view(&Default::default());
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("stage"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.cones.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.rays.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&noise_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&self.noise_sampler),
+                },
+            ],
+        })
     }
 
     fn upload_noise(&mut self, queue: &wgpu::Queue) {
@@ -1145,9 +1294,12 @@ impl StageGpu {
                     };
                     slot.buf.unmap();
                     slot.state.store(SLOT_FREE, Ordering::Release);
-                    if newest.is_none_or(|(f, _)| slot.frame > f) {
-                        newest = Some((slot.frame, report));
-                    }
+                    newest = match newest {
+                        // The other eye's picture of the same frame.
+                        Some((f, r)) if f == slot.frame => Some((f, r.brighter(report))),
+                        Some((f, r)) if f > slot.frame => Some((f, r)),
+                        _ => Some((slot.frame, report)),
+                    };
                 }
                 SLOT_COPIED => {
                     slot.state.store(SLOT_MAPPING, Ordering::Release);
@@ -1165,7 +1317,12 @@ impl StageGpu {
         if let Some((f, r)) = newest
             && f >= self.report_frame
         {
-            self.report = r;
+            let other_eye = f == self.report_frame && self.report.age > 0;
+            self.report = if other_eye {
+                r.brighter(self.report)
+            } else {
+                r
+            };
             self.report_frame = f;
         }
     }

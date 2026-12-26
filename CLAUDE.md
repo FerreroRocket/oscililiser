@@ -19,9 +19,12 @@ TOML config (serde) hot-reloaded with notify.
 - osc-show: PURE, the lighting desk (RigState). Also maps scenes to Twinkly LEDs (`tree.rs`) and real DMX lights (`dmx.rs`).
 - osc-scape: PURE, the Oscilliscape (VoiceFrame to ScapeState).
 - osc-render: wgpu: phosphor, bloom, CRT, stage.rs (volumetric), vector.rs.
+- osc-cathedral: PURE, the Cathedral (Phase 16): ground plan, procedural church, Conductor (music → CathedralState), walker.
+- osc-cathedral-render: wgpu: draws a CathedralState (church and the worlds outside).
+- osc-dlss: NVIDIA DLSS as the Cathedral's upscaler (cargo feature `dlss`; needs NVIDIA's SDK, which is never committed).
 - osc-settings: layered settings.
 - osc-panel: egui control panel.
-- osc-app: binary (panel launcher, visualiser).
+- osc-app: binary (panel launcher, visualiser, Cathedral).
 - tools/osc-lab: CLI for analysis, eval, director, show metrics and offline renders.
 
 ## Commands (2 cores: always `--release`)
@@ -35,8 +38,12 @@ TOML config (serde) hot-reloaded with notify.
 - `osc-lab show --audio <dir> [--only name]` (desk metrics), `osc-lab blinders [--only name]`, `osc-lab voices <track> --out dir`
 - `osc-lab render <track> --at t --out f.png`, or `--clip a..b --out c.mp4`, with `[--style stage|hybrid|scope|classic|oscilliscape]
   [--quality low|medium|high] [--edge]`. Without a GPU, set `WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless`.
+- `osc-lab cathedral <track|annotation.toml> --at t --out f.png`, or `--clip a..b --out c.mp4`, with
+  `[--view walk|tour|"x,y,z,yaw,pitch[,roll]"] [--look new|classic] [--theme ..] [--world ..] [--whole|--broken] [--skeleton] [--reactive] [--upscale 0.667] [--state-csv f]`;
+  `osc-lab cathedral-hits <track|annotation.toml>` prints how fast the church bursts after each drop;
+  `osc-lab cathedral-song --out song.wav` writes a synthesised drum & bass track to try it with.
 - `cargo run -p osc-app --release` opens the panel (Windows), which runs the visualiser as a child. Flags: `--visualise`,
-  `--edge`, `--fullscreen`, `--windowed`, `--sync-out`, `--settings <file>`, `--list-devices`.
+  `--cathedral`, `--edge`, `--fullscreen`, `--windowed`, `--sync-out`, `--settings <file>`, `--list-devices`.
   Settings live in `%APPDATA%\oscililiser\settings.toml` (changed keys only) and apply live.
 
 ## Hard rules

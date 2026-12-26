@@ -1,0 +1,23 @@
+[package]
+name = "osc-cathedral-render"
+description = "wgpu renderer of the Cathedral."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+osc-core.workspace = true
+osc-cathedral.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true
+zune-jpeg.workspace = true
+
+[dev-dependencies]
+png.workspace = true

@@ -277,6 +277,14 @@ fn store_set_get_reset() {
 }
 
 #[test]
+fn a_drones_old_power_becomes_thrust() {
+    let path = temp_dir("power").join("settings.toml");
+    std::fs::write(&path, "[cathedral]\ndrone_power = 5.0\nfov_deg = 80.0\n").unwrap();
+    let c = Store::open(&path).unwrap().config().cathedral;
+    assert!(c.drone_thrust_g == 3250.0 && c.fov_deg == 80.0);
+}
+
+#[test]
 fn store_set_array_of_tables() {
     let dir = temp_dir("aot");
     let mut s = Store::open(&dir.join("settings.toml")).unwrap();

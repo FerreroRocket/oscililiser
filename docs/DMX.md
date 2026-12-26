@@ -3,6 +3,8 @@
 oscililiser can play its light show on real DMX lights. Each real light copies one virtual light: its colour, its brightness
 and, for moving heads, its aim.
 
+The lights follow the visualiser. The Cathedral doesn't drive them.
+
 ## Setup
 1. Plug in the USB-to-DMX adapter and connect the lights. Set a DMX address on each light.
 2. In the control panel, open the **DMX** tab and tick **Send the show to my lights**. The adapter is found automatically; if that

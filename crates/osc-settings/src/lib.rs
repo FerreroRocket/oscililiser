@@ -310,6 +310,21 @@ fn legacy_candidates() -> Vec<PathBuf> {
     v
 }
 
+/// Settings that have since changed their name.
+fn upgrade(user: &mut toml::Table) {
+    let Some(toml::Value::Table(c)) = user.get_mut("cathedral") else {
+        return;
+    };
+    // Full thrust over weight, when the mass couldn't be chosen.
+    let power = c.remove("drone_power");
+    if let Some(power) = power.and_then(|p| p.as_float().or(p.as_integer().map(|i| i as f64)))
+        && !c.contains_key("drone_thrust_g")
+    {
+        let thrust = (power * 650.0).clamp(50.0, 5000.0);
+        c.insert("drone_thrust_g".into(), thrust.into());
+    }
+}
+
 /// Read and validate a settings file. Missing = empty.
 fn read_user(path: &Path) -> Result<toml::Table, String> {
     let text = match std::fs::read_to_string(path) {
@@ -317,9 +332,10 @@ fn read_user(path: &Path) -> Result<toml::Table, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(toml::Table::new()),
         Err(e) => return Err(format!("reading {}: {e}", path.display())),
     };
-    let user: toml::Table = text
+    let mut user: toml::Table = text
         .parse()
         .map_err(|e| format!("{}: {e}", path.display()))?;
+    upgrade(&mut user);
     layer_table(&user).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(user)
 }
@@ -643,6 +659,23 @@ pub trait Host {
     /// Serial port names, for the DMX adapter picker.
     fn serial_ports(&mut self) -> Vec<String> {
         Vec::new()
+    }
+
+    // Phase 16: the Cathedral, the panel's second app (`osc-app --cathedral`), handled like the
+    // visualiser. The two don't run together: starting one stops the other.
+
+    /// Start the Cathedral (no-op if running).
+    fn start_cathedral(&mut self) {}
+    /// Stop it.
+    fn stop_cathedral(&mut self) {}
+    /// Stop and start it.
+    fn restart_cathedral(&mut self) {
+        self.stop_cathedral();
+        self.start_cathedral();
+    }
+    /// The Cathedral's status (cheap; called every panel frame).
+    fn cathedral_status(&mut self) -> HostStatus {
+        HostStatus::default()
     }
 }
 

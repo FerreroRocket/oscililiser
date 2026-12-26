@@ -61,6 +61,7 @@ pub fn effective(running: &Config, new: &Config) -> Config {
     e.render.bloom_levels = running.render.bloom_levels;
     e.render.hot_reload_shaders = running.render.hot_reload_shaders;
     e.hotkeys = running.hotkeys.clone();
+    e.cathedral.fullscreen = running.cathedral.fullscreen;
     e
 }
 

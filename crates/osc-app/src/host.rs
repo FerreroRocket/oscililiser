@@ -1,5 +1,8 @@
 //! Phase 11 process model: the control panel (no flags) and the visualiser (`--visualise`) are separate
 //! processes. The panel drives the visualiser through [`ChildHost`] (the `osc_settings::Host` contract).
+//! Phase 16 adds the Cathedral (`--cathedral`) as a second child, run the same way with its own
+//! `cathedral.lock` and `cathedral.log`; starting one of the two stops the other (both flash, both want
+//! the GPU). What follows about the visualiser holds for both.
 //!
 //! - **One of each.** [`InstanceLock`]: a lock file beside the settings file (`visualiser.lock`,
 //!   `panel.lock`) holding the owner's PID. On Windows the file is held open without write sharing, so it
@@ -8,8 +11,8 @@
 //!   the visualiser outlives the panel, and printing into a closed pipe would kill it). A thread tails
 //!   the log for the latest line, which [`osc_settings::HostStatus::message`] shows.
 //! - **Stop = kill**, except while DMX lights are on: a killed visualiser would leave them lit. So then the
-//!   panel first asks it to end through a stop file (`visualiser.stop`, see [`watch_stop`]). A visualiser started elsewhere (an earlier panel, or by hand) is found through its
-//!   lock and stopped by PID.
+//!   panel first asks it to end through a stop file (`visualiser.stop`, see [`watch_stop`]). A visualiser
+//!   started elsewhere (an earlier panel, or by hand) is found through its lock and stopped by PID.
 
 use osc_core::Config;
 use osc_core::config::DisplayMode;
@@ -206,12 +209,12 @@ struct LogTail {
 }
 
 impl LogTail {
-    fn spawn(path: PathBuf) -> LogTail {
+    fn spawn(name: &str, path: PathBuf) -> LogTail {
         let latest = Arc::new(Mutex::new(String::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let (l, s) = (latest.clone(), stop.clone());
         let _ = std::thread::Builder::new()
-            .name("visualiser-log".into())
+            .name(format!("{name}-log"))
             .spawn(move || {
                 let mut pos = 0u64;
                 let mut partial = String::new();
@@ -272,11 +275,11 @@ impl Drop for LogTail {
 /// (outputs, inputs).
 type DeviceNames = (Vec<String>, Vec<String>);
 
-/// [`Host`] that runs the visualiser as a child process: `current_exe() --visualise --settings <file>`.
-pub struct ChildHost {
-    program: PathBuf,
+/// One app the panel runs: the visualiser or the Cathedral.
+struct Proc {
+    /// `"visualiser"` / `"cathedral"`: names the lock and log files.
+    name: &'static str,
     args: Vec<OsString>,
-    settings: Option<PathBuf>,
     lock: PathBuf,
     log: PathBuf,
     child: Option<Child>,
@@ -286,70 +289,39 @@ pub struct ChildHost {
     exit: Option<String>,
     /// Cached foreign-instance probe (status() is called every panel frame).
     foreign: (Instant, Option<u32>),
-    devices: Option<(Instant, DeviceNames)>,
 }
 
-impl Default for ChildHost {
-    fn default() -> Self {
-        ChildHost::new()
-    }
-}
-
-impl ChildHost {
-    /// Run `current_exe() --visualise` against the standard settings file.
-    pub fn new() -> ChildHost {
-        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("osc-app"));
-        let settings = osc_settings::default_path().ok();
-        let mut h = ChildHost::with_command(exe, vec!["--visualise".into()], None);
-        if let Some(s) = settings {
-            h = h.with_settings(&s);
-        }
-        h
-    }
-
-    /// Run `program args… [--settings <file>]`, with the lock and log beside `settings` (or in the temp
-    /// folder without one). For tests and custom launchers.
-    pub fn with_command(
-        program: PathBuf,
-        args: Vec<OsString>,
-        settings: Option<&Path>,
-    ) -> ChildHost {
-        let anchor = settings.map(Path::to_owned).unwrap_or_else(|| {
-            std::env::temp_dir()
-                .join("oscililiser")
-                .join("settings.toml")
-        });
-        let log = beside(&anchor, "visualiser.log");
-        ChildHost {
-            program,
+impl Proc {
+    fn new(name: &'static str, args: Vec<OsString>, anchor: &Path) -> Proc {
+        let log = beside(anchor, &format!("{name}.log"));
+        Proc {
+            name,
             args,
-            settings: settings.map(Path::to_owned),
-            lock: beside(&anchor, "visualiser.lock"),
-            tail: LogTail::spawn(log.clone()),
+            lock: beside(anchor, &format!("{name}.lock")),
+            tail: LogTail::spawn(name, log.clone()),
             log,
             child: None,
             mode: String::new(),
             exit: None,
             foreign: (Instant::now() - Duration::from_secs(10), None),
-            devices: None,
         }
     }
 
-    /// Use another settings file (passed to the child as `--settings`).
-    pub fn with_settings(self, settings: &Path) -> ChildHost {
-        ChildHost::with_command(self.program, self.args, Some(settings))
-    }
-
     /// The mode the saved settings ask for.
-    fn saved_mode(&self) -> Result<String, String> {
-        let store = match &self.settings {
+    fn saved_mode(&self, settings: Option<&Path>) -> Result<String, String> {
+        let store = match settings {
             Some(p) => Store::open(p)?,
             None => Store::open_default()?,
         };
-        Ok(mode_label(&store.config()))
+        let c = store.config();
+        Ok(match self.name {
+            "cathedral" if c.audio.sync_out.enabled => "cathedral + sync-out".to_owned(),
+            "cathedral" => "cathedral".to_owned(),
+            _ => mode_label(&c),
+        })
     }
 
-    /// A live visualiser we didn't start (probed at most every 0.5 s).
+    /// A live instance we didn't start (probed at most every 0.5 s).
     fn foreign_pid(&mut self) -> Option<u32> {
         if self.foreign.0.elapsed() > Duration::from_millis(500) {
             self.foreign = (Instant::now(), InstanceLock::holder(&self.lock));
@@ -376,8 +348,8 @@ impl ChildHost {
     }
 
     /// If real lights are on, ask the visualiser to turn them off and end, and give it a moment to.
-    fn ask_to_stop(&mut self) {
-        let store = match &self.settings {
+    fn ask_to_stop(&mut self, settings: Option<&Path>) {
+        let store = match settings {
             Some(p) => Store::open(p),
             None => Store::open_default(),
         };
@@ -402,7 +374,7 @@ impl ChildHost {
         let _ = std::fs::remove_file(&path);
     }
 
-    fn spawn(&mut self) -> Result<Child, String> {
+    fn spawn(&mut self, program: &Path, settings: Option<&Path>) -> Result<Child, String> {
         if let Some(dir) = self.log.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -411,9 +383,9 @@ impl ChildHost {
         let log2 = log
             .try_clone()
             .map_err(|e| format!("{}: {e}", self.log.display()))?;
-        let mut cmd = Command::new(&self.program);
+        let mut cmd = Command::new(program);
         cmd.args(&self.args);
-        if let Some(s) = &self.settings {
+        if let Some(s) = settings {
             cmd.arg("--settings").arg(s);
         }
         cmd.stdin(Stdio::null())
@@ -425,12 +397,10 @@ impl ChildHost {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         cmd.spawn()
-            .map_err(|e| format!("starting {}: {e}", self.program.display()))
+            .map_err(|e| format!("starting {}: {e}", program.display()))
     }
-}
 
-impl Host for ChildHost {
-    fn start(&mut self) {
+    fn start(&mut self, program: &Path, settings: Option<&Path>) {
         if self.child_running() {
             return;
         }
@@ -439,7 +409,7 @@ impl Host for ChildHost {
                 .set(&format!("already running (pid {pid}); using that one"));
             return;
         }
-        self.mode = match self.saved_mode() {
+        self.mode = match self.saved_mode(settings) {
             Ok(m) => m,
             Err(e) => {
                 self.tail.set(&format!("settings: {e}"));
@@ -448,15 +418,18 @@ impl Host for ChildHost {
         };
         self.exit = None;
         self.tail.set("starting…");
-        match self.spawn() {
+        match self.spawn(program, settings) {
             Ok(c) => self.child = Some(c),
             Err(e) => self.tail.set(&e),
         }
     }
 
-    fn stop(&mut self) {
-        if self.child.is_some() || InstanceLock::holder(&self.lock).is_some() {
-            self.ask_to_stop();
+    fn stop(&mut self, settings: Option<&Path>) {
+        // Only the visualiser drives real lights.
+        if self.name == "visualiser"
+            && (self.child.is_some() || InstanceLock::holder(&self.lock).is_some())
+        {
+            self.ask_to_stop(settings);
         }
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
@@ -476,17 +449,11 @@ impl Host for ChildHost {
         self.foreign = (Instant::now() - Duration::from_secs(10), None);
     }
 
-    fn status(&mut self) -> HostStatus {
-        if self.child_running() {
-            return HostStatus {
-                running: true,
-                mode: self.mode.clone(),
-                message: self.tail.latest(),
-            };
-        }
-        if self.foreign_pid().is_some() {
+    fn status(&mut self, settings: Option<&Path>) -> HostStatus {
+        let ours = self.child_running();
+        if ours || self.foreign_pid().is_some() {
             if self.mode.is_empty() {
-                self.mode = self.saved_mode().unwrap_or_default();
+                self.mode = self.saved_mode(settings).unwrap_or_default();
             }
             return HostStatus {
                 running: true,
@@ -503,6 +470,95 @@ impl Host for ChildHost {
                 None => latest,
             },
         }
+    }
+}
+
+/// [`Host`] that runs the apps as child processes: `current_exe() --visualise --settings <file>` and
+/// `current_exe() --cathedral --settings <file>`.
+pub struct ChildHost {
+    program: PathBuf,
+    settings: Option<PathBuf>,
+    visualiser: Proc,
+    cathedral: Proc,
+    devices: Option<(Instant, DeviceNames)>,
+}
+
+impl Default for ChildHost {
+    fn default() -> Self {
+        ChildHost::new()
+    }
+}
+
+impl ChildHost {
+    /// Run `current_exe()` against the standard settings file.
+    pub fn new() -> ChildHost {
+        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("osc-app"));
+        let settings = osc_settings::default_path().ok();
+        let mut h = ChildHost::with_command(exe, vec!["--visualise".into()], None);
+        if let Some(s) = settings {
+            h = h.with_settings(&s);
+        }
+        h
+    }
+
+    /// Run `program args… [--settings <file>]` as the visualiser (and `program --cathedral …` as the
+    /// Cathedral), with the locks and logs beside `settings` (or in the temp folder without one). For
+    /// tests and custom launchers.
+    pub fn with_command(
+        program: PathBuf,
+        args: Vec<OsString>,
+        settings: Option<&Path>,
+    ) -> ChildHost {
+        let anchor = settings.map(Path::to_owned).unwrap_or_else(|| {
+            std::env::temp_dir()
+                .join("oscililiser")
+                .join("settings.toml")
+        });
+        ChildHost {
+            program,
+            settings: settings.map(Path::to_owned),
+            visualiser: Proc::new("visualiser", args, &anchor),
+            cathedral: Proc::new("cathedral", vec!["--cathedral".into()], &anchor),
+            devices: None,
+        }
+    }
+
+    /// Use another settings file (passed to the children as `--settings`).
+    pub fn with_settings(self, settings: &Path) -> ChildHost {
+        let mut h =
+            ChildHost::with_command(self.program, self.visualiser.args.clone(), Some(settings));
+        h.cathedral.args = self.cathedral.args.clone();
+        h
+    }
+}
+
+impl Host for ChildHost {
+    fn start(&mut self) {
+        self.cathedral.stop(self.settings.as_deref());
+        self.visualiser
+            .start(&self.program, self.settings.as_deref());
+    }
+
+    fn stop(&mut self) {
+        self.visualiser.stop(self.settings.as_deref());
+    }
+
+    fn status(&mut self) -> HostStatus {
+        self.visualiser.status(self.settings.as_deref())
+    }
+
+    fn start_cathedral(&mut self) {
+        self.visualiser.stop(self.settings.as_deref());
+        self.cathedral
+            .start(&self.program, self.settings.as_deref());
+    }
+
+    fn stop_cathedral(&mut self) {
+        self.cathedral.stop(self.settings.as_deref());
+    }
+
+    fn cathedral_status(&mut self) -> HostStatus {
+        self.cathedral.status(self.settings.as_deref())
     }
 
     fn serial_ports(&mut self) -> Vec<String> {
@@ -638,9 +694,9 @@ mod tests {
         assert!(s.running);
         assert_eq!(s.mode, "edge");
         assert!(s.message.ends_with("settings.toml"), "{}", s.message);
-        let pid = h.child.as_ref().unwrap().id();
+        let pid = h.visualiser.child.as_ref().unwrap().id();
         h.start(); // reuses the running child
-        assert_eq!(h.child.as_ref().unwrap().id(), pid);
+        assert_eq!(h.visualiser.child.as_ref().unwrap().id(), pid);
         h.stop();
         assert!(!h.status().running);
         assert_eq!(h.status().message, "stopped");
@@ -689,6 +745,59 @@ mod tests {
         assert!(s.running);
         assert_eq!(s.mode, "windowed");
         h.start();
-        assert!(h.child.is_none(), "doesn't start a second visualiser");
+        assert!(
+            h.visualiser.child.is_none(),
+            "doesn't start a second visualiser"
+        );
+    }
+
+    #[test]
+    fn the_two_apps_take_turns() {
+        let dir = temp_dir("turns");
+        let settings = dir.join("settings.toml");
+        // Stand-ins that say which app they are and wait.
+        let script = |name: &str| -> Vec<OsString> {
+            vec![
+                "-c".into(),
+                format!("echo {name} up; sleep 30").into(),
+                "sh".into(),
+            ]
+        };
+        let mut h = ChildHost::with_command("sh".into(), script("vis"), Some(&settings));
+        h.cathedral.args = script("church");
+        let cathedral = |h: &mut ChildHost| {
+            for _ in 0..100 {
+                if h.cathedral_status().message == "church up" {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            h.cathedral_status()
+        };
+        h.start();
+        assert!(h.status().running);
+        assert!(!h.cathedral_status().running);
+        h.start_cathedral();
+        assert!(!h.status().running, "starting one stops the other");
+        let s = cathedral(&mut h);
+        assert!(s.running);
+        assert_eq!(
+            (s.mode.as_str(), s.message.as_str()),
+            ("cathedral", "church up")
+        );
+        assert!(beside(&settings, "cathedral.log").exists());
+        let pid = h.cathedral.child.as_ref().unwrap().id();
+        h.start_cathedral(); // reuses the running child
+        assert_eq!(h.cathedral.child.as_ref().unwrap().id(), pid);
+        h.start();
+        assert!(h.status().running);
+        assert!(!h.cathedral_status().running);
+        assert_eq!(h.cathedral_status().message, "stopped");
+        h.stop();
+        h.start_cathedral();
+        h.restart_cathedral();
+        assert!(h.cathedral_status().running);
+        h.stop_cathedral();
+        assert!(!h.cathedral_status().running);
     }
 }

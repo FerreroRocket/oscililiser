@@ -1,16 +1,41 @@
 # Handoff: read this first
 
-Updated 2026-12-26: busier lasers and DMX lights, after the v0.4.0 release (Phase 15).
+Updated 2026-12-26: v0.9.0 (busier lasers, DMX lights), built on v0.8.6 (Phases 16-19).
 
 ## Where things stand
-- **Latest release:** v0.4.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.4.0
+- **Latest release:** v0.9.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.9.0
   - It has a portable zip and an Inno Setup installer, built from the `release` branch.
-  - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets), v0.3.0 (light show), v0.3.1 (more lights).
+  - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets), v0.3.0 (light show), v0.3.1 (more lights), v0.4.0 (Oscilliscape),
+    v0.5.0 (the Cathedral), v0.6.0 (its new look), v0.6.1 (faster),
+    v0.7.0 (reactive worlds), v0.8.0 (DLSS), v0.8.5 (3D, controllers, FPV drone),
+    v0.8.6 (explosions on the beat).
+- **Branches:** v0.9.0 was built on `claude/gracious-noether-0pm1pk`, which merges the Cathedral branch (`claude/dazzling-mayer-8ji8k0`,
+  v0.8.6) with the lasers and DMX. `main` is still at v0.4.0: start new work from `release`, not `main`, until they are merged.
 - **Phase 15** (drops, blinders, Oscilliscape) went up as one PR from `phase-15-oscilliscape` to `main`. Check it is merged, then start new work from `main`:
   one branch and one PR (base `main`) per phase.
-- **Licence:** GPL-3.0 (the user's choice). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
+- **Phase 16** (the Cathedral: a walk-in church that plays the music, `osc-app --cathedral` or the panel's Cathedral tab) is on
+  `claude/dazzling-mayer-8ji8k0`: released as v0.5.0, v0.6.0 and v0.6.1, not merged to `main`, no PR. The user tried a first build and liked it; their six wishes are in
+  ("After the user's first try" in PHASE16.md). The classic look runs at 140-180 fps at 3440x1440 on their PC.
+  They found it dated ("2010"), so there is now a new look (`cathedral.look`, default `new`; `classic` or key `G` for 0.5.0's
+  picture), released as v0.6.0; the user says it's looking good: see "The new look" in PHASE16.md.
+- **Open (Phase 16):** with v0.6.1 the new look runs at about 70-80 fps inside the whole church on their PC (dips to 65) and
+  110-130 once it has broken away (0.6.0: 65-110). The target was above 90, so the whole church is what to speed up next.
+  The user wants no loss of quality at all: see the speed-up section in PHASE16.md.
+- **Phase 17** (reactive environments: the land and skies outside the Cathedral change shape and colour and dance) is built on the same
+  branch, off by default, released as v0.7.0: `docs/history/PHASE17.md`. The first preview ran at about 90 fps on the user's PC; open: the fps
+  with the clouds that came after it.
+- **Phase 18** (NVIDIA DLSS upscaling for the Cathedral, off by default) is built on the same branch, released as v0.8.0:
+  `docs/history/PHASE18.md`. On the user's RTX 4060 Ti at 3440x1440 it gave about 21 % more fps, 26 % with reactive worlds
+  (measured before the last change to the floor's reflections); they find the picture much better since. Open: one stop of
+  4.3 s on the first frame with DLSS, and frame generation (not built).
+- **Phase 19** (stereoscopic 3D in the visualiser and the Cathedral: cross-eye, parallel, squeezed for the user's BenQ W1070) is built on the same
+  branch, released as v0.8.5: `docs/history/PHASE19.md`. Open: whether the strength and depth are right on the projector.
+- **Controllers in the Cathedral** (`osc-app/src/pad.rs`, `osc-cathedral/src/walk/drone.rs`), released as v0.8.5: flying is an FPV drone in acro. The user
+  has a RadioMaster Pocket (EdgeTX) and wants no self-levelling and nothing heavier than a 5". No controller could be tried here.
+- **Explosions on the beat** released as v0.8.6: see "Bursting on the beat" in PHASE16.md.
+- **Licence:** GPL-3.0 (the user's choice), with a permission to combine it with NVIDIA's SDK (`LICENSE-EXCEPTION`). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
-- **Version:** root `Cargo.toml` is at 0.4.0. Bump it for the next release.
+- **Version:** root `Cargo.toml` is at 0.9.0. Bump it for the next release.
 
 ## What the app does now (brief)
 Live WASAPI loopback goes to analysis: tempo/beat PLL, sections, drops, onsets, sweeps, motifs and impacts. The Director turns
@@ -31,7 +56,7 @@ Around that:
 - **Real stage lights** (`[dmx]`, off by default): `osc-app/src/dmx.rs`, `osc-show/src/dmx.rs` and the panel's DMX tab. Setup guide:
   `docs/DMX.md`.
 
-Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `docs/history/` (PHASE15.md is the latest).
+Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `docs/history/` (PHASE18.md is the latest).
 
 ## Open issues and ideas (none in progress)
 - **Phase 15 (docs/history/PHASE15.md):**

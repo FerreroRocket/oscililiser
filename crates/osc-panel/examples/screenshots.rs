@@ -7,6 +7,7 @@
 //! With `show`, only the Phase 14E Show-tab shots are written (`-- docs/img/phase14 show`).
 //! With `rig`, only the Phase 14G rig-editor shots are written (`-- docs/img/phase14/14g rig`).
 //! With `dmx`, only the DMX-tab shots are written (`-- docs/img/dmx dmx`).
+//! With `cathedral`, only the Phase 16 Cathedral-tab shots are written (default and minimum window size).
 //! With `colours`, only the Phase 13 Colours-tab shots are written (e.g. `-- docs/img/phase13 colours`).
 
 use osc_core::color::{
@@ -20,7 +21,7 @@ use osc_panel::{Panel, Tab};
 use std::path::Path;
 use toml::Value;
 
-const SIZE: [u32; 2] = [900, 640];
+const SIZE: [u32; 2] = [900, 700];
 
 fn panel() -> Panel {
     Panel::new(Box::new(MockStore::new()), Box::new(MockHost::default()))
@@ -65,6 +66,10 @@ fn main() {
         dmx(&mut off, out, t);
         return;
     }
+    if std::env::args().nth(2).as_deref() == Some("cathedral") {
+        cathedral(&mut off, out, t);
+        return;
+    }
     if std::env::args().nth(2).as_deref() == Some("colours") {
         colours(&mut off, out, t);
         return;
@@ -76,6 +81,18 @@ fn main() {
         &out.join("simple.png"),
         &off.render(&mut p, SIZE, 3, vec![], t),
     );
+
+    // 1b. Simple tab in 3D, default and minimum window size.
+    let mut p = panel();
+    p.apply("render.stereo", Value::String("side_by_side".into()))
+        .unwrap();
+    for (name, size) in [("simple_3d", SIZE), ("simple_3d_min", MIN)] {
+        save_sized(
+            &out.join(format!("{name}.png")),
+            &off.render(&mut p, size, 3, vec![], t),
+            size,
+        );
+    }
 
     // 2. Simple tab, edge mode, a lowered flash rate and a nudged feel slider.
     let mut p = panel();
@@ -388,6 +405,47 @@ fn colours(off: &mut Offscreen, out: &Path, t: Option<f64>) {
         &out.join("colours_builtin.png"),
         &off.render(&mut p, SIZE, 3, vec![], t),
     );
+}
+
+/// Phase 16: the Cathedral tab, idle with defaults, and running with coloured and picked lamps.
+fn cathedral(off: &mut Offscreen, out: &Path, t: Option<f64>) {
+    use osc_panel::cathedral::{Pick, paint, pick};
+    for (name, size) in [("default", SIZE), ("min", MIN)] {
+        let mut p = panel();
+        p.tab = Tab::Cathedral;
+        save_sized(
+            &out.join(format!("cathedral_{name}.png")),
+            &off.render(&mut p, size, 3, vec![], t),
+            size,
+        );
+        let mut host = MockHost {
+            running: false,
+            ..MockHost::default()
+        };
+        host.cathedral = true;
+        let mut p = Panel::new(Box::new(MockStore::new()), Box::new(host));
+        p.tab = Tab::Cathedral;
+        for (what, rgb) in [
+            (Pick::Left, [0xff, 0x2f, 0xd0]),
+            (Pick::Triforium, [0xff, 0x8a, 0x1e]),
+            (Pick::Apse, [0x2d, 0xff, 0x6e]),
+        ] {
+            pick(&mut p.cathedral.selected, what);
+            paint(&mut p, Some(rgb));
+        }
+        pick(&mut p.cathedral.selected, Pick::Chapels);
+        pick(&mut p.cathedral.selected, Pick::Alternate);
+        p.apply("cathedral.theme", Value::String("ember".into()))
+            .unwrap();
+        // A restart key while running: the restart bar takes some height.
+        p.apply("cathedral.fullscreen", Value::Boolean(true))
+            .unwrap();
+        save_sized(
+            &out.join(format!("cathedral_running_{name}.png")),
+            &off.render(&mut p, size, 3, vec![], t),
+            size,
+        );
+    }
 }
 
 fn dmx(off: &mut Offscreen, out: &Path, t: Option<f64>) {
