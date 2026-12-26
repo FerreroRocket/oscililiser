@@ -287,6 +287,8 @@ struct Proc {
     tail: LogTail,
     /// How our last child ended, if it failed by itself.
     exit: Option<String>,
+    /// It was started again after its graphics driver crashed (once per start).
+    retried: bool,
     /// Cached foreign-instance probe (status() is called every panel frame).
     foreign: (Instant, Option<u32>),
 }
@@ -303,6 +305,7 @@ impl Proc {
             child: None,
             mode: String::new(),
             exit: None,
+            retried: false,
             foreign: (Instant::now() - Duration::from_secs(10), None),
         }
     }
@@ -417,10 +420,29 @@ impl Proc {
             }
         };
         self.exit = None;
+        self.retried = false;
         self.tail.set("starting…");
         match self.spawn(program, settings) {
             Ok(c) => self.child = Some(c),
             Err(e) => self.tail.set(&e),
+        }
+    }
+
+    /// We ended it: that is no crash of the graphics driver.
+    fn killed(&self) {
+        if self.name == "cathedral" {
+            crate::start::stopped(&self.lock);
+        }
+    }
+
+    /// The Cathedral's graphics driver crashed while it started: start it again, which picks other graphics.
+    fn retry(&mut self, program: &Path, settings: Option<&Path>) {
+        if self.child.is_none() || self.child_running() {
+            return;
+        }
+        if self.exit.is_some() && !self.retried && crate::start::crashed(&self.lock) {
+            self.start(program, settings);
+            self.retried = true;
         }
     }
 
@@ -431,9 +453,11 @@ impl Proc {
         {
             self.ask_to_stop(settings);
         }
-        if let Some(mut c) = self.child.take() {
+        let running = self.child_running();
+        if running && let Some(mut c) = self.child.take() {
             let _ = c.kill();
             let _ = c.wait();
+            self.killed();
             self.tail.set("stopped");
         } else if let Some(pid) = InstanceLock::holder(&self.lock) {
             kill_pid(pid);
@@ -444,6 +468,7 @@ impl Proc {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
+            self.killed();
             self.tail.set("stopped");
         }
         self.foreign = (Instant::now() - Duration::from_secs(10), None);
@@ -558,6 +583,8 @@ impl Host for ChildHost {
     }
 
     fn cathedral_status(&mut self) -> HostStatus {
+        self.cathedral
+            .retry(&self.program, self.settings.as_deref());
         self.cathedral.status(self.settings.as_deref())
     }
 
@@ -749,6 +776,34 @@ mod tests {
             h.visualiser.child.is_none(),
             "doesn't start a second visualiser"
         );
+    }
+
+    /// A Cathedral that dies while it starts its graphics is started once more; one that fails otherwise isn't.
+    #[test]
+    fn a_crashed_driver_gets_one_more_start() {
+        let dir = temp_dir("retry");
+        let settings = dir.join("settings.toml");
+        let runs = dir.join("runs");
+        for (trying, expected) in [("trying usual", 2), ("crashed usual", 1)] {
+            let _ = std::fs::remove_file(&runs);
+            let script = format!(
+                "d=$(dirname \"$2\"); echo x >> \"$d/runs\"; \
+                 printf '{}\\n{trying}\\n' > \"$d/cathedral.gpu\"; exit 5",
+                osc_core::VERSION
+            );
+            let mut h = ChildHost::with_command("sh".into(), vec![], Some(&settings));
+            h.cathedral.args = vec!["-c".into(), script.into(), "sh".into()];
+            h.start_cathedral();
+            let mut s = h.cathedral_status();
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(20));
+                s = h.cathedral_status();
+            }
+            assert!(!s.running);
+            assert!(s.message.contains("exited"), "{}", s.message);
+            let n = std::fs::read_to_string(&runs).unwrap().lines().count();
+            assert_eq!(n, expected, "{trying}");
+        }
     }
 
     #[test]

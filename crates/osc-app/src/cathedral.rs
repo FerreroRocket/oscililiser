@@ -10,6 +10,7 @@
 //! gives control back.
 
 use crate::pad::{self, Legs, Pad, Pads};
+use crate::start::{Starts, Way};
 use crate::{Args, Feed, Snapshot, host, low_latency_present, reload, start_audio, sync};
 use anyhow::{Context, Result};
 use osc_cathedral::{Conductor, Controls, Input, Model, WalkInput, WalkMode, Walker};
@@ -427,9 +428,12 @@ fn print_gpu(adapter: &wgpu::Adapter) {
     outln!("GPU: {} ({:?})", info.name, info.backend);
 }
 
-fn plain_graphics(window: &Arc<Window>) -> Result<Graphics> {
-    let instance =
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+fn plain_graphics(window: &Arc<Window>, way: Way) -> Result<Graphics> {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    if way == Way::Dx12 {
+        desc.backends = wgpu::Backends::DX12;
+    }
+    let instance = wgpu::Instance::new(desc);
     let surface = instance.create_surface(window.clone())?;
     let adapter = adapter_for(&instance, &surface)?;
     print_gpu(&adapter);
@@ -567,6 +571,8 @@ struct App {
     /// The last frame couldn't be drawn: don't spin.
     stalled: bool,
     error: Option<anyhow::Error>,
+    /// What to draw with, if the graphics driver has crashed before.
+    starts: Starts,
     stop: Arc<AtomicBool>,
 }
 
@@ -592,7 +598,14 @@ impl App {
     }
 
     fn create_gpu(&mut self, window: Arc<Window>) -> Result<Gpu> {
+        if self.dlss && self.starts.crashed(Way::Dlss) {
+            let why = "the graphics driver crashed with it last time";
+            outln!("{}", unavailable_line(why));
+            self.no_dlss = Some(why.to_owned());
+            self.dlss = false;
+        }
         let with_dlss = if self.dlss {
+            self.starts.trying(Way::Dlss);
             dlss_graphics(&window)
                 .inspect_err(|why| {
                     outln!("{}", unavailable_line(why));
@@ -611,7 +624,14 @@ impl App {
             dlss,
         } = match with_dlss {
             Some(g) => g,
-            None => plain_graphics(&window)?,
+            None => {
+                let way = self.starts.plain();
+                if way == Way::Dx12 {
+                    outln!("the graphics driver crashed last time: using DirectX 12 instead");
+                }
+                self.starts.trying(way);
+                plain_graphics(&window, way)?
+            }
         };
         let info = adapter.get_info();
         let size = window.inner_size();
@@ -1075,6 +1095,9 @@ impl App {
         gpu.queue.submit([encoder.finish()]);
         gpu.window.pre_present_notify();
         gpu.queue.present(frame);
+        if gpu.scene.is_some() {
+            self.starts.frame();
+        }
         // A long gap (loading, minimised, dragged) says nothing about the GPU.
         if frame_s < 0.5
             && let Some((_, renderer)) = &mut gpu.scene
@@ -1226,6 +1249,7 @@ impl ApplicationHandler for App {
         self.stop.store(true, Ordering::Relaxed);
         // The surface must go before the event loop does.
         self.gpu = None;
+        self.starts.ended();
     }
 }
 
@@ -1338,6 +1362,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
         dark: false,
         stalled: false,
         error: None,
+        starts: Starts::open(&settings_path),
         stop,
         feed,
         silence,

@@ -63,6 +63,7 @@ mod edge;
 mod host;
 mod pad;
 mod reload;
+mod start;
 mod sync;
 mod tree;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};

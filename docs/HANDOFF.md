@@ -74,6 +74,9 @@ Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `d
 - **The user's own settings** have both flash limits switched off, sync-out on and the arena rig: test with that setup too.
 - **CI's renderer** (Windows' software one, "Microsoft Basic Render Driver") can't cope with very big shaders: the Undercity's boxes hung it
   as one draw, so they are four (`ring`, `street`, `towers`, `towns` in `world_city.wgsl`). Keep new shaders apart too. CI stops after 60 minutes.
+- **Cathedral crash on someone's laptop** (v0.9.0, `0xc0000005` right after "present: AutoVsync"): probably its Vulkan driver, not
+  confirmed (`cathedral.log` has the GPU's name). `osc-app/src/start.rs` now remembers a crashed start and uses DirectX 12 next time; the panel
+  restarts by itself. By hand: `WGPU_BACKEND=dx12`. Not tried on real hardware, and only for the Cathedral.
 - **Untested on real hardware:**
   - MX450 frame time. The estimate is about 6 ms at Medium, 1080p. If it stutters, use Low quality.
   - DMX: only simulated receivers and a pseudo-terminal so far. The user has an Usangreen USB adapter; its chip is not confirmed
