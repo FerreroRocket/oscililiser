@@ -501,7 +501,10 @@ move_beats = 0.5               # a head's move takes this many beats (whole 8ths
 galvo_move_beats = 0.125       # a laser beam's move (converge, split, cross, scan) takes this many beats
 galvo_hz = 7.0                 # laser tunnel opening smoothing, Hz
 ripple_beats = 0.0625          # ripple moves: each head / beam starts this many beats after its neighbour
-hold_beats = 0.25              # a laser stays lit this many beats after its move lands, then decays to black
+hold_beats = 0.35              # a laser stays lit this many beats after its move lands, then decays to black
+laser_beats = 2                # when the lasers lead, they move (and light up) at most every this many beats, 1..16; lower = busier
+laser_support_beats = 4        # …and when they back up the spotlights, at most every this many beats, 1..16
+laser_sheet_share = 0.5        # liquid-sky and bass-wave sheets stay lit for this share of the time between moves, 0..1
 dimmer_attack_ms = 6.0         # sustained holds (single beam, wash accent, laser moves) fade in this fast, ms
 dimmer_release_ms = 160.0      # …and out this fast, ms
 wash_release_ms = 650.0        # a wash's bump (crash, drop hit) decays over this, ms

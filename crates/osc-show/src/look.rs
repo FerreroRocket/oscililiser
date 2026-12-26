@@ -8,7 +8,7 @@
 //! - **where the heads sit** (two named [`HeadPreset`]s and a [`Sym`]metry) and how they move between them
 //!   on musical boundaries ([`HeadMove`]), every `every` beats;
 //! - **what the laser beams do** ([`BeamMove`]): converge / separate, split, cross, scan ripple, beam chase,
-//!   tunnel.
+//!   tunnel, liquid sky, bass wave, scissor, roll.
 
 use crate::util::{hash2, unit};
 use osc_core::Section;
@@ -114,6 +114,22 @@ pub enum BeamMove {
     Tunnel,
     /// A static fan, lit by the hits.
     Fan,
+    /// Liquid sky: a dense flat sheet with a ripple running through it, two beats a cycle, deeper with
+    /// the bass.
+    Liquid,
+    /// The bass drawn in light: every swell leaves the middle of a wide fan and travels out to its ends.
+    Wave,
+    /// Every other beam lifts while its neighbours drop, and they swap on each move.
+    Scissor,
+    /// The whole fan rolls an eighth of a turn round its axis on each move.
+    Roll,
+}
+
+impl BeamMove {
+    /// Scanned as one sheet of light rather than as beams: it stays lit for longer.
+    pub fn is_sheet(self) -> bool {
+        matches!(self, BeamMove::Liquid | BeamMove::Wave)
+    }
 }
 
 /// One look: a combination of behaviours (the anti-repetition memory compares these).
@@ -196,7 +212,7 @@ const DIMS: [DimPattern; 6] = [
     DimPattern::PairChase,
     DimPattern::Single,
 ];
-const BEAM_MOVES: [BeamMove; 7] = [
+const BEAM_MOVES: [BeamMove; 11] = [
     BeamMove::Converge,
     BeamMove::Split,
     BeamMove::Cross,
@@ -204,12 +220,16 @@ const BEAM_MOVES: [BeamMove; 7] = [
     BeamMove::Chase,
     BeamMove::Tunnel,
     BeamMove::Fan,
+    BeamMove::Liquid,
+    BeamMove::Wave,
+    BeamMove::Scissor,
+    BeamMove::Roll,
 ];
 
 /// Sizes of the fields of [`Look::code`] (for one-hot descriptors).
-pub const CODE_SIZES: [usize; 12] = [4, 4, 6, 6, 4, 3, 6, 7, 4, 3, 4, 2];
+pub const CODE_SIZES: [usize; 12] = [4, 4, 6, 6, 4, 3, 6, 11, 4, 3, 4, 2];
 
-/// What a section allows.
+/// What a section allows. An option listed twice is picked twice as often.
 struct Allowed {
     leads: &'static [Lead],
     supports: &'static [Support],
@@ -233,56 +253,75 @@ fn allowed(section: Section) -> Allowed {
     match section {
         Section::Intro | Section::Outro => Allowed {
             leads: &[L::Heads, L::TrussLasers],
-            supports: &[S::None, S::Wash],
+            supports: &[S::None, S::Wash, S::Lasers],
             presets: &[P::Down, P::Centre, P::Audience, P::Fan],
             syms: &[Y::Mirror, Y::Fan],
             heads: &[M::Hold, M::Sweep],
             dims: &[D::Single, D::Bump],
-            beams: &[B::Fan, B::Scan, B::Split],
+            beams: &[B::Fan, B::Scan, B::Split, B::Liquid],
             counts: &[0, 1],
             every: &[1, 2],
         },
         Section::Groove => Allowed {
             leads: &LEADS,
-            supports: &SUPPORTS,
+            supports: &[S::None, S::Heads, S::Lasers, S::Lasers, S::Wash],
             presets: &[P::Centre, P::Fan, P::Cross, P::Down, P::Audience],
             syms: &SYMS,
             heads: &[M::Swap, M::Hold],
             dims: &[D::Bump, D::Backbeat, D::Chase8, D::PairChase],
-            beams: &[B::Converge, B::Split, B::Cross, B::Scan, B::Chase, B::Fan],
+            beams: &[
+                B::Converge,
+                B::Split,
+                B::Cross,
+                B::Scan,
+                B::Chase,
+                B::Fan,
+                B::Wave,
+                B::Scissor,
+                B::Roll,
+            ],
             counts: &[0, 1, 2],
             every: &[0, 1],
         },
         Section::BuildUp => Allowed {
             leads: &[L::Heads, L::Lasers, L::TrussLasers],
-            supports: &[S::None, S::Lasers, S::Heads],
+            supports: &[S::Lasers, S::Lasers, S::Heads],
             presets: &[P::Ceiling, P::Fan, P::Cross, P::Centre],
             syms: &[Y::Ripple, Y::Mirror, Y::Fan],
             heads: &[M::Swap],
             dims: &[D::Chase8, D::PairChase, D::Chase16],
-            beams: &[B::Scan, B::Chase, B::Split],
+            beams: &[B::Scan, B::Chase, B::Split, B::Scissor, B::Roll],
             counts: &[1, 2],
             every: &[0, 1],
         },
         Section::Drop => Allowed {
             leads: &[L::Heads, L::Lasers],
-            supports: &[S::Heads, S::Lasers, S::None],
+            supports: &[S::Heads, S::Lasers, S::Lasers],
             presets: &[P::Fan, P::Cross, P::Centre, P::Down, P::Audience],
             syms: &SYMS,
             heads: &[M::Swap],
             dims: &[D::Backbeat, D::Bump, D::Chase16, D::PairChase],
-            beams: &[B::Converge, B::Split, B::Cross, B::Tunnel, B::Chase],
+            beams: &[
+                B::Converge,
+                B::Split,
+                B::Cross,
+                B::Tunnel,
+                B::Chase,
+                B::Wave,
+                B::Scissor,
+                B::Roll,
+            ],
             counts: &[1, 2, 3],
             every: &[0, 1],
         },
         Section::Breakdown => Allowed {
             leads: &[L::Heads, L::TrussLasers],
-            supports: &[S::None, S::Wash],
+            supports: &[S::None, S::Wash, S::Lasers],
             presets: &[P::Down, P::Fan, P::Centre, P::Ceiling],
             syms: &[Y::Mirror, Y::Fan],
             heads: &[M::Sweep, M::Hold],
             dims: &[D::Single],
-            beams: &[B::Fan, B::Scan, B::Split],
+            beams: &[B::Fan, B::Scan, B::Split, B::Liquid, B::Liquid],
             counts: &[0, 1],
             every: &[2],
         },

@@ -1388,6 +1388,113 @@ fn the_tunnel_opens_with_the_bass() {
     assert!(hi > lo + 0.3 && hi > lo2 + 0.3, "{lo} {hi} {lo2}");
 }
 
+/// Phase 16: a pinned laser look over `bars` bars of the groove.
+fn laser_look(beam: BeamMove, bars: f64) -> (Vec<RigState>, usize, DeskStatus) {
+    let mut d = pinned(
+        &cfg(),
+        Look {
+            lead: Lead::FloorLasers,
+            beam,
+            beams: 1,
+            every: 1,
+            ..Look::default()
+        },
+    );
+    let laser = kind_of(&d, &[Group::FloorLasers])[0];
+    let n = (bars * 240.0 / f64::from(BPM) * FPS) as u64;
+    let rigs = drive(&mut d, 0, n, 0.3, drums);
+    (rigs, laser, d.status())
+}
+
+#[test]
+fn laser_sheets_ripple_and_carry_the_bass_outwards() {
+    for (beam, shape, count) in [
+        (BeamMove::Liquid, LaserShape::Sheet, BM_LIQUID),
+        (BeamMove::Wave, LaserShape::Wave, BM_WAVE),
+    ] {
+        let (rigs, k, status) = laser_look(beam, 8.0);
+        assert!(status.beam_moves[count] >= 4, "{beam:?}");
+        rigs.iter().for_each(check_bounds);
+        let tail = &rigs[60..];
+        assert!(tail.iter().all(|r| r.fixtures[k].laser.shape == shape));
+        // Lit for a good share of the time, but it rests too.
+        let lit = tail.iter().filter(|r| r.fixtures[k].intensity > 0.1);
+        let duty = lit.count() as f32 / tail.len() as f32;
+        assert!((0.3..0.85).contains(&duty), "{beam:?} duty {duty}");
+    }
+    // Liquid: the ripple runs steadily, two beats a cycle, with no jumps.
+    let (rigs, k, _) = laser_look(BeamMove::Liquid, 8.0);
+    let step = f64::from(BPM) / 60.0 / 2.0 / FPS;
+    for w in rigs[60..].windows(2) {
+        let d = w[1].fixtures[k].laser.phase - w[0].fixtures[k].laser.phase;
+        assert!((f64::from(d).rem_euclid(1.0) - step).abs() < 1e-3, "{d}");
+    }
+
+    // Wave: a burst of bass starts in the middle and reaches the ends later.
+    let mut d = pinned(
+        &cfg(),
+        Look {
+            lead: Lead::FloorLasers,
+            beam: BeamMove::Wave,
+            ..Look::default()
+        },
+    );
+    let peak = |i: usize, rigs: &[RigState]| {
+        (0..rigs.len())
+            .max_by(|&a, &b| {
+                let v = |r: usize| rigs[r].fixtures[k].laser.wave[i];
+                v(a).total_cmp(&v(b))
+            })
+            .unwrap()
+    };
+    let rigs: Vec<RigState> = (0..90)
+        .map(|i| {
+            let t = i as f64 / FPS;
+            let bass = if (30..34).contains(&i) { 1.0 } else { 0.1 };
+            let s = state(t, 0.3, bass, Section::Groove);
+            d.update(t, &s, &[], &colors(), false)
+        })
+        .collect();
+    let (mid, end) = (peak(LASER_WAVE_LEN / 2, &rigs), peak(0, &rigs));
+    assert!((30..36).contains(&mid) && end > mid + 10, "{mid} {end}");
+}
+
+#[test]
+fn scissor_swaps_neighbours_and_roll_turns_the_fan() {
+    let spb = 60.0 / f64::from(BPM);
+    // One frame per beat, half a beat after it (every move has landed).
+    let landed = |rigs: &[RigState]| -> Vec<RigState> {
+        (4..rigs.len())
+            .map(|b| ((b as f64 + 0.5) * spb * FPS) as usize)
+            .take_while(|&i| i < rigs.len())
+            .map(|i| rigs[i].clone())
+            .collect()
+    };
+    let (rigs, k, status) = laser_look(BeamMove::Scissor, 8.0);
+    assert!(status.beam_moves[BM_SCISSOR] >= 6);
+    let mut ups = [0; 2];
+    for r in landed(&rigs) {
+        let b = rays(&r.fixtures[k]);
+        let up = b[0][1] > b[1][1];
+        assert_eq!(up, b[2][1] > b[1][1], "neighbours are opposed");
+        assert_eq!(up, b[2][1] > b[3][1], "neighbours are opposed");
+        ups[usize::from(up)] += 1;
+    }
+    assert!(ups[0] >= 8 && ups[1] >= 8, "they swap: {ups:?}");
+
+    let (rigs, k, status) = laser_look(BeamMove::Roll, 8.0);
+    assert!(status.beam_moves[BM_ROLL] >= 6);
+    let (mut flat, mut upright) = (0, 0);
+    for r in landed(&rigs) {
+        let b = rays(&r.fixtures[k]);
+        let d = [b[4][0] - b[0][0], b[4][1] - b[0][1]];
+        flat += usize::from(d[1].abs() < 0.05 * d[0].abs());
+        // (The projector is panned and tilted, so its "up" leans.)
+        upright += usize::from(d[0].abs() < 0.3 * d[1].abs());
+    }
+    assert!(flat >= 4 && upright >= 4, "flat {flat} upright {upright}");
+}
+
 #[test]
 fn a_groove_is_mostly_dark_and_never_frozen() {
     let c = cfg();
@@ -1679,7 +1786,8 @@ fn synthetic_music_moves_on_the_grid_holds_still_and_hits_in_sync() {
                     starts += 1;
                     let (t0, t1) = (i as f64 / FPS - 0.015, (i + 1) as f64 / FPS + 0.015);
                     let g = (t1 / eighth).floor() * eighth;
-                    on += usize::from(g >= t0 || hit[i + 1]);
+                    // An impact snaps the heads on its hit: the first movement shows a frame later.
+                    on += usize::from(g >= t0 || hit[i] || hit[i + 1]);
                 }
                 was = moving;
             }

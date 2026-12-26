@@ -1647,6 +1647,12 @@ pub struct DeskConfig {
     pub ripple_beats: f32,
     /// Phase 14F: a laser stays lit this many beats after its move lands, then decays to black.
     pub hold_beats: f32,
+    /// Phase 16: beats between laser moves at least, when the lasers lead. 1..16.
+    pub laser_beats: u32,
+    /// Phase 16: …and when they support the heads. 1..16.
+    pub laser_support_beats: u32,
+    /// Phase 16: the share of the time between moves a laser sheet (liquid sky, bass wave) is lit. 0..1.
+    pub laser_sheet_share: f32,
     /// Phase 14F: the tunnel's cone opens by this much at full bass. Radians.
     pub tunnel_spread: f32,
     /// Laser pattern (galvo) smoothing natural frequency. Hz.
@@ -1784,7 +1790,10 @@ impl Default for DeskConfig {
             move_beats: 0.5,
             galvo_move_beats: 0.125,
             ripple_beats: 0.0625,
-            hold_beats: 0.25,
+            hold_beats: 0.35,
+            laser_beats: 2,
+            laser_support_beats: 4,
+            laser_sheet_share: 0.5,
             tunnel_spread: 0.4,
             galvo_hz: 7.0,
             dimmer_attack_ms: 6.0,
@@ -2285,6 +2294,14 @@ impl Config {
             ("galvo_move_beats", d.galvo_move_beats, 0.01, 4.0),
             ("ripple_beats", d.ripple_beats, 0.0, 1.0),
             ("hold_beats", d.hold_beats, 0.0, 8.0),
+            ("laser_beats", d.laser_beats as f32, 1.0, 16.0),
+            (
+                "laser_support_beats",
+                d.laser_support_beats as f32,
+                1.0,
+                16.0,
+            ),
+            ("laser_sheet_share", d.laser_sheet_share, 0.0, 1.0),
             ("tunnel_spread", d.tunnel_spread, 0.0, 1.5),
             (
                 "min_rays",
