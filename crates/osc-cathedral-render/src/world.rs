@@ -1247,10 +1247,10 @@ mod tests {
             (w.kind, w.next, w.level, w.reveal) = (Kind::Undercity, Kind::Undercity, 1.0, 1.0);
             s
         };
-        let mut off = base.clone();
+        let mut off = base;
         let l = &mut off.land;
         (l.travel, l.hue, l.bands, l.glow) = (37.0, 0.4, [1.0; 8], 1.0);
-        let mut on = off.clone();
+        let mut on = off;
         (on.land.amount, on.land.height) = (1.0, 1.5);
         let mut shot = |what: &str, only: Option<usize>, s: &CathedralState| {
             ONLY.with(|o| o.set(only));
