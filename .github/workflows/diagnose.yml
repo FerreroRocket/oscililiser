@@ -4,6 +4,10 @@ name: Diagnose
 on:
   pull_request:
 
+concurrency:
+  group: diagnose-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   undercity:
     runs-on: windows-latest
@@ -11,19 +15,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: forward }
-          - { name: reverse, reverse: "1", on_only: "1" }
+        variants:
+          - "none fs tune plot1 plot2 plot1+plot2 hang"
+          - "stack rock+rib relief playing windows windows+tune tune+plot1+plot2+hang+stack+rock+rib+relief+windows"
+          - "ring_only street_only hang_only far_only amount=0.01 fs+ring_only fs+street_only"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: { shared-key: diagnose }
       - run: cargo test -p osc-cathedral-render --lib --no-run
-      - name: draw it in parts
-        timeout-minutes: 12
+      - name: draw variants
         shell: bash
         run: |
-          [ -n "${{ matrix.reverse }}" ] && export REVERSE=1
-          [ -n "${{ matrix.on_only }}" ] && export ON_ONLY=1
-          cargo test -p osc-cathedral-render --lib diagnose_undercity -- --ignored --nocapture
+          exe=$(find target/debug -name 'osc_cathedral_render-*.exe' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
+          for v in ${{ matrix.variants }}; do
+            echo "## $v"
+            case $v in amount=*) export AMOUNT=${v#amount=} VARIANT= ;; *) export VARIANT=$v; unset AMOUNT ;; esac
+            timeout -k 5 100 "$exe" diagnose_undercity --ignored --nocapture 2>&1 | grep -E "drawn|DONE|panicked|error" || echo "  no result"
+          done
+          true

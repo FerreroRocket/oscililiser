@@ -642,7 +642,11 @@ impl World {
 
         let modules: Vec<_> = SOURCES
             .iter()
-            .map(|(label, src)| shader(device, label, &[COMMON, REACT, src]))
+            .map(|(label, src)| {
+                #[cfg(test)]
+                let src = &tests::variant(src);
+                shader(device, label, &[COMMON, REACT, src])
+            })
             .collect();
         let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("world sky"),
@@ -1226,72 +1230,99 @@ mod tests {
         }
     }
 
-    /// Temporary: which part of the Undercity differs or hangs on Windows' software renderer.
+    /// Diagnosis: the city's shader with the parts named in `VARIANT` taken out.
+    pub fn variant(src: &str) -> String {
+        let mut out = src.to_owned();
+        let names = std::env::var("VARIANT").unwrap_or_default();
+        if !src.contains("fn vs_city(") {
+            return out;
+        }
+        let react = "if react() > 0.0 {";
+        for name in names.split('+') {
+            // (after this, the first of this, becomes this)
+            let (after, from, to) = match name {
+                "fs" => (
+                    "fn fs_city(",
+                    "    let cover",
+                    "    return vec4<f32>(v.n, 1.0);\n    let cover",
+                ),
+                "tune" => ("fn vs_city(", "let t = tune(b);", "var t: Tune;"),
+                "plot1" => ("fn plot(", react, "if react() > 9.0 {"),
+                "plot2" => ("o.rest = o.front;", react, "if react() > 9.0 {"),
+                "hang" => ("fn hang_radius(", react, "if react() > 9.0 {"),
+                "stack" => ("fn stack_of(", react, "if react() > 9.0 {"),
+                "rock" => ("fn rock_at(", react, "if react() > 9.0 {"),
+                "rib" => ("fn rib(", react, "if react() > 9.0 {"),
+                "relief" => ("fn relief(", react, "if react() > 9.0 {"),
+                "playing" => (
+                    "fn fs_city(",
+                    "let on = playing(",
+                    "let on = 0.0 * playing(",
+                ),
+                "windows" => (
+                    "fn fs_city(",
+                    "if react() <= 0.0 ||",
+                    "if react() <= 9.0 ||",
+                ),
+                "ring_only" => (
+                    "fn vs_city(",
+                    "let b = city_box(i);",
+                    "let b = city_box(i % 170u);",
+                ),
+                "street_only" => (
+                    "fn vs_city(",
+                    "let b = city_box(i);",
+                    "let b = city_box(170u + i % 2304u);",
+                ),
+                "hang_only" => (
+                    "fn vs_city(",
+                    "let b = city_box(i);",
+                    "let b = city_box(2474u + i % 768u);",
+                ),
+                "far_only" => (
+                    "fn vs_city(",
+                    "let b = city_box(i);",
+                    "let b = city_box(3242u + i % 4800u);",
+                ),
+                _ => continue,
+            };
+            let at = out.find(after).expect(after);
+            let k = at + out[at..].find(from).expect(from);
+            out.replace_range(k..k + from.len(), to);
+        }
+        out
+    }
+
+    /// Temporary: what of the Undercity's buildings hangs on Windows' software renderer.
     #[test]
     #[ignore = "diagnosis, run by diagnose.yml"]
     fn diagnose_undercity() {
-        let Ok((device, queue, info)) = crate::offscreen::open() else {
+        let Ok((device, queue, _)) = crate::offscreen::open() else {
             eprintln!("no adapter");
             return;
         };
-        eprintln!("adapter {info:?}");
-        device.set_device_lost_callback(|r, m| eprintln!("DEVICE LOST {r:?} {m}"));
         let layout = FrameLayout::new(&device);
-        let t = std::time::Instant::now();
         let mut world = World::new(&device, &queue, &layout, &[1]);
-        eprintln!("pipelines {:?}", t.elapsed());
         let gpu = (device, queue);
-        let base = {
-            let mut s = CathedralState::default();
-            let w = &mut s.world;
-            (w.kind, w.next, w.level, w.reveal) = (Kind::Undercity, Kind::Undercity, 1.0, 1.0);
-            s
-        };
-        let mut off = base;
-        let l = &mut off.land;
+        let mut s = CathedralState::default();
+        let w = &mut s.world;
+        (w.kind, w.next, w.level, w.reveal) = (Kind::Undercity, Kind::Undercity, 1.0, 1.0);
+        let l = &mut s.land;
         (l.travel, l.hue, l.bands, l.glow) = (37.0, 0.4, [1.0; 8], 1.0);
-        let mut on = off;
-        (on.land.amount, on.land.height) = (1.0, 1.5);
-        let mut shot = |what: &str, only: Option<usize>, s: &CathedralState| {
-            ONLY.with(|o| o.set(only));
-            let name = only.map_or("all", |i| ITEMS.get(i).map_or("sky only", |it| it.name));
-            eprintln!("> {what} {name}");
+        let amount = std::env::var("AMOUNT").map_or(1.0, |v| v.parse().unwrap());
+        (l.amount, l.height) = (amount, 1.5);
+        ONLY.with(|o| o.set(ITEMS.iter().position(|it| it.name == "city")));
+        for _ in 0..2 {
             let t = std::time::Instant::now();
-            let px = draw(&gpu, &mut world, s);
+            let px = draw(&gpu, &mut world, &s);
             let nan = px.iter().filter(|v| !v.is_finite()).count();
-            eprintln!("  {:?}, not finite {nan}", t.elapsed());
-            px
-        };
-        let differ = |a: &[f32], b: &[f32]| {
-            let n = a.iter().zip(b).filter(|(x, y)| x != y).count();
-            let most = a
-                .iter()
-                .zip(b)
-                .map(|(x, y)| (x - y).abs())
-                .fold(0.0, f32::max);
-            eprintln!("  differ {n} of {}, by at most {most}", a.len());
-        };
-        let bit = 1 << Kind::Undercity as u32;
-        let mut parts: Vec<_> = (0..ITEMS.len())
-            .filter(|&i| ITEMS[i].worlds & bit != 0)
-            .collect();
-        if std::env::var_os("REVERSE").is_some() {
-            parts.reverse();
+            let mean = px.iter().sum::<f32>() / px.len() as f32;
+            eprintln!(
+                "  drawn in {:?}, mean {mean}, not finite {nan}",
+                t.elapsed()
+            );
         }
-        if std::env::var_os("ON_ONLY").is_none() {
-            for only in parts.iter().map(|&i| Some(i)).chain([None]) {
-                let a = shot("bare", only, &base);
-                let b = shot("bare again", only, &base);
-                differ(&a, &b);
-                let c = shot("off", only, &off);
-                differ(&a, &c);
-            }
-        }
-        for &i in &parts {
-            shot("on", Some(i), &on);
-        }
-        shot("on", None, &on);
-        eprintln!("DONE");
+        eprintln!("  DONE");
     }
 
     #[test]
