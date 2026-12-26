@@ -141,7 +141,9 @@ fn every_tab_draws_with_the_real_store() {
     for tab in [
         Tab::Simple,
         Tab::Show,
+        Tab::Cathedral,
         Tab::Colours,
+        Tab::Dmx,
         Tab::Advanced,
         Tab::About,
     ] {
@@ -156,6 +158,21 @@ fn every_tab_draws_with_the_real_store() {
     p.search = "contrast".into();
     p.confirm_reset = true;
     frames(&mut p, 2);
+    // The DMX tab with lights: one that moves, one that is missing from the rig, over the network.
+    let lights: Value = "fixtures = [{ channels = [\"pan\", \"tilt\", \"dimmer\", \"7\"] }, { follow = \"front.wash.9\" }]"
+        .parse::<toml::Table>()
+        .unwrap()["fixtures"]
+        .clone();
+    p.apply("dmx.fixtures", lights).unwrap();
+    p.tab = Tab::Dmx;
+    for output in ["usb", "artnet"] {
+        p.apply("dmx.output", Value::String(output.into())).unwrap();
+        for i in 0..2 {
+            p.dmx_light = i;
+            frames(&mut p, 2);
+        }
+    }
+    p.tab = Tab::Advanced;
     // Every tree section draws.
     p.search.clear();
     for n in model::section_tree(osc_settings::schema()) {
@@ -463,4 +480,30 @@ fn rig_editor_writes_valid_toml_to_the_real_store() {
         Store::open(&path).unwrap().config().show.rig,
         RigPlacement::default()
     );
+}
+
+#[test]
+fn the_cathedral_and_the_visualiser_take_turns() {
+    let (s, path) = temp_store("cathedral");
+    let mut p = Panel::new(Box::new(s), Box::new(MockHost::default()));
+    p.tab = Tab::Cathedral;
+    // A restart key of the Cathedral's doesn't concern the running visualiser.
+    p.apply("cathedral.fullscreen", Value::Boolean(true))
+        .unwrap();
+    p.apply("cathedral.brightness", Value::Float(1.2)).unwrap();
+    assert_eq!(p.restart_keys, ["cathedral.fullscreen"]);
+    frames(&mut p, 2);
+    p.cathedral_start();
+    assert!(p.cathedral_status.running && !p.status.running);
+    assert!(path.exists(), "saved before starting");
+    frames(&mut p, 2);
+    p.apply("cathedral.fullscreen", Value::Boolean(false))
+        .unwrap();
+    frames(&mut p, 2);
+    p.cathedral_restart();
+    assert!(p.restart_keys.is_empty());
+    p.host_start();
+    assert!(!p.cathedral_status.running && p.status.running);
+    let c = Store::open(&path).unwrap().config();
+    assert_eq!(c.cathedral.brightness, 1.2);
 }

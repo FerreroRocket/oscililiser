@@ -1,5 +1,6 @@
 //! Panel state and the top-level frame: title bar, tabs, the restart bar, the status bar and the
-//! confirm dialogs (reset all; switching a flash limit off). The tab pages live in `simple.rs`, `show.rs`, `advanced.rs` and `about.rs`.
+//! confirm dialogs (reset all; switching a flash limit off). The tab pages live in `simple.rs`, `show.rs`, `cathedral.rs`, `dmx.rs`,
+//! `advanced.rs` and `about.rs`.
 
 use crate::backend::{Settings, SettingsExt};
 use crate::theme::{self, *};
@@ -18,7 +19,11 @@ pub enum Tab {
     Simple,
     /// Phase 14E: the light show.
     Show,
+    /// Phase 16: the walk-in church.
+    Cathedral,
     Colours,
+    /// Real stage lights.
+    Dmx,
     Advanced,
     About,
 }
@@ -55,6 +60,9 @@ pub struct Panel {
     pub confirm_opt_out: Option<String>,
     pub(crate) devices: (Vec<String>, Vec<String>),
     pub(crate) status: HostStatus,
+    /// Phase 16: the Cathedral's status, and its tab's state.
+    pub(crate) cathedral_status: HostStatus,
+    pub cathedral: crate::cathedral::CathedralUi,
     pub window: WindowRequests,
     /// Phase 13: the Colours tab's editor state.
     pub colors: crate::colours::ColorsState,
@@ -62,13 +70,18 @@ pub struct Panel {
     pub(crate) stage_tier: Option<String>,
     /// Advanced tab: a sub-group heading to scroll to (`model::DESK_GROUPS` index).
     pub(crate) group_jump: Option<usize>,
+    /// DMX tab: the light being edited.
+    pub dmx_light: usize,
+    pub(crate) serial_ports: Vec<String>,
 }
 
 impl Panel {
     pub fn new(settings: Box<dyn Settings>, mut host: Box<dyn Host>) -> Panel {
         let devices = host.devices();
         let status = host.status();
-        Panel {
+        let serial_ports = host.serial_ports();
+        let cathedral_status = host.cathedral_status();
+        let mut panel = Panel {
             settings,
             host,
             tab: Tab::Simple,
@@ -85,10 +98,24 @@ impl Panel {
             confirm_opt_out: None,
             devices,
             status,
+            cathedral_status,
+            cathedral: Default::default(),
             window: WindowRequests::default(),
             colors: Default::default(),
             stage_tier: None,
             group_jump: None,
+            dmx_light: 0,
+            serial_ports,
+        };
+        // A light test left on by a panel that was closed.
+        panel.end_light_test();
+        panel
+    }
+
+    /// Switch the DMX light test off, if it is on.
+    pub(crate) fn end_light_test(&mut self) {
+        if self.settings.i64_at(crate::dmx::TEST) != 0 {
+            self.reset_key(crate::dmx::TEST);
         }
     }
 
@@ -241,12 +268,12 @@ impl Panel {
         self.host.start();
         self.restart_keys.clear();
         self.stage_tier = None;
-        self.status = self.host.status();
+        self.poll_host();
     }
 
     pub(crate) fn host_stop(&mut self) {
         self.host.stop();
-        self.status = self.host.status();
+        self.poll_host();
     }
 
     pub(crate) fn host_restart(&mut self) {
@@ -254,11 +281,50 @@ impl Panel {
         self.host.restart();
         self.restart_keys.clear();
         self.stage_tier = None;
+        self.poll_host();
+    }
+
+    /// Start the Cathedral (the host stops the visualiser).
+    pub(crate) fn cathedral_start(&mut self) {
+        self.flush(true);
+        self.host.start_cathedral();
+        self.restart_keys.clear();
+        self.poll_host();
+    }
+
+    pub(crate) fn cathedral_stop(&mut self) {
+        self.host.stop_cathedral();
+        self.poll_host();
+    }
+
+    pub(crate) fn cathedral_restart(&mut self) {
+        self.flush(true);
+        self.host.restart_cathedral();
+        self.restart_keys.clear();
+        self.poll_host();
+    }
+
+    fn poll_host(&mut self) {
         self.status = self.host.status();
+        self.cathedral_status = self.host.cathedral_status();
+    }
+
+    /// The changed keys that need whichever app is running to restart.
+    fn pending_restart(&self) -> Vec<&str> {
+        let cathedral = self.cathedral_status.running;
+        if !cathedral && !self.status.running {
+            return Vec::new();
+        }
+        self.restart_keys
+            .iter()
+            .map(String::as_str)
+            .filter(|k| restarts(k, cathedral))
+            .collect()
     }
 
     pub(crate) fn refresh_devices(&mut self) {
         self.devices = self.host.devices();
+        self.serial_ports = self.host.serial_ports();
     }
 
     /// Remember the stage tier when the status line reports it (it's only the latest log line, so it
@@ -273,7 +339,7 @@ impl Panel {
 
     /// Draw one frame into the root ui.
     pub fn ui(&mut self, ui: &mut Ui) {
-        self.status = self.host.status();
+        self.poll_host();
         self.track_stage_tier();
         self.flush(false);
         let full = ui.max_rect();
@@ -296,11 +362,21 @@ impl Panel {
             pos2(inner.left() + 6.0, title.bottom() + 6.0),
             pos2(inner.right() - 6.0, title.bottom() + 28.0),
         );
-        let labels = ["Simple", "Show", "Colours", "Advanced", "About"];
-        const TABS: [Tab; 5] = [
+        let labels = [
+            "Simple",
+            "Show",
+            "Cathedral",
+            "Colours",
+            "DMX",
+            "Advanced",
+            "About",
+        ];
+        const TABS: [Tab; 7] = [
             Tab::Simple,
             Tab::Show,
+            Tab::Cathedral,
             Tab::Colours,
+            Tab::Dmx,
             Tab::Advanced,
             Tab::About,
         ];
@@ -310,12 +386,15 @@ impl Panel {
             pos2(tabs_rect.left(), tabs_rect.bottom()),
             pos2(tabs_rect.right(), status_rect.top() - 4.0),
         );
-        let restart_visible = !self.restart_keys.is_empty() && self.status.running;
+        let restart_visible = !self.pending_restart().is_empty();
         if restart_visible {
             page.max.y -= 30.0;
         }
         bevel_raised(&p, page);
         if let Some(i) = tab_strip(ui, tabs_rect, &labels, sel) {
+            if TABS[i] != Tab::Dmx {
+                self.end_light_test();
+            }
             self.tab = TABS[i];
         }
         // Fix the selected tab's join with the page (no white line under it).
@@ -329,7 +408,9 @@ impl Panel {
         match self.tab {
             Tab::Simple => crate::simple::ui(self, &mut child),
             Tab::Show => crate::show::ui(self, &mut child),
+            Tab::Cathedral => crate::cathedral::ui(self, &mut child),
             Tab::Colours => crate::colours::ui(self, &mut child),
+            Tab::Dmx => crate::dmx::ui(self, &mut child),
             Tab::Advanced => crate::advanced::ui(self, &mut child),
             Tab::About => crate::about::ui(self, &mut child),
         }
@@ -340,16 +421,24 @@ impl Panel {
             );
             self.restart_bar(ui, bar);
         }
-        let run = if self.status.running {
+        // The bar follows whichever app is running.
+        let status = if self.cathedral_status.running {
+            &self.cathedral_status
+        } else {
+            &self.status
+        };
+        let running = status.running;
+        let run = if running {
             "     Running"
         } else {
             "     Stopped"
         };
-        let mode = if self.status.mode.is_empty() {
+        let mode = if status.mode.is_empty() {
             "—".to_string()
         } else {
-            self.status.mode.clone()
+            status.mode.clone()
         };
+        let message = status.message.clone();
         let saved = match (&self.save_error, self.dirty_since, self.last_saved) {
             (Some(e), _, _) => format!("Save failed: {e}"),
             (None, Some(_), _) => "Saving…".into(),
@@ -366,7 +455,7 @@ impl Panel {
         let mut panes = vec![
             (run.to_string(), 90.0, None),
             (mode, 110.0, None),
-            (self.status.message.clone(), 0.0, None),
+            (message, 0.0, None),
         ];
         if limits_off {
             panes.push((
@@ -378,12 +467,12 @@ impl Panel {
         panes.push((format!("{overrides} changed · {saved}"), 150.0, None));
         status_bar(ui, status_rect, &panes);
         let led = pos2(status_rect.left() + 13.0, status_rect.center().y + 0.5);
-        let (fill, ring) = if self.status.running {
+        let (fill, ring) = if running {
             (GREEN, DIM)
         } else {
             (egui::Color32::from_rgb(0x30, 0x30, 0x30), SHADOW)
         };
-        if self.status.running {
+        if running {
             p.circle_filled(
                 led,
                 6.0,
@@ -416,12 +505,14 @@ impl Panel {
             chrome(11.0),
             egui::Color32::BLACK,
         );
-        let keys = self.restart_keys.join(", ");
+        let keys = self.pending_restart().join(", ");
+        let cathedral = self.cathedral_status.running;
+        let what = if cathedral { "Cathedral" } else { "visualiser" };
         p.with_clip_rect(bar.shrink(2.0).with_max_x(bar.right() - 140.0))
             .text(
                 pos2(bar.left() + 30.0, bar.center().y),
                 egui::Align2::LEFT_CENTER,
-                format!("Restart visualiser to apply: {keys}"),
+                format!("Restart {what} to apply: {keys}"),
                 chrome(13.0),
                 egui::Color32::BLACK,
             );
@@ -431,7 +522,11 @@ impl Panel {
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(br));
         if win_button(&mut child, "Restart now", br.size(), true).clicked() {
-            self.host_restart();
+            if cathedral {
+                self.cathedral_restart();
+            } else {
+                self.host_restart();
+            }
         }
     }
 
@@ -487,6 +582,24 @@ impl Panel {
             None => {}
         }
     }
+}
+
+/// Whether changing restart-key `key` needs the Cathedral (`cathedral`) or the visualiser restarted.
+/// Audio and analysis keys restart either; the display and render keys are mostly the visualiser's.
+fn restarts(key: &str, cathedral: bool) -> bool {
+    if !cathedral {
+        return !key.starts_with("cathedral.");
+    }
+    key.starts_with("cathedral.")
+        || key.starts_with("audio.")
+        || key.starts_with("analysis.")
+        || matches!(
+            key,
+            "display.monitor"
+                | "display.present_mode"
+                | "display.frame_latency"
+                | "display.max_fps"
+        )
 }
 
 /// Red for warnings on the grey Win98 chrome (readable, unlike the CRT amber).

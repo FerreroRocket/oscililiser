@@ -10,6 +10,7 @@ use crate::wav;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use osc_analysis::Analyzer;
+use osc_core::stereo::Stereo;
 use osc_core::{Config, Event, MusicState, SceneParams, Waveform};
 use osc_director::Director;
 use osc_render::Offscreen;
@@ -81,9 +82,23 @@ pub struct RenderArgs {
     /// on a software renderer).
     #[arg(long, value_parser = parse_quality)]
     quality: Option<osc_core::config::ShowQuality>,
+    /// Stereoscopic 3D: off | cross_eye | parallel | side_by_side | top_bottom (default: `render.stereo`).
+    #[arg(long, value_parser = parse_stereo)]
+    stereo: Option<osc_core::config::StereoMode>,
+    /// Its strength, 0.05..5 (default: `render.stereo_strength`).
+    #[arg(long)]
+    stereo_strength: Option<f32>,
 }
 
-fn parse_enum<T: serde::de::DeserializeOwned>(
+pub(crate) fn parse_stereo(s: &str) -> Result<osc_core::config::StereoMode, String> {
+    parse_enum(
+        s,
+        "stereo",
+        "off | cross_eye | parallel | side_by_side | top_bottom",
+    )
+}
+
+pub(crate) fn parse_enum<T: serde::de::DeserializeOwned>(
     s: &str,
     what: &str,
     names: &str,
@@ -105,8 +120,12 @@ fn parse_layout(s: &str) -> Result<osc_core::config::RigLayout, String> {
     parse_enum(s, "layout", "minimal | club | arena")
 }
 
-fn parse_quality(s: &str) -> Result<osc_core::config::ShowQuality, String> {
+pub(crate) fn parse_quality(s: &str) -> Result<osc_core::config::ShowQuality, String> {
     parse_enum(s, "quality", "auto | low | medium | high")
+}
+
+pub(crate) fn parse_look(s: &str) -> Result<osc_core::config::CathedralLook, String> {
+    parse_enum(s, "look", "new | classic")
 }
 
 /// Load `--preset` into `config.color` and make it active (see [`RenderArgs::preset`]).
@@ -295,7 +314,7 @@ fn parse_range(s: &str) -> Result<(f64, f64)> {
     Ok((a, b))
 }
 
-fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
+pub(crate) fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
@@ -311,7 +330,7 @@ fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn ffmpeg_available() -> bool {
+pub(crate) fn ffmpeg_available() -> bool {
     Command::new("ffmpeg")
         .arg("-version")
         .stdout(Stdio::null())
@@ -396,7 +415,18 @@ pub fn render(args: RenderArgs, mut config: Config) -> Result<()> {
     }
     let mut director = Director::new(&config);
     // The rig is laid out for the output's shape; edge mode tones the show down (show.edge_intensity).
-    director.set_view(args.width as f32 / args.height.max(1) as f32, args.edge);
+    let stereo = Stereo {
+        mode: match args.stereo {
+            _ if args.edge => osc_core::config::StereoMode::Off,
+            Some(m) => m,
+            None => config.render.stereo,
+        },
+        strength: args
+            .stereo_strength
+            .unwrap_or(config.render.stereo_strength),
+        screen: config.render.stereo_screen,
+    };
+    director.set_view(stereo.view([args.width, args.height.max(1)]), args.edge);
     let mut driver = Driver {
         director,
         script,
@@ -405,6 +435,7 @@ pub fn render(args: RenderArgs, mut config: Config) -> Result<()> {
     let mut off = Offscreen::new(args.width, args.height, &config.render)
         .map_err(|e| anyhow!("can't start the renderer: {e}"))?;
     off.set_edge_overlay(args.edge);
+    off.renderer.set_stereo(stereo);
     off.set_stage_quality(config.show.quality);
     let dt = 1.0 / args.fps;
     let frame_at = |n: i64| start + n as f64 * dt;

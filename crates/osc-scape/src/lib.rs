@@ -639,6 +639,7 @@ impl Scape {
         // Harmony: which singers are in a simple interval.
         let harmony = unit01(f.harmony);
         let mut n = 0;
+        #[allow(clippy::needless_range_loop)] // pairs by index
         for a in 0..SINGERS.len() {
             for b in a + 1..SINGERS.len() {
                 let (oa, ob) = (&self.orbs[SINGERS[a]], &self.orbs[SINGERS[b]]);

@@ -201,7 +201,9 @@ pub fn key_group(section: &str, key: &str) -> Option<(usize, &'static str)> {
         "jitter",
     ]) {
         2
-    } else if has(&["look_", "memory", "hold", "bpm", "bars", "chase", "beats"]) {
+    } else if has(&[
+        "look_", "memory", "hold", "bpm", "bars", "chase", "beats", "sheet",
+    ]) {
         4
     } else {
         7

@@ -54,7 +54,7 @@ impl WinApp {
             el.create_window(
                 Window::default_attributes()
                     .with_title("oscililiser — Control Panel")
-                    .with_inner_size(LogicalSize::new(900.0, 640.0))
+                    .with_inner_size(LogicalSize::new(900.0, 700.0))
                     .with_min_inner_size(LogicalSize::new(820.0, 600.0)),
             )?,
         );
@@ -136,6 +136,7 @@ impl WinApp {
 
         let req = std::mem::take(&mut self.panel.window);
         if req.close {
+            self.panel.end_light_test();
             self.panel.flush(true);
             el.exit();
         }
@@ -181,6 +182,7 @@ impl ApplicationHandler for WinApp {
         let resp = g.state.on_window_event(&g.window, &event);
         match event {
             WindowEvent::CloseRequested => {
+                self.panel.end_light_test();
                 self.panel.flush(true);
                 el.exit();
                 return;

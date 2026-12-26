@@ -190,6 +190,7 @@ impl Masks {
     fn spectra(&mut self, spec: &[Vec<Complex<f32>>; 2]) {
         let a = coeff(self.frame_s, 0.05);
         let (rise, fall) = (coeff(self.frame_s, 0.5), coeff(self.frame_s, 0.04));
+        #[allow(clippy::needless_range_loop)]
         for k in 0..self.bins {
             let (l, r) = (spec[0][k], spec[1][k]);
             let (pl, pr) = (l.norm_sqr(), r.norm_sqr());

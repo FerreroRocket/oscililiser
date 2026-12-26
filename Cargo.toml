@@ -8,6 +8,9 @@ members = [
     "crates/osc-render",
     "crates/osc-show",
     "crates/osc-scape",
+    "crates/osc-cathedral",
+    "crates/osc-cathedral-render",
+    "crates/osc-dlss",
     "crates/osc-settings",
     "crates/osc-panel",
     "crates/osc-app",
@@ -15,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.85"
 license = "GPL-3.0-only"
@@ -34,6 +37,9 @@ osc-director = { path = "crates/osc-director" }
 osc-render = { path = "crates/osc-render" }
 osc-show = { path = "crates/osc-show" }
 osc-scape = { path = "crates/osc-scape" }
+osc-cathedral = { path = "crates/osc-cathedral" }
+osc-cathedral-render = { path = "crates/osc-cathedral-render" }
+osc-dlss = { path = "crates/osc-dlss" }
 
 # audio
 cpal = "0.18.2"
@@ -51,6 +57,7 @@ winit = "0.30.13"
 windows = "0.101.0"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 pollster = "1.0.3"
+zune-jpeg = { version = "0.4.21", default-features = false, features = ["x86", "neon"] }
 # ui
 egui = "0.38.1"
 egui-wgpu = "0.38.1"

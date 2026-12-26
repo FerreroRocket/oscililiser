@@ -154,6 +154,7 @@ fn is_restart(path: &str) -> bool {
                 | "display.present_mode"
                 | "display.frame_latency"
                 | "display.edge.edges"
+                | "cathedral.fullscreen"
         )
 }
 
@@ -353,6 +354,8 @@ impl Settings for MockStore {
 #[derive(Debug, Clone)]
 pub struct MockHost {
     pub running: bool,
+    /// The Cathedral is running.
+    pub cathedral: bool,
     pub starts: usize,
     pub mode: String,
     /// The status line while running (empty = a capturing message).
@@ -363,6 +366,7 @@ impl Default for MockHost {
     fn default() -> Self {
         MockHost {
             running: true,
+            cathedral: false,
             starts: 0,
             mode: "windowed".into(),
             message: String::new(),
@@ -372,8 +376,31 @@ impl Default for MockHost {
 
 impl Host for MockHost {
     fn start(&mut self) {
+        self.cathedral = false;
         self.running = true;
         self.starts += 1;
+    }
+    fn start_cathedral(&mut self) {
+        self.running = false;
+        self.cathedral = true;
+    }
+    fn stop_cathedral(&mut self) {
+        self.cathedral = false;
+    }
+    fn cathedral_status(&mut self) -> HostStatus {
+        HostStatus {
+            running: self.cathedral,
+            mode: if self.cathedral {
+                "cathedral".into()
+            } else {
+                String::new()
+            },
+            message: if self.cathedral {
+                "church built: 5214 stones, 2.31 M triangles".into()
+            } else {
+                String::new()
+            },
+        }
     }
     fn stop(&mut self) {
         self.running = false;
@@ -394,6 +421,9 @@ impl Host for MockHost {
                 "stopped".into()
             },
         }
+    }
+    fn serial_ports(&mut self) -> Vec<String> {
+        vec!["COM3".into(), "COM5".into()]
     }
     fn devices(&mut self) -> (Vec<String>, Vec<String>) {
         (

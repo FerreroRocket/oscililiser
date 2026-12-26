@@ -18,16 +18,20 @@
 //! This crate depends only on `serde`. Parse config with `toml` in the consuming crate
 //! (`toml::from_str::<Config>(osc_core::config::DEFAULT_TOML)`).
 
+pub mod cathedral;
 pub mod color;
 pub mod config;
+pub mod dmx;
 pub mod event;
 pub mod music;
 pub mod rig;
 pub mod scape;
 pub mod scene;
+pub mod stereo;
 pub mod voice;
 pub mod waveform;
 
+pub use cathedral::CathedralState;
 pub use color::{Color, ColorConfig, ColorPreset, ElementSlot};
 pub use config::Config;
 pub use event::{Contour, Event, EventKind};

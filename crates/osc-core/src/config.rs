@@ -44,6 +44,215 @@ pub struct Config {
     /// A Twinkly Christmas tree that plays along (osc-app).
     #[serde(default)]
     pub tree: TreeConfig,
+    /// Real stage lights that follow the virtual ones (osc-app). See [`crate::dmx`].
+    #[serde(default)]
+    pub dmx: crate::dmx::DmxConfig,
+    /// Phase 16: the Cathedral, its own app started from the panel (osc-app `--cathedral`).
+    #[serde(default)]
+    pub cathedral: CathedralConfig,
+}
+
+// ------------------------------------------------------------------------------------------ cathedral
+
+/// The Cathedral's colour themes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CathedralTheme {
+    /// Changes with the music's sections.
+    #[default]
+    Auto,
+    /// Teal and deep blue.
+    Glacier,
+    /// Molten gold and red.
+    Ember,
+    /// Every colour of stained glass.
+    Prism,
+    /// Magenta and cyan.
+    Neon,
+    /// Teal aurora over warm gold.
+    Aurora,
+    /// Acid green and violet.
+    Acid,
+}
+
+/// How the Cathedral is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CathedralLook {
+    /// Bounced light, soft shadows, scanned materials.
+    #[default]
+    New,
+    /// As in release 0.5.0.
+    Classic,
+}
+
+/// The Cathedral in 3D: a picture for each eye.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StereoMode {
+    /// One picture.
+    #[default]
+    Off,
+    /// Side by side, not squeezed, swapped: look at it cross-eyed.
+    CrossEye,
+    /// Side by side, not squeezed: let the eyes drift apart (or use a viewer).
+    Parallel,
+    /// Side by side, each squeezed to half its width, for 3D projectors and televisions.
+    SideBySide,
+    /// One over the other, each squeezed to half its height, for the same.
+    TopBottom,
+}
+
+impl StereoMode {
+    /// The next one, round and round.
+    pub fn next(self) -> StereoMode {
+        use StereoMode::*;
+        match self {
+            Off => CrossEye,
+            CrossEye => Parallel,
+            Parallel => SideBySide,
+            SideBySide => TopBottom,
+            TopBottom => Off,
+        }
+    }
+}
+
+/// Is the controller an RC radio?
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RadioMode {
+    /// Go by what it calls itself.
+    #[default]
+    Auto,
+    Yes,
+    No,
+}
+
+/// `[cathedral]`: Phase 16, the Cathedral.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CathedralConfig {
+    /// New or classic picture.
+    pub look: CathedralLook,
+    /// Colour theme.
+    pub theme: CathedralTheme,
+    /// Overall brightness. 0.2..1.5.
+    pub brightness: f32,
+    /// How hard alcoves and veins pulse with the music. 0..1.5.
+    pub pulse: f32,
+    /// How readily the building breaks apart (0 = it always stands). 0..1.5.
+    pub destruction: f32,
+    /// How often it turns into its neon skeleton (0 = never). 0..1.5.
+    pub skeleton: f32,
+    /// How much of the show is quiet, whole architecture. 0..1.5.
+    pub majesty: f32,
+    /// The worlds outside, in the order they come round. Empty = only the night sky.
+    pub worlds: Vec<crate::cathedral::World>,
+    /// Reactive environments: the landscape outside changes shape and colour and dances.
+    pub reactive_world: bool,
+    /// With it: how high the mountains, hills and waves rise (0 = the land lies still). 0..2.
+    pub land_waves: f32,
+    /// With it: how far the Undercity's buildings pump, lean and shift (0 = they stand still). 0..2.
+    pub building_wobble: f32,
+    /// Colour per alcove lamp as "#rrggbb"; "" or missing = the theme's.
+    pub alcove_colors: Vec<String>,
+    /// Render quality.
+    pub quality: ShowQuality,
+    /// Lower the resolution by itself to hold this frame rate. 0 = never: always the window's own.
+    /// With `dlss` on it picks how small the picture is drawn; 0 = two thirds of the size.
+    pub target_fps: f32,
+    /// NVIDIA DLSS: draw fewer pixels and rebuild the full size (needs an RTX card).
+    pub dlss: bool,
+    /// Start fullscreen.
+    pub fullscreen: bool,
+    /// Stereoscopic 3D.
+    pub stereo: StereoMode,
+    /// How deep the 3D is: 1 = comfortable, 5 = far too much. 0.05..5.
+    pub stereo_strength: f32,
+    /// What is this far away appears at the screen, nearer things in front of it. m, 1..30.
+    pub stereo_screen_m: f32,
+    /// Vertical field of view. Degrees, 50..100.
+    pub fov_deg: f32,
+    /// Mouse look speed. 0.1..5.
+    pub mouse_sensitivity: f32,
+    /// How fast a controller's right stick looks around. 0.1..5.
+    pub controller_sensitivity: f32,
+    /// Controller: pushing the right stick up looks down.
+    pub controller_invert_y: bool,
+    /// A controller flies an FPV drone; off: like walking in the air.
+    pub controller_fpv: bool,
+    /// The drone's camera looks up by this much from its nose. Degrees, 0..60.
+    pub drone_camera_tilt_deg: f32,
+    /// The drone's full thrust. Grams, as motors are sold; 50..5000. Past 12 times its mass it counts no more.
+    pub drone_thrust_g: f32,
+    /// Its mass with the battery, from a tiny whoop to a 5". Grams, 25..700.
+    pub drone_mass_g: f32,
+    /// The drone's rates, as in Betaflight. 0.01..2.55.
+    pub drone_rc_rate: f32,
+    /// 0..0.99.
+    pub drone_super_rate: f32,
+    /// 0..1.
+    pub drone_expo: f32,
+    /// Is the controller an RC radio?
+    pub radio: RadioMode,
+    /// What a radio's first four channels are: A roll, E pitch, T throttle, R yaw; a small letter
+    /// reverses one.
+    pub radio_channels: String,
+    /// Walking speed. m/s, 1..12.
+    pub walk_speed: f32,
+    /// Camera shake on heavy hits (0 = none). 0..1.5.
+    pub shake: f32,
+    /// After this long without touching the controls the camera tours by itself. Seconds; 0 = never.
+    pub tour_after_s: f32,
+}
+
+impl Default for CathedralConfig {
+    fn default() -> Self {
+        use crate::cathedral::World;
+        CathedralConfig {
+            look: CathedralLook::New,
+            theme: CathedralTheme::Auto,
+            brightness: 1.0,
+            pulse: 1.0,
+            destruction: 1.0,
+            skeleton: 1.0,
+            majesty: 1.0,
+            worlds: vec![
+                World::Nebula,
+                World::Koi,
+                World::Aurora,
+                World::Undercity,
+                World::Armada,
+            ],
+            reactive_world: false,
+            land_waves: 1.0,
+            building_wobble: 1.0,
+            alcove_colors: Vec::new(),
+            quality: ShowQuality::Auto,
+            target_fps: 0.0,
+            dlss: false,
+            fullscreen: false,
+            stereo: StereoMode::Off,
+            stereo_strength: 1.0,
+            stereo_screen_m: 4.0,
+            fov_deg: 72.0,
+            mouse_sensitivity: 1.0,
+            controller_sensitivity: 1.0,
+            controller_invert_y: false,
+            controller_fpv: true,
+            drone_camera_tilt_deg: 20.0,
+            drone_thrust_g: 2300.0,
+            drone_mass_g: 650.0,
+            drone_rc_rate: 1.2,
+            drone_super_rate: 0.75,
+            drone_expo: 0.3,
+            radio: RadioMode::Auto,
+            radio_channels: "AETR".into(),
+            walk_speed: 4.0,
+            shake: 0.6,
+            tour_after_s: 45.0,
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------ tree
@@ -1196,6 +1405,12 @@ pub struct RenderConfig {
     pub bloom_levels: u32,
     /// Base post strengths (`[render.post]`), same meaning as `SceneParams::post`.
     pub post: crate::scene::Post,
+    /// Stereoscopic 3D: a picture for each eye. Not in edge mode.
+    pub stereo: StereoMode,
+    /// How deep the 3D is: 1 = comfortable. 0.05..5.
+    pub stereo_strength: f32,
+    /// 3D: what appears at the screen, as a share of the way from the eyes to the scope. 0.3..1.5.
+    pub stereo_screen: f32,
     /// Hot-reload `.wgsl` files (debug builds only).
     pub hot_reload_shaders: bool,
     /// Phase 14 stage light look (`[render.stage]`).
@@ -1647,6 +1862,12 @@ pub struct DeskConfig {
     pub ripple_beats: f32,
     /// Phase 14F: a laser stays lit this many beats after its move lands, then decays to black.
     pub hold_beats: f32,
+    /// Phase 16: beats between laser moves at least, when the lasers lead. 1..16.
+    pub laser_beats: u32,
+    /// Phase 16: …and when they support the heads. 1..16.
+    pub laser_support_beats: u32,
+    /// Phase 16: the share of the time between moves a laser sheet (liquid sky, bass wave) is lit. 0..1.
+    pub laser_sheet_share: f32,
     /// Phase 14F: the tunnel's cone opens by this much at full bass. Radians.
     pub tunnel_spread: f32,
     /// Laser pattern (galvo) smoothing natural frequency. Hz.
@@ -1784,7 +2005,10 @@ impl Default for DeskConfig {
             move_beats: 0.5,
             galvo_move_beats: 0.125,
             ripple_beats: 0.0625,
-            hold_beats: 0.25,
+            hold_beats: 0.35,
+            laser_beats: 2,
+            laser_support_beats: 4,
+            laser_sheet_share: 0.5,
             tunnel_spread: 0.4,
             galvo_hz: 7.0,
             dimmer_attack_ms: 6.0,
@@ -1891,6 +2115,67 @@ impl Config {
         if a.bass_fft_every == 0 {
             errs.push("analysis.bass_fft_every must be ≥ 1".into());
         }
+        let k = &self.cathedral;
+        for (name, x, lo, hi) in [
+            ("brightness", k.brightness, 0.2, 1.5),
+            ("pulse", k.pulse, 0.0, 1.5),
+            ("destruction", k.destruction, 0.0, 1.5),
+            ("skeleton", k.skeleton, 0.0, 1.5),
+            ("majesty", k.majesty, 0.0, 1.5),
+            ("land_waves", k.land_waves, 0.0, 2.0),
+            ("building_wobble", k.building_wobble, 0.0, 2.0),
+            ("target_fps", k.target_fps, 0.0, 360.0),
+            ("stereo_strength", k.stereo_strength, 0.05, 5.0),
+            ("stereo_screen_m", k.stereo_screen_m, 1.0, 30.0),
+            ("fov_deg", k.fov_deg, 50.0, 100.0),
+            ("mouse_sensitivity", k.mouse_sensitivity, 0.1, 5.0),
+            ("controller_sensitivity", k.controller_sensitivity, 0.1, 5.0),
+            ("drone_camera_tilt_deg", k.drone_camera_tilt_deg, 0.0, 60.0),
+            ("drone_thrust_g", k.drone_thrust_g, 50.0, 5000.0),
+            ("drone_mass_g", k.drone_mass_g, 25.0, 700.0),
+            ("drone_rc_rate", k.drone_rc_rate, 0.01, 2.55),
+            ("drone_super_rate", k.drone_super_rate, 0.0, 0.99),
+            ("drone_expo", k.drone_expo, 0.0, 1.0),
+            ("walk_speed", k.walk_speed, 1.0, 12.0),
+            ("shake", k.shake, 0.0, 1.5),
+            ("tour_after_s", k.tour_after_s, 0.0, 3600.0),
+        ] {
+            if !(lo..=hi).contains(&x) {
+                errs.push(format!("cathedral.{name} must be in {lo}..={hi}"));
+            }
+        }
+        let r = &self.render;
+        for (name, x, lo, hi) in [
+            ("stereo_strength", r.stereo_strength, 0.05, 5.0),
+            ("stereo_screen", r.stereo_screen, 0.3, 1.5),
+        ] {
+            if !(lo..=hi).contains(&x) {
+                errs.push(format!("render.{name} must be in {lo}..={hi}"));
+            }
+        }
+        let mut order: Vec<char> = k.radio_channels.to_ascii_uppercase().chars().collect();
+        order.sort_unstable();
+        if order != ['A', 'E', 'R', 'T'] {
+            errs.push(format!(
+                "cathedral.radio_channels must be the letters A, E, T and R in some order, is {:?}",
+                k.radio_channels
+            ));
+        }
+        if k.alcove_colors.len() > crate::cathedral::NUM_ALCOVES {
+            errs.push(format!(
+                "cathedral.alcove_colors has {} entries, at most {}",
+                k.alcove_colors.len(),
+                crate::cathedral::NUM_ALCOVES
+            ));
+        }
+        for (i, c) in k.alcove_colors.iter().enumerate() {
+            let hex = c.strip_prefix('#').unwrap_or("");
+            if !c.is_empty() && !(hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit())) {
+                errs.push(format!(
+                    "cathedral.alcove_colors[{i}] must be \"#rrggbb\" or \"\", is {c:?}"
+                ));
+            }
+        }
         let v = &a.voices;
         for (name, x, lo, hi) in [
             ("median_time_frames", v.median_time_frames as f32, 3.0, 31.0),
@@ -1933,6 +2218,7 @@ impl Config {
                 errs.push(format!("tree.{name} must be in {lo}..{hi}, is {v}"));
             }
         }
+        self.dmx.check(&mut errs);
         let n = &a.normalisation;
         if !(0.0..1.0).contains(&n.low_percentile)
             || !(n.low_percentile < n.high_percentile && n.high_percentile <= 1.0)
@@ -2285,6 +2571,14 @@ impl Config {
             ("galvo_move_beats", d.galvo_move_beats, 0.01, 4.0),
             ("ripple_beats", d.ripple_beats, 0.0, 1.0),
             ("hold_beats", d.hold_beats, 0.0, 8.0),
+            ("laser_beats", d.laser_beats as f32, 1.0, 16.0),
+            (
+                "laser_support_beats",
+                d.laser_support_beats as f32,
+                1.0,
+                16.0,
+            ),
+            ("laser_sheet_share", d.laser_sheet_share, 0.0, 1.0),
             ("tunnel_spread", d.tunnel_spread, 0.0, 1.5),
             (
                 "min_rays",

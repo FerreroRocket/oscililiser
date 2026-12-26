@@ -501,7 +501,10 @@ move_beats = 0.5               # a head's move takes this many beats (whole 8ths
 galvo_move_beats = 0.125       # a laser beam's move (converge, split, cross, scan) takes this many beats
 galvo_hz = 7.0                 # laser tunnel opening smoothing, Hz
 ripple_beats = 0.0625          # ripple moves: each head / beam starts this many beats after its neighbour
-hold_beats = 0.25              # a laser stays lit this many beats after its move lands, then decays to black
+hold_beats = 0.35              # a laser stays lit this many beats after its move lands, then decays to black
+laser_beats = 2                # when the lasers lead, they move (and light up) at most every this many beats, 1..16; lower = busier
+laser_support_beats = 4        # …and when they back up the spotlights, at most every this many beats, 1..16
+laser_sheet_share = 0.5        # liquid-sky and bass-wave sheets stay lit for this share of the time between moves, 0..1
 dimmer_attack_ms = 6.0         # sustained holds (single beam, wash accent, laser moves) fade in this fast, ms
 dimmer_release_ms = 160.0      # …and out this fast, ms
 wash_release_ms = 650.0        # a wash's bump (crash, drop hit) decays over this, ms
@@ -598,6 +601,9 @@ phosphor_tau_slow_min = 0.12   # s, when flow = 0 (crisp)
 phosphor_tau_slow_max = 1.2    # s, when flow = 1 (long trails)
 phosphor_slow_mix = 0.35
 bloom_levels = 7
+stereo = "off"                 # stereoscopic 3D of the visualiser: off | cross_eye | parallel (both for the bare eyes, not squeezed) | side_by_side | top_bottom (both squeezed, for 3D projectors and televisions). X while running; not in edge mode
+stereo_strength = 1.0          # how deep the 3D is, 0.05..5 (1 = comfortable, 5 = far too much)
+stereo_screen = 0.75           # 3D: what appears at the screen, as a share of the way from the eyes to the scope, 0.3..1.5 (smaller = everything further back)
 hot_reload_shaders = true      # debug builds only
 
 [render.post]                  # base strengths; the Director modulates around these
@@ -656,6 +662,57 @@ bass = 0.7                     # bass swelling up from the base, 0..2
 beams = 1.0                    # spotlights and lasers crossing the tree, 0..2
 sparkle = 1.0                  # sparkles from the blinders, 0..2
 burst = 0.8                    # rings bursting out on the beat during drops, 0..2
+
+# ------------------------------------------------------------------------------------------- dmx
+[dmx]                          # real stage lights (DMX) that follow the virtual ones
+enabled = false                # send the show to the lights
+output = "usb"                 # usb = plain USB-to-DMX adapter | usb_pro = ENTTEC DMX USB Pro type | artnet | sacn (network)
+port = ""                      # the USB adapter's serial port, e.g. COM3; empty = find it automatically
+host = ""                      # network only: the node's IP address; empty = send to everyone
+universe = 0                   # network only: Art-Net counts from 0, sACN from 1 (0 is sent as 1 there)
+fps = 40.0                     # frames per second to send, 1..44; lower it if the lights stutter
+brightness = 1.0               # overall brightness, 0..1
+saturation = 0.8               # richer colours: how much white to take out, 0..1
+test = 0                       # hold light N at steady white and the rest dark, to find it; 0 = off
+fixtures = []                  # the lights; easiest to edit on the panel's DMX tab
+
+# --------------------------------------------------------------------------------------- cathedral
+[cathedral]                    # Phase 16: the Cathedral, a church you walk around in (its own app, started from the panel)
+look = "new"                   # new (bounced light, soft shadows, real materials) | classic (as in 0.5.0, faster)
+theme = "auto"                 # auto (changes with the music) | glacier | ember | prism | neon | aurora | acid
+brightness = 1.0               # overall brightness, 0.2..1.5
+pulse = 1.0                    # how hard alcoves and veins pulse with the music, 0..1.5
+destruction = 1.0              # how readily the building breaks apart, 0..1.5 (0 = it always stands)
+skeleton = 1.0                 # how often it turns into its neon skeleton, 0..1.5 (0 = never)
+majesty = 1.0                  # how much of the show is quiet, whole architecture, 0..1.5
+worlds = ["nebula", "koi", "aurora", "undercity", "armada"]  # worlds outside, in order; [] = only the night sky
+reactive_world = false           # the landscape outside changes shape and colour and dances with the music
+land_waves = 1.0               # reactive worlds: how high mountains, hills and waves rise, 0..2 (0 = the land lies still)
+building_wobble = 1.0          # reactive worlds: how far the Undercity's buildings pump, lean and shift, 0..2 (0 = they stand still)
+alcove_colors = []             # one "#rrggbb" per alcove lamp (36); "" = the theme's colour
+quality = "auto"               # auto | low | medium | high
+target_fps = 0.0               # 0 = always the full resolution of the window; else lower it (softer) to hold this frame rate. With dlss on: how small the picture is drawn (0 = two thirds of the size)
+dlss = false                   # NVIDIA DLSS: draw fewer pixels and rebuild the full size; needs an RTX card (U while running)
+fullscreen = false             # start fullscreen
+stereo = "off"                 # stereoscopic 3D: off | cross_eye | parallel (both for the bare eyes, not squeezed) | side_by_side | top_bottom (both squeezed, for 3D projectors and televisions). X while running
+stereo_strength = 1.0          # how deep the 3D is, 0.05..5 (1 = comfortable, 5 = far too much)
+stereo_screen_m = 4.0          # 3D: what is this far away appears at the screen, nearer things in front of it, m, 1..30
+fov_deg = 72.0                 # vertical field of view, degrees, 50..100
+mouse_sensitivity = 1.0        # mouse look speed, 0.1..5
+controller_sensitivity = 1.0   # how fast a controller's right stick looks around when walking, 0.1..5
+controller_invert_y = false    # controller: pushing the right stick up looks down
+controller_fpv = true          # flying with a controller: true = like an FPV drone, false = like walking in the air
+drone_camera_tilt_deg = 20.0   # the drone's camera looks up by this much, degrees, 0..60 (more = made for flying faster)
+drone_thrust_g = 2300.0        # the drone's full thrust, grams, 50..5000 (it lifts off when this is more than its mass; past 12 times the mass it counts no more)
+drone_mass_g = 650.0           # the drone's mass with its battery, grams, 25 (a tiny whoop) .. 700 (a 5") (more = heavier to lift, slower to stop and turn)
+drone_rc_rate = 1.2            # how fast the drone turns: Betaflight's RC Rate, 0.01..2.55 (1.2, 0.75 and 0.3 = 960 degrees/s at the end of the stick)
+drone_super_rate = 0.75        # Betaflight's S Rate, 0..0.99
+drone_expo = 0.3               # Betaflight's RC Expo, 0..1 (more = finer near the middle)
+radio = "auto"                 # is the controller an RC radio: auto (go by its name) | yes | no. A radio's throttle is off at the bottom, a game controller's in the middle
+radio_channels = "AETR"        # a radio's first four channels: A roll, E pitch, T throttle, R yaw; a small letter reverses one
+walk_speed = 4.0               # m/s, 1..12
+shake = 0.6                    # camera shake on heavy hits, 0..1.5 (0 = none)
+tour_after_s = 45.0            # the camera tours by itself after this long without input, s (0 = never)
 
 # --------------------------------------------------------------------------------------- hotkeys
 [hotkeys]

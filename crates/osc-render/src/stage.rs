@@ -12,6 +12,7 @@
 //! The GPU side (the scattering pass, composition, luminance read-back) is in `gpu.rs` and
 //! `shaders/stage.wgsl`.
 
+use crate::depth::Eye;
 use bytemuck::{Pod, Zeroable};
 use osc_core::config::{FlashConfig, ShowQuality, StageRenderConfig};
 use osc_core::rig::{
@@ -376,6 +377,19 @@ fn clip_ray(o: Vec3, d: Vec3) -> Option<(f32, bool)> {
     }
 }
 
+impl StageUniform {
+    /// The same stage from one eye beside the camera; see [`crate::vector::Projector::for_eye`].
+    pub fn for_eye(mut self, eye: Eye, glass: f32) -> StageUniform {
+        let tan = self.cam_pos[3] * self.cam_right[3];
+        let (aside, shear) = crate::vector::aside(eye, glass, tan);
+        for i in 0..3 {
+            self.cam_pos[i] += self.cam_right[i] * aside;
+            self.cam_fwd[i] -= self.cam_right[i] * shear;
+        }
+        self
+    }
+}
+
 impl StagePack {
     /// Pack `rig` for the GPU. `aspect` = output width / height, `time` the stream time, `frame` a frame
     /// counter (noise jitter), `edge` the edge overlay. `lasers` false skips the lasers (Hybrid style: they
@@ -705,6 +719,15 @@ pub struct StageLuminance {
 }
 
 impl StageLuminance {
+    /// The brighter of two, in each respect: the pictures of both eyes.
+    pub fn brighter(self, other: StageLuminance) -> StageLuminance {
+        StageLuminance {
+            mean: self.mean.max(other.mean),
+            bright_area: self.bright_area.max(other.bright_area),
+            ..self
+        }
+    }
+
     /// Reduce the GPU grid (rgba32f texels: r = mean luma, g = bright share per cell).
     pub fn from_grid(texels: &[[f32; 4]], master: f32) -> StageLuminance {
         if texels.is_empty() {

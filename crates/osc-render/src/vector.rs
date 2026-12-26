@@ -18,6 +18,7 @@
 //!
 //! Everything here is pure and deterministic, and it allocates nothing (it appends to the caller's buffer).
 
+use crate::depth::Eye;
 use crate::trace::Segment;
 use osc_core::rig::{
     self, Camera, FixtureKind, MAX_FIXTURES, MAX_LASER_RAYS, RECOMMENDED_FIXTURES, RigState,
@@ -176,6 +177,8 @@ pub struct Projector {
     fwd: Vec3,
     tan_half: f32,
     aspect: f32,
+    /// How far the picture is moved, per metre of depth (3D).
+    shear: f32,
     width: f32,
     height: f32,
 }
@@ -217,9 +220,19 @@ impl Projector {
             fwd,
             tan_half: (fov.to_radians() * 0.5).tan(),
             aspect: width / height,
+            shear: 0.0,
             width,
             height,
         }
+    }
+
+    /// The view of one eye beside the camera, in a picture `width` px wide. What is `eye.screen` of the way from
+    /// the camera to `glass` m appears at the same place in both eyes' pictures.
+    pub fn for_eye(mut self, eye: Eye, glass: f32) -> Projector {
+        let (aside, shear) = aside(eye, glass, self.tan_half * self.aspect);
+        self.eye = add(self.eye, mul(self.right, aside));
+        self.shear = shear;
+        self
     }
 
     /// The eye position.
@@ -230,7 +243,8 @@ impl Projector {
     /// View-space coordinates (right, up, depth) of a world point.
     pub fn view(&self, p: Vec3) -> Vec3 {
         let d = sub(p, self.eye);
-        [dot(d, self.right), dot(d, self.up), dot(d, self.fwd)]
+        let z = dot(d, self.fwd);
+        [dot(d, self.right) + self.shear * z, dot(d, self.up), z]
     }
 
     /// Normalised device coordinates (x right, y up, ±1 at the frame edges), or `None` behind the camera.
@@ -381,6 +395,21 @@ fn falloff(s: f32, metres: f32, tail: f32) -> f32 {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct VectorRig;
 
+/// How far to the right of the camera an eye is (m) and how far its picture moves back per metre of depth.
+/// `tan` = half the picture's width at 1 m.
+pub(crate) fn aside(eye: Eye, glass: f32, tan: f32) -> (f32, f32) {
+    let glass = if glass.is_finite() { glass } else { 4.5 };
+    let screen = (eye.screen * glass).max(0.5);
+    let aside = eye.far * screen * tan;
+    (aside, aside / screen)
+}
+
+/// Metres from the camera to what it looks at.
+pub(crate) fn glass(camera: &Camera) -> f32 {
+    let d = sub(camera.look_at, camera.position);
+    dot(d, d).sqrt()
+}
+
 impl VectorRig {
     /// Append the rig's vector segments (in output px) to `out`, at most [`segment_budget`] of them.
     ///
@@ -394,12 +423,24 @@ impl VectorRig {
         height: f32,
         out: &mut Vec<Segment>,
     ) -> VectorStats {
+        VectorRig::build_for(rig, parts, k, [width, height], Eye::default(), out)
+    }
+
+    /// [`VectorRig::build`] as one eye sees it.
+    pub fn build_for(
+        rig: &RigState,
+        parts: VectorParts,
+        k: f32,
+        [width, height]: [f32; 2],
+        eye: Eye,
+        out: &mut Vec<Segment>,
+    ) -> VectorStats {
         let mut stats = VectorStats::default();
         if parts == VectorParts::None || !above(k, 0.0) || !above(rig.master, 0.0) {
             return stats;
         }
         let master = rig.master.min(1.5);
-        let proj = Projector::new(&rig.camera, width, height);
+        let proj = Projector::new(&rig.camera, width, height).for_eye(eye, glass(&rig.camera));
         let start = out.len();
         let budget = segment_budget(rig.count as usize);
         let mut sink = Sink {

@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# NVIDIA DLSS in the Cathedral (needs the SDK to build, see crates/osc-dlss).
+dlss = ["osc-dlss/dlss"]
+
 [dependencies]
 osc-core.workspace = true
 osc-audio.workspace = true
@@ -18,6 +22,9 @@ osc-analysis.workspace = true
 osc-director.workspace = true
 osc-render.workspace = true
 osc-show.workspace = true
+osc-cathedral.workspace = true
+osc-cathedral-render.workspace = true
+osc-dlss.workspace = true
 anyhow.workspace = true
 cpal.workspace = true
 rtrb.workspace = true
@@ -30,10 +37,14 @@ notify.workspace = true
 # The Twinkly tree's local HTTP API (plain http, no TLS).
 ureq = { version = "3", default-features = false, features = ["json"] }
 serde_json = "1"
+# USB DMX adapters show up as serial ports (no libudev needed on Linux).
+serialport = { version = "4.10.1", default-features = false }
 osc-settings = { path = "../osc-settings" }
 osc-panel = { path = "../osc-panel" }
 
 [target.'cfg(windows)'.dependencies]
+# Game controllers (Windows.Gaming.Input).
+gilrs = "0.11.2"
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_UI_HiDpi",

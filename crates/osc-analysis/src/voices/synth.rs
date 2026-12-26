@@ -84,6 +84,7 @@ impl Synth {
             // An absent voice with next to no energy costs no inverse FFT.
             let absent = frame.voices[v].presence == 0.0 && stats.energy[v] < 2e-3;
             let mask = &masks.mask[v * bins..(v + 1) * bins];
+            #[allow(clippy::needless_range_loop)]
             for ch in 0..2 {
                 let tail = &mut self.tail[(v * 2 + ch) * hop..(v * 2 + ch + 1) * hop];
                 if absent {

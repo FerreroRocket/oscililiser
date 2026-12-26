@@ -195,6 +195,7 @@ impl Stats {
         for (i, (o, v)) in self.one.iter_mut().zip(&mut frame.voices).enumerate() {
             let m = &masks.mask[i * bins..(i + 1) * bins];
             let (mut e, mut el, mut er, mut cross, mut logf) = (0.0, 0.0, 0.0, 0.0, 0.0);
+            #[allow(clippy::needless_range_loop)]
             for k in 1..bins {
                 let g = m[k] * m[k];
                 let p = g * masks.power[k];

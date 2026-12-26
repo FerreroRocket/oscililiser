@@ -13,7 +13,8 @@
 //!   or as an even ripple along the truss. The only slow moves are deliberate group sweeps.
 //! - **Lasers aim every beam** ([`LaserShape::Beams`]): beams converge on a focus point and separate,
 //!   split from one beam into a fan, cross and swap sides, scan in a ripple, and chase across the fan
-//!   with the per-beam mask on 16ths. The tunnel opens and closes with the bass.
+//!   with the per-beam mask on 16ths; neighbours scissor, whole fans roll. The tunnel opens and closes with
+//!   the bass; dense sheets ripple (liquid sky) or draw the bass travelling outwards.
 //! - Section looks evolve every 8–16 bars, chosen by the anti-repetition [`look::Memory`].
 //!
 //!
@@ -26,6 +27,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod dmx;
 mod layout;
 pub mod look;
 pub mod physics;
@@ -42,7 +44,8 @@ pub use tint::{SoundTints, event_color};
 
 use osc_core::config::{DeskConfig, ShowConfig};
 use osc_core::rig::{
-    Fixture, FixtureKind, Haze, LaserPattern, LaserShape, MAX_BEAMS, MAX_FIXTURES, Vec3, basis,
+    Fixture, FixtureKind, Haze, LASER_WAVE_LEN, LaserPattern, LaserShape, MAX_BEAMS, MAX_FIXTURES,
+    Vec3, basis,
 };
 use osc_core::scene::Palette;
 use osc_core::scene::Rgb;
@@ -73,6 +76,14 @@ const BM_CHASE: usize = 3;
 const BM_CROSS: usize = 4;
 const BM_SCAN: usize = 5;
 const BM_TUNNEL: usize = 6;
+const BM_LIQUID: usize = 7;
+const BM_WAVE: usize = 8;
+const BM_SCISSOR: usize = 9;
+const BM_ROLL: usize = 10;
+/// Beams in a liquid-sky or bass-wave sheet.
+const SHEET_BEAMS: u8 = 28;
+/// The bass wave moves out by one sample this often. Seconds.
+const WAVE_STEP_S: f32 = 0.022;
 
 /// What the desk is doing (for the lab and the debug overlay).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -99,8 +110,9 @@ pub struct DeskStatus {
     pub dip: f32,
     /// Phase 14E: drops and sub returns the rig has surged on so far.
     pub surges: u32,
-    /// Phase 14F: laser beam moves so far, by kind: converge, separate, split, chase, cross, scan, tunnel.
-    pub beam_moves: [u32; 7],
+    /// Phase 14F: laser beam moves so far, by kind: converge, separate, split, chase, cross, scan, tunnel,
+    /// liquid, wave, scissor, roll.
+    pub beam_moves: [u32; 11],
     /// Phase 14G: the desk's bar position (bars, with the fraction; its grid follows this).
     pub bar_pos: f64,
     /// Phase 14G-1b: scheduled head moves so far, and how many the desk lit.
@@ -635,7 +647,11 @@ pub struct Desk {
     /// The beat (index) the last move boundary fell on.
     last_move_beat: i64,
     hit_k: u64,
-    beam_moves: [u32; 7],
+    beam_moves: [u32; 11],
+    /// The bass level over the last moments, newest first (the bass-wave lasers), and the time into the
+    /// current sample.
+    bass_trail: [f32; LASER_WAVE_LEN / 2],
+    trail_t: f32,
     backbeat_done: bool,
     /// When a fixture was last lit, and when the last onset came (for the ambient fallback).
     last_lit: f64,
@@ -749,7 +765,9 @@ impl Desk {
             beam_k: 0,
             last_move_beat: i64::MIN,
             hit_k: 0,
-            beam_moves: [0; 7],
+            beam_moves: [0; 11],
+            bass_trail: [0.0; LASER_WAVE_LEN / 2],
+            trail_t: 0.0,
             backbeat_done: false,
             last_lit: f64::NEG_INFINITY,
             last_hit: f64::NEG_INFINITY,
@@ -1533,19 +1551,27 @@ impl Desk {
             every = (every / 2).max(1);
         }
         let boundary = beat_x && beat_i.rem_euclid(every) == 0 && beat_i != self.last_move_beat;
-        // Lasers move at most every 2 beats (every bar when they only support the heads), so a laser
-        // look still has dark between its moves.
+        // Lasers move at most every `laser_beats` (`laser_support_beats` when they only support the
+        // heads), so a laser look still has dark between its moves.
         let laser_every = if look.lead == Lead::Heads {
-            (every * 2).max(8)
+            every.max(i64::from(c.laser_support_beats.max(1)))
         } else {
-            every.max(2)
+            every.max(i64::from(c.laser_beats.max(1)))
+        };
+        // A sheet takes a bar at least: it needs time to be seen, and to go dark again.
+        let laser_every = if look.beam.is_sheet() {
+            laser_every.max(4)
+        } else {
+            laser_every
         };
         let laser_boundary = boundary && beat_i.rem_euclid(laser_every) == 0;
-        if boundary && (music_on || pad_on) {
+        // Sheets of laser light belong to the breaks: they play as long as anything can be heard.
+        let sheet_on = look.beam.is_sheet() && !f.silent && f.loud > 0.05;
+        if boundary && (music_on || pad_on || sheet_on) {
             self.last_move_beat = beat_i;
             if laser_boundary {
                 self.beam_k += 1;
-                if self.look.lasers_active() && music_on {
+                if self.look.lasers_active() && (music_on || sheet_on) {
                     self.count_beam_move();
                 }
             }
@@ -1735,10 +1761,21 @@ impl Desk {
         }
 
         // ---- laser targets: projector axis + every beam
+        let bass_now = {
+            let low = |b: Band| fin(state.bands[b as usize].fast, 0.0, 1.0);
+            low(Band::Sub).max(low(Band::Bass))
+        };
         let beam_state = self.beam_k % 2;
         let n_beams = look.beam_count();
         let focus = FOCI[(usize::from(look.rotate) + phrase4) % FOCI.len()];
         let fan_spread = (0.45 + 0.05 * n_beams as f32) * (0.4 + 0.6 * mv.min(1.0));
+        // The bass wave: the newest level enters in the middle and the older ones move outwards.
+        self.trail_t += dt;
+        while self.trail_t >= WAVE_STEP_S {
+            self.trail_t -= WAVE_STEP_S;
+            self.bass_trail.rotate_right(1);
+            self.bass_trail[0] = bass_now;
+        }
         for u in &mut self.units {
             if !u.is_laser() {
                 continue;
@@ -1832,6 +1869,32 @@ impl Desk {
                     for (i, b) in beams.iter_mut().enumerate().take(n) {
                         *b = (fan(i) * k, 0.0);
                     }
+                }
+                BeamMove::Scissor => {
+                    let flip = if beam_state == 0 { 1.0 } else { -1.0 };
+                    for (i, b) in beams.iter_mut().enumerate().take(n) {
+                        let up = if i % 2 == 0 { flip } else { -flip };
+                        *b = (fan(i) * 1.2, 0.2 * up * (0.4 + 0.6 * mv.min(1.0)));
+                    }
+                    dur = galvo_s * 2.0;
+                }
+                BeamMove::Roll => {
+                    // Mirrored left and right; eight steps make a full turn.
+                    let dir = if s.side < 0.0 { -1.0 } else { 1.0 };
+                    let a = dir * (self.beam_k % 8) as f32 * TAU / 8.0;
+                    for (i, b) in beams.iter_mut().enumerate().take(n) {
+                        *b = (fan(i) * a.cos(), fan(i) * a.sin());
+                    }
+                    dur = galvo_s * 2.0;
+                }
+                BeamMove::Liquid | BeamMove::Wave => {
+                    shape = if move_kind == BeamMove::Wave {
+                        LaserShape::Wave
+                    } else {
+                        LaserShape::Sheet
+                    };
+                    // Tilted off the eye line, so the sheet is seen from below (truss) or above (floor).
+                    axis = (s.home_pan, home_t + if truss { -0.1 } else { 0.12 });
                 }
                 BeamMove::Tunnel => {
                     // Aimed across the stage and up into the haze, so the cone is seen from the side
@@ -1988,11 +2051,18 @@ impl Desk {
             }
         }
         // A single sustained beam (breakdowns, intros): one fixture held, lifted on the first hit of each bar.
+        // (Not a laser sheet: those rest between their moves.)
         let (ll, nll) = (&laser_lead, laser_lead.len());
         if downbeat {
             self.single_arm = time + f64::from(0.5 * beat_s);
         }
-        if look.dim == DimPattern::Single && nll > 0 && (music_on || pad_on) && impact == 0 {
+        let sheets_lead = look.lead != Lead::Heads && look.beam.is_sheet();
+        if look.dim == DimPattern::Single
+            && !sheets_lead
+            && nll > 0
+            && (music_on || pad_on)
+            && impact == 0
+        {
             let i = ll[(nll / 2 + usize::from(look.rotate % 2)).min(nll - 1)];
             let lift = hits.any && time <= self.single_arm;
             let u = &mut self.units[i];
@@ -2017,7 +2087,7 @@ impl Desk {
         }
         // Laser moves: a move boundary arms the lasers; the next hit snaps them on; they hold through
         // the move, then decay.
-        if laser_boundary && music_on {
+        if laser_boundary && (music_on || sheet_on) {
             self.laser_arm = time + f64::from(0.5 * beat_s);
         }
         if look.lasers_active() {
@@ -2029,11 +2099,23 @@ impl Desk {
             };
             // With every laser leading, the floor and the truss lasers take turns every two moves.
             let turn = (self.beam_k / 2) % 2;
-            let takes_turn =
-                |g: Group| look.lead != Lead::Lasers || (g == Group::FloorLasers) == (turn == 0);
-            let hold_s = galvo_s * 2.0 + c.hold_beats.max(0.0) * beat_s;
+            // (In builds and drops they fire together.)
+            let together = matches!(self.section, Section::BuildUp | Section::Drop);
+            let takes_turn = |g: Group| {
+                look.lead != Lead::Lasers || together || (g == Group::FloorLasers) == (turn == 0)
+            };
+            let sheet = look.beam.is_sheet() && impact == 0;
+            let hold_s = if sheet {
+                // A sheet of light holds for its share of the time between moves, then rests.
+                c.laser_sheet_share.clamp(0.0, 1.0) * laser_every as f32 * beat_s
+            } else {
+                galvo_s * 2.0 + c.hold_beats.max(0.0) * beat_s
+            };
+            // In a break with no drums the sheets come up by themselves.
+            let swell =
+                sheet && laser_boundary && sheet_on && time - self.last_hit > f64::from(beat_s);
             let chase = look.beam == BeamMove::Chase && impact == 0;
-            let fire = hits.any && time <= self.laser_arm && music_on;
+            let fire = hits.any && time <= self.laser_arm && (music_on || sheet_on);
             if fire {
                 self.laser_arm = f64::NEG_INFINITY;
             }
@@ -2081,8 +2163,12 @@ impl Desk {
                     u.bump(0.95 * sec_level, None);
                     u.lit_until = time + f64::from(hold_s);
                 }
+                if swell && takes_turn(u.spec.group) {
+                    u.lit_until = time + f64::from(hold_s);
+                }
                 if time < u.lit_until {
-                    u.hold_t = u.hold_t.max(0.8 * sec_level);
+                    let level = if sheet { 0.65 } else { 0.8 };
+                    u.hold_t = u.hold_t.max(level * sec_level);
                 }
             }
         }
@@ -2477,6 +2563,22 @@ impl Desk {
         let energy = self.energy;
         self.blinder_scale = ((1.0 - self.dip) * energy).clamp(0.0, 1.0);
         let mut lit_any = false;
+        let sheet_spread = 1.0 * (0.4 + 0.6 * mv.min(1.0));
+        // One ripple every two beats, on the desk's own clock.
+        let sheet_phase = (self.bar_pos * 2.0).fract() as f32;
+        // Mirrored about the middle, gliding between samples. The bass lifts the sheet off its rest line.
+        let glide = (self.trail_t / WAVE_STEP_S).clamp(0.0, 1.0);
+        let wave: [f32; LASER_WAVE_LEN] = std::array::from_fn(|i| {
+            let half = LASER_WAVE_LEN / 2;
+            let k = if i < half { half - 1 - i } else { i - half };
+            let newer = if k == 0 {
+                bass_now
+            } else {
+                self.bass_trail[k - 1]
+            };
+            let v = self.bass_trail[k] + (newer - self.bass_trail[k]) * glide;
+            (v * 1.6 - 0.6).clamp(-1.0, 1.0)
+        });
         for (i, (u, fx)) in self.units.iter().zip(rig.fixtures.iter_mut()).enumerate() {
             let s = u.spec;
             let centre = 1.0 - 0.4 * edge * (1.0 - s.side.abs());
@@ -2511,17 +2613,36 @@ impl Desk {
                 let n = u.nbeams.clamp(1, MAX_BEAMS);
                 laser = LaserPattern {
                     shape: u.shape,
-                    count: if u.shape == LaserShape::Tunnel {
-                        (2 * n).clamp(8, 24) as u8
-                    } else {
-                        n as u8
+                    count: match u.shape {
+                        LaserShape::Tunnel => (2 * n).clamp(8, 24) as u8,
+                        LaserShape::Sheet | LaserShape::Wave => SHEET_BEAMS,
+                        _ => n as u8,
                     },
-                    spread: if u.shape == LaserShape::Tunnel {
-                        fin(u.spread.x, 0.0, 2.9)
+                    spread: match u.shape {
+                        LaserShape::Tunnel => fin(u.spread.x, 0.0, 2.9),
+                        LaserShape::Sheet | LaserShape::Wave => sheet_spread,
+                        _ => 0.0,
+                    },
+                    rotation: if u.shape == LaserShape::Tunnel {
+                        wrap_pi(u.rotation)
                     } else {
                         0.0
                     },
-                    rotation: wrap_pi(u.rotation),
+                    phase: if u.shape == LaserShape::Sheet {
+                        sheet_phase
+                    } else {
+                        0.0
+                    },
+                    amplitude: match u.shape {
+                        LaserShape::Sheet => 0.06 + 0.12 * f.bass_slow.min(1.0),
+                        LaserShape::Wave => 0.3,
+                        _ => 0.0,
+                    },
+                    wave: if u.shape == LaserShape::Wave {
+                        wave
+                    } else {
+                        [0.0; LASER_WAVE_LEN]
+                    },
                     mask: u.mask,
                     ..LaserPattern::default()
                 };
@@ -2736,6 +2857,10 @@ impl Desk {
             BeamMove::Cross => BM_CROSS,
             BeamMove::Scan => BM_SCAN,
             BeamMove::Tunnel => BM_TUNNEL,
+            BeamMove::Liquid => BM_LIQUID,
+            BeamMove::Wave => BM_WAVE,
+            BeamMove::Scissor => BM_SCISSOR,
+            BeamMove::Roll => BM_ROLL,
             BeamMove::Fan => return,
         };
         self.beam_moves[k] += 1;

@@ -30,8 +30,8 @@ struct Frame {
         strobe_level: f32,       // 0..1, already through the FlashLimiter
     edge_overlay: f32,       // 1 = edge mode on a transparent overlay: only a frame band, premultiplied alpha
     stage_bloom: f32,        // share of the Phase 14 stage light that feeds the bloom chain
-    _pad1: f32,
-    _pad2: f32,
+    origin_x: f32,           // where this picture is in the window (3D: one for each eye), px
+    origin_y: f32,
 };
 @group(0) @binding(0) var<uniform> F: Frame;
 

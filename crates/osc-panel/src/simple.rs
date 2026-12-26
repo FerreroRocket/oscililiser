@@ -13,6 +13,9 @@ const MODES: [(&str, &str); 3] = [
     ("windowed", "Window"),
 ];
 
+/// Stereoscopic 3D of the visualiser.
+const STEREO: &str = "render.stereo";
+
 pub fn ui(panel: &mut Panel, ui: &mut Ui) {
     let area = ui.available_rect_before_wrap();
     let controls_h = 40.0;
@@ -251,6 +254,18 @@ fn display(panel: &mut Panel, ui: &mut Ui) {
             crate::show::choose(panel, crate::show::STYLE, v);
         }
     });
+    if mode != "edge" {
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            crt_label(ui, "> 3D (X)", GREEN).on_hover_text(
+                "render.stereo: a picture for each eye\n(the Cathedral has its own, on its tab)",
+            );
+            crate::cathedral::drop_down(panel, ui, STEREO, &crate::cathedral::STEREO_MODES, 210.0);
+        });
+        if panel.settings.str_at(STEREO) != "off" {
+            crate::cathedral::slider(panel, ui, crate::cathedral::VISUALISER_DEPTH);
+        }
+    }
     if mode == "edge" {
         ui.add_space(2.0);
         key_slider(

@@ -297,9 +297,48 @@ Detail and results are in `docs/history/PHASE15.md`. Contract additions:
   blinder, every frame: a run may move light from lamp to lamp only while the total stays within ±10 %, and no spot gets more
   than `max_per_second` onsets.
 
+### Phase 16: the Cathedral
+A separate app in the same binary (`--cathedral`): a procedural Gothic church to walk around in, lit, broken open and
+turned to neon by the same analysis. Detail and results: `docs/history/PHASE16.md`.
+- **Contract:** `osc-core/src/cathedral.rs`. `CathedralState` is one frame of the show: camera, key lights, 36 alcove lamps,
+  veins, stone skins, skeleton, how each zone is broken, and the world outside. The renderer keeps no show state of its own.
+  `ZoneBreak::bones` takes the stone skeleton down after the panels, `Break::heavy` (new look) gives stones weight and `Break::blast` says how violently they part, `FloorShow` sinks, lights and dances the floor,
+  `overlay` is neon over the whole stone. `Collider`s and `Module`s carry a `crumble::Role`.
+- **Reactive environments** (Phase 17): `CathedralState::land` (`LandShow`): shape and next shape, height, travel, colour cycle, 8 bands
+  and 4 shocks. `amount` 0 = the worlds as before. Made by `conductor/land.rs`, on with `cathedral.reactive_world` or key `R`.
+  `waves` and `wobble` are the user's sliders (`cathedral.land_waves`, `cathedral.building_wobble`).
+- **Controllers:** `osc-app/src/pad.rs` (gilrs on Windows; the rest is pure). Sticks go into `WalkInput` (`turn` is an angle, unlike the mouse's `look`), buttons are key commands. Flying, `WalkInput::drone` holds an FPV drone's sticks and `osc-cathedral/src/walk/drone.rs` flies it (`CathedralCamera::roll` is then any angle); `controller_fpv = false` flies as it walks. An RC radio (`Pad::radio`) bypasses gilrs's names: its first four axes by number, in `radio_channels` order.
+- **`osc-cathedral`** (pure): plan and model of the church, `Conductor` (music → `CathedralState`), `Walker` (camera).
+- **Upscaling** (Phase 18): `cathedral.dlss` or key `U`. `osc-cathedral-render` draws small and hands an `Upscaler` (`upscale.rs`) the
+  picture, depth, motion and jitter; `osc-dlss` implements it with NVIDIA DLSS behind the cargo feature `dlss`. The flash guard comes after it.
+- **Stereoscopic 3D** (Phase 19): `StereoMode` and `osc_core::stereo` (places, eyes), shared. The visualiser: `Renderer::set_stereo`, a phosphor per eye, `osc-render/src/depth.rs` for the flat pieces. The Cathedral: `CathedralRenderer::set_stereo` draws a picture per eye, each with its own flash guard.
+- **`osc-cathedral-render`**: draws a `CathedralState`. `strobe` comes from the `FlashLimiter`; all other brightening passes
+  the renderer's guard, which limits how fast the picture can get brighter.
+- **Tunables:** `[cathedral]` in `config/default.toml`. `cathedral.look` = `new` (default: bounced light, scanned
+  materials) | `classic` (0.5.0's picture); key `G` switches it for the session.
+- The panel runs the visualiser or the Cathedral, never both.
+
 ### Twinkly tree (`[tree]`)
 `TreeConfig` is an additive `Config` section. The render thread hands `SceneParams` to a `tree` thread with `try_send` (never
 waits); `osc_show::tree` (pure) maps it to LED colours. Its only full-tree flash is `strobe.level`, after the FlashLimiter.
+
+### Real stage lights (`[dmx]`)
+`osc-core/src/dmx.rs` is an additive `Config` section: `DmxConfig` with a list of `DmxFixture`s (`[[dmx.fixtures]]`). Each one
+follows a virtual light by name (`LightId`: `floor.spotlight.2`, `left.blinder.1`, `strobe`) and lists what its channels do
+(`Channel`: `pan`, `tilt_fine`, `dimmer`, `red`, … or a fixed value). As with the tree, the render thread hands scenes over with
+`try_send`; the `dmx` thread (`osc-app/src/dmx.rs`) maps them with `osc_show::dmx` (pure) and sends them over a USB adapter,
+Art-Net or sACN.
+- **Aim:** mid-range, a head points straight away from its base. A light that follows a truss light is mirrored, so it can stand
+  on the floor. Of the pan/tilt pairs that hit the same spot, the closest one is used.
+- **Safety (rule 6):** real lights fill a room, so `FlashMeter` counts flashes for each lamp and for the whole room, and refuses
+  those above `flash.max_per_second` (32 with `limit_rate` off; the normal limit again whenever strobes are off). The strobe and
+  blinders have been through the FlashLimiter already.
+- **Going dark:** when scenes stop for a second, when DMX is switched off and when the app ends. The panel's Stop asks through a
+  `visualiser.stop` file first, because killing the process would leave the lights on.
+
+### Lasers (after Phase 15)
+Four more `BeamMove`s: `Liquid` and `Wave` (sheets: `LaserShape::Sheet` / `Wave`), `Scissor` and `Roll`. How busy the lasers are:
+`show.desk.laser_beats`, `laser_support_beats`, `laser_sheet_share`, `hold_beats`.
 
 ### How Claude runs this project now
 - Development happens in Claude's Linux container on a clone of the GitHub repo (`/home/claude/osc`, remote `gh`). Builds are

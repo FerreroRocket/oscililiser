@@ -1,0 +1,14 @@
+oscililiser - additional permission under section 7 of the GNU General Public License, version 3
+
+oscililiser is free software under the GNU General Public License, version 3 (see LICENSE), with this
+additional permission:
+
+If you modify this Program, or any covered work, by linking or combining it with NVIDIA's DLSS / NGX SDK
+(or a modified version of it), containing parts covered by the terms of the NVIDIA RTX SDKs License, the
+licensors of this Program grant you additional permission to convey the resulting work. Corresponding Source
+for a non-source form of such a combination does not need to include the source code for the parts of the
+NVIDIA DLSS / NGX SDK used.
+
+This permission covers only code of oscililiser itself. It gives no rights to NVIDIA's software: whoever
+conveys it has to follow NVIDIA's licence. You may remove this permission from your own copy, and oscililiser
+can be built without the SDK (the default; the cargo feature `dlss` adds it).

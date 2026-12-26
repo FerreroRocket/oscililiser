@@ -4,8 +4,9 @@
 //! its light spreads by speed as a real beam's does; the stroke's `energy` is its brightness at its own
 //! mean speed (1 = the scope trace at its sweep speed), whatever its length or number of points.
 
+use crate::depth::Eye;
 use crate::trace::Segment;
-use crate::vector::Projector;
+use crate::vector::{Projector, glass};
 use osc_core::ScapeState;
 use osc_core::scape::{MAX_SCAPE_POINTS, Stroke};
 use osc_core::scene::Beam;
@@ -23,11 +24,22 @@ const MAX_GLOW: f32 = 0.35;
 
 /// Project the scape's strokes and glows and append them as beam segments.
 pub fn build(scape: &ScapeState, beam: &Beam, width: f32, height: f32, out: &mut Vec<Segment>) {
+    build_for(scape, beam, [width, height], Eye::default(), out);
+}
+
+/// [`build`] as one eye sees it.
+pub fn build_for(
+    scape: &ScapeState,
+    beam: &Beam,
+    [width, height]: [f32; 2],
+    eye: Eye,
+    out: &mut Vec<Segment>,
+) {
     let level = beam.k * scape.master;
     if !(scape.active && level.is_finite() && level > 0.0) {
         return;
     }
-    let cam = Projector::new(&scape.camera, width, height);
+    let cam = Projector::new(&scape.camera, width, height).for_eye(eye, glass(&scape.camera));
     let sigma = (beam.width_px * height / 1080.0).max(0.3);
     let mut px: Vec<Option<[f32; 2]>> = Vec::new();
     let mut left = MAX_SCAPE_POINTS;

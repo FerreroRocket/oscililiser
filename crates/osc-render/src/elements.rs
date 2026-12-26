@@ -8,6 +8,7 @@
 //! the lifetimes and animation of what was spawned. It is deterministic: shapes come from each spawn's
 //! seed and the scene time, never from a random generator or a clock.
 
+use crate::depth::{Layer, Layers};
 use crate::trace::{ScopePaint, Segment};
 use osc_core::scene::{Spawn, SpawnKind, Sweeps};
 use osc_core::{ElementSlot, SceneParams};
@@ -527,6 +528,19 @@ impl Elements {
         height: f32,
         out: &mut Vec<Segment>,
     ) {
+        self.build_layered(scene, scope, width, height, out, &mut Layers::default());
+    }
+
+    /// [`Elements::build`], also noting how far away each piece is.
+    pub fn build_layered(
+        &self,
+        scene: &SceneParams,
+        scope: &[[f32; 2]],
+        width: f32,
+        height: f32,
+        out: &mut Vec<Segment>,
+        layers: &mut Layers,
+    ) {
         let k = scene.beam.k.max(0.0);
         let t = scene.time;
         let sc = &scene.scene_colors;
@@ -554,6 +568,10 @@ impl Elements {
                     .collect();
                 let span = (scope[n - 1][0] - scope[0][0]).abs().max(1.0);
                 let energy = k * scene.scope.intensity * hs.amount * 0.45 * span / n as f32;
+                layers.from(
+                    out.len(),
+                    Layer::Relief(1.0 + side * (0.12 + 0.12 * (c / 2) as f32)),
+                );
                 match paint.solid() {
                     Some(c) => polyline(out, &pts, mix3(c, accent, pull), energy, 1.0),
                     None if energy > 0.0 => {
@@ -586,12 +604,13 @@ impl Elements {
                     .collect();
                 let span = (g[g.len() - 1][0] - g[0][0]).abs().max(1.0);
                 let energy = k * scene.scope.intensity * w * span / g.len() as f32;
+                layers.from(out.len(), Layer::Relief(1.25 + 0.15 * gi as f32));
                 polyline(out, &pts, sc.get(ElementSlot::Ghosts), energy, 1.0);
             }
         }
 
         // ---- sweeps: continuous waving beams from a bottom-edge rig.
-        self.build_sweeps(scene, width, height, out);
+        self.build_sweeps(scene, width, height, out, layers);
 
         // ---- spawned elements.
         for l in &self.live {
@@ -600,6 +619,13 @@ impl Elements {
                 continue; // scheduled for a predicted beat
             }
             let env = Elements::envelope(l.kind, age, scene, l.strength);
+            // The lasers' layers start where they do.
+            let layer = match l.kind {
+                SpawnKind::Zigzag => Layer::Relief(0.8),
+                SpawnKind::Spotlight => Layer::Flat(0.55 + 0.45 * h01(l.seed ^ 0xDE97)),
+                _ => Layer::Relief(1.0),
+            };
+            layers.from(out.len(), layer);
             match l.kind {
                 SpawnKind::Zigzag => {
                     let z = &scene.zigzag;
@@ -653,6 +679,7 @@ impl Elements {
                             std::f32::consts::PI + 0.15,
                         )
                     };
+                    layers.from(out.len(), Layer::Ray(o));
                     let count = lz.count.round().clamp(1.0, 16.0) as usize;
                     let sweep = h11(l.seed ^ 11) * 0.9 * age; // fans drift as they fade
                     let len = (width * width + height * height).sqrt() * 1.2;
@@ -689,9 +716,11 @@ impl Elements {
                     Elements::build_spotlight(scene, l, age, width, height, out)
                 }
                 SpawnKind::SplitLaser => {
-                    Elements::build_split_laser(scene, l, age, width, height, out)
+                    Elements::build_split_laser(scene, l, age, width, height, out, layers)
                 }
-                SpawnKind::SpotBeam => Elements::build_spot_beam(scene, l, age, width, height, out),
+                SpawnKind::SpotBeam => {
+                    Elements::build_spot_beam(scene, l, age, width, height, out, layers)
+                }
                 SpawnKind::ShatterGhosts => {}
             }
         }
@@ -871,6 +900,7 @@ impl Elements {
         width: f32,
         height: f32,
         out: &mut Vec<Segment>,
+        layers: &mut Layers,
     ) {
         // holds, sags slightly, fades; a short hot "strike" at the hit
         let env_strike = Elements::envelope(SpawnKind::SpotBeam, age, scene, l.strength);
@@ -883,6 +913,7 @@ impl Elements {
             return;
         }
         let (o, aim0, half) = Elements::spot_beam_geometry(l.seed, width, height);
+        layers.from(out.len(), Layer::Ray(o));
         let aim = aim0 + h11(l.seed ^ 0xB3A0_0006) * BEAM_PAN * age;
         let col = Elements::spawn_color(scene, l, ElementSlot::SpotBeam, 0xB3A0_0007);
         let len = (width * width + height * height).sqrt() * 0.95;
@@ -947,6 +978,7 @@ impl Elements {
         width: f32,
         height: f32,
         out: &mut Vec<Segment>,
+        layers: &mut Layers,
     ) {
         let lz = &scene.lasers;
         let life = Elements::split_life(scene);
@@ -966,6 +998,7 @@ impl Elements {
         let frac = smoothstep01((lp - lvl as f32 - SPLIT_HOLD) / (1.0 - SPLIT_HOLD));
         let fan = (sane(lz.fan).max(0.15) * (0.6 + 0.6 * l.strength)).min(2.5);
         let (o, aim) = Elements::split_origin(l.seed, width, height);
+        layers.from(out.len(), Layer::Ray(o));
         let drift = h11(l.seed ^ 0x5911_0005) * 0.25 * age;
         let len = (width * width + height * height).sqrt() * 1.2;
         // Final fan positions −0.5..0.5 with a little seeded irregularity.
@@ -1011,7 +1044,14 @@ impl Elements {
     /// Sweep beams from bottom-edge fixtures (corners first, then inward). Each beam scans its elevation
     /// range once per cycle in the phase's direction and blanks at the ends; sub-frame copies between the
     /// previous and current phase (widened towards the tip) give the motion blur.
-    fn build_sweeps(&self, scene: &SceneParams, width: f32, height: f32, out: &mut Vec<Segment>) {
+    fn build_sweeps(
+        &self,
+        scene: &SceneParams,
+        width: f32,
+        height: f32,
+        out: &mut Vec<Segment>,
+        layers: &mut Layers,
+    ) {
         let level = self.sweep_level;
         let count = self.sweep.count;
         if level <= 0.002 || count <= 0.002 {
@@ -1045,6 +1085,7 @@ impl Elements {
                 break;
             }
             let o = [slot.x * width, height + 2.0];
+            layers.from(out.len(), Layer::Ray(o));
             let lo = (slot.mid - 0.5 * spread).max(SWEEP_FLOOR);
             let base = mix3(accent, tint, if j % 2 == 0 || !varied { 0.0 } else { 0.35 });
             let color = mix3(base, [1.0; 3], 0.5 * hot);
