@@ -27,6 +27,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod dmx;
 mod layout;
 pub mod look;
 pub mod physics;

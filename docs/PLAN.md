@@ -301,6 +301,24 @@ Detail and results are in `docs/history/PHASE15.md`. Contract additions:
 `TreeConfig` is an additive `Config` section. The render thread hands `SceneParams` to a `tree` thread with `try_send` (never
 waits); `osc_show::tree` (pure) maps it to LED colours. Its only full-tree flash is `strobe.level`, after the FlashLimiter.
 
+### Real stage lights (`[dmx]`)
+`osc-core/src/dmx.rs` is an additive `Config` section: `DmxConfig` with a list of `DmxFixture`s (`[[dmx.fixtures]]`). Each one
+follows a virtual light by name (`LightId`: `floor.spotlight.2`, `left.blinder.1`, `strobe`) and lists what its channels do
+(`Channel`: `pan`, `tilt_fine`, `dimmer`, `red`, … or a fixed value). As with the tree, the render thread hands scenes over with
+`try_send`; the `dmx` thread (`osc-app/src/dmx.rs`) maps them with `osc_show::dmx` (pure) and sends them over a USB adapter,
+Art-Net or sACN.
+- **Aim:** mid-range, a head points straight away from its base. A light that follows a truss light is mirrored, so it can stand
+  on the floor. Of the pan/tilt pairs that hit the same spot, the closest one is used.
+- **Safety (rule 6):** real lights fill a room, so `FlashMeter` counts flashes for each lamp and for the whole room, and refuses
+  those above `flash.max_per_second` (32 with `limit_rate` off; the normal limit again whenever strobes are off). The strobe and
+  blinders have been through the FlashLimiter already.
+- **Going dark:** when scenes stop for a second, when DMX is switched off and when the app ends. The panel's Stop asks through a
+  `visualiser.stop` file first, because killing the process would leave the lights on.
+
+### Lasers (after Phase 15)
+Four more `BeamMove`s: `Liquid` and `Wave` (sheets: `LaserShape::Sheet` / `Wave`), `Scissor` and `Roll`. How busy the lasers are:
+`show.desk.laser_beats`, `laser_support_beats`, `laser_sheet_share`, `hold_beats`.
+
 ### How Claude runs this project now
 - Development happens in Claude's Linux container on a clone of the GitHub repo (`/home/claude/osc`, remote `gh`). Builds are
   always `--release` on 2 cores. GPU work uses software GL: `WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless`.

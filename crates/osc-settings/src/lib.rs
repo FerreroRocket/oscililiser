@@ -640,6 +640,10 @@ pub trait Host {
     fn status(&mut self) -> HostStatus;
     /// Audio device names: (outputs, inputs), for the device pickers.
     fn devices(&mut self) -> (Vec<String>, Vec<String>);
+    /// Serial port names, for the DMX adapter picker.
+    fn serial_ports(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]

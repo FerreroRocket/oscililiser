@@ -44,6 +44,9 @@ pub struct Config {
     /// A Twinkly Christmas tree that plays along (osc-app).
     #[serde(default)]
     pub tree: TreeConfig,
+    /// Real stage lights that follow the virtual ones (osc-app). See [`crate::dmx`].
+    #[serde(default)]
+    pub dmx: crate::dmx::DmxConfig,
 }
 
 // ------------------------------------------------------------------------------------------ tree
@@ -1942,6 +1945,7 @@ impl Config {
                 errs.push(format!("tree.{name} must be in {lo}..{hi}, is {v}"));
             }
         }
+        self.dmx.check(&mut errs);
         let n = &a.normalisation;
         if !(0.0..1.0).contains(&n.low_percentile)
             || !(n.low_percentile < n.high_percentile && n.high_percentile <= 1.0)

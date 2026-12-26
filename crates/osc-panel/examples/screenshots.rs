@@ -6,6 +6,7 @@
 //! ```
 //! With `show`, only the Phase 14E Show-tab shots are written (`-- docs/img/phase14 show`).
 //! With `rig`, only the Phase 14G rig-editor shots are written (`-- docs/img/phase14/14g rig`).
+//! With `dmx`, only the DMX-tab shots are written (`-- docs/img/dmx dmx`).
 //! With `colours`, only the Phase 13 Colours-tab shots are written (e.g. `-- docs/img/phase13 colours`).
 
 use osc_core::color::{
@@ -58,6 +59,10 @@ fn main() {
     }
     if std::env::args().nth(2).as_deref() == Some("rig") {
         rig(&mut off, out, t);
+        return;
+    }
+    if std::env::args().nth(2).as_deref() == Some("dmx") {
+        dmx(&mut off, out, t);
         return;
     }
     if std::env::args().nth(2).as_deref() == Some("colours") {
@@ -383,4 +388,46 @@ fn colours(off: &mut Offscreen, out: &Path, t: Option<f64>) {
         &out.join("colours_builtin.png"),
         &off.render(&mut p, SIZE, 3, vec![], t),
     );
+}
+
+fn dmx(off: &mut Offscreen, out: &Path, t: Option<f64>) {
+    let mut p = panel();
+    p.tab = Tab::Dmx;
+    save(
+        &out.join("panel_dmx_empty.png"),
+        &off.render(&mut p, SIZE, 3, vec![], t),
+    );
+    let lights = r#"
+        [[l]]
+        name = "Head left"
+        follow = "floor.spotlight.1"
+        channels = ["pan", "tilt", "dimmer", "red", "green", "blue", "white", "0", "0"]
+        dimmer_range = [8, 134]
+        [[l]]
+        name = "Head right"
+        follow = "floor.spotlight.4"
+        address = 10
+        channels = ["pan", "tilt", "dimmer", "red", "green", "blue", "white", "0", "0"]
+        dimmer_range = [8, 134]
+        [[l]]
+        name = "Par behind the big sofa"
+        follow = "left.blinder.1"
+        address = 19
+        channels = ["dimmer", "red", "green", "blue", "0", "0", "0"]
+    "#;
+    let lights = lights.parse::<toml::Table>().expect("lights")["l"].clone();
+    p.apply("dmx.fixtures", lights).unwrap();
+    p.apply("dmx.enabled", Value::Boolean(true)).unwrap();
+    for (name, i, size) in [
+        ("panel_dmx_head.png", 0, SIZE),
+        ("panel_dmx_par.png", 2, SIZE),
+        ("panel_dmx_min.png", 0, MIN),
+    ] {
+        p.dmx_light = i;
+        save_sized(
+            &out.join(name),
+            &off.render(&mut p, size, 3, vec![], t),
+            size,
+        );
+    }
 }

@@ -31,6 +31,7 @@ mod advanced;
 pub mod app;
 pub mod backend;
 pub mod colours;
+pub mod dmx;
 mod gpu;
 #[doc(hidden)]
 pub mod mock;

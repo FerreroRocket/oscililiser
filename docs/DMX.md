@@ -1,0 +1,39 @@
+# Real lights over DMX
+
+oscililiser can play its light show on real DMX lights. Each real light copies one virtual light: its colour, its brightness
+and, for moving heads, its aim.
+
+## Setup
+1. Plug in the USB-to-DMX adapter and connect the lights. Set a DMX address on each light.
+2. In the control panel, open the **DMX** tab and tick **Send the show to my lights**. The adapter is found automatically; if that
+   fails, pick its COM port.
+3. Press **+ ADD** for each light, then set:
+   - **Layout:** what each channel does. The layouts are common ones, so compare them with the light's manual ("DMX channel
+     chart"). Set a channel you don't need to *always 0*. A shutter channel may need a fixed value to stay open.
+   - **Channel:** the address you set on the light.
+   - **Acts like:** the virtual light to copy. Several lights can copy the same one.
+4. Start the visualiser and press **TEST** to hold a light at steady white.
+
+Virtual lights that suit static lights: blinders, or spotlights (their aim is ignored). Washes are mostly very dim.
+
+## Moving heads
+- With pan and tilt in the middle, the head should point straight up (or down, if it hangs). **Turn by** corrects which way it
+  faces, **reverse** swaps the direction, and **only from … to …** keeps it off things it shouldn't hit.
+- **Dimmer:** on many small heads the dimmer channel only dims from 8 to 134 and strobes by itself above that. Set the part that
+  dims, or the light will flash outside the safety limits.
+- Colour wheels aren't supported: set that channel to its "open/white" value.
+
+## Outputs
+| `dmx.output` | For |
+|---|---|
+| `usb` | Plain adapters that show up as a serial (COM) port: FTDI or CH340 chips, "Open DMX" |
+| `usb_pro` | ENTTEC DMX USB Pro and compatibles |
+| `artnet`, `sacn` | Network nodes. One universe |
+
+## Flash safety
+The flash limits on the Simple tab also cover real lights: no light, nor all of them together, flashes more often than the limit.
+Turning the rate limit off turns it off for real lights too. With strobes off, the limit always applies.
+
+## If nothing happens
+The status bar shows the latest message, and `visualiser.log` (beside `settings.toml`) all of them. "No USB DMX adapter found"
+means Windows shows no FTDI or CH340 serial port: check Device Manager under *Ports (COM & LPT)*.

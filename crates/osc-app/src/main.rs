@@ -54,6 +54,7 @@ macro_rules! errln {
     }};
 }
 
+mod dmx;
 #[cfg(windows)]
 mod edge;
 mod host;
@@ -528,6 +529,8 @@ pub(crate) struct Live {
     stage_update: bool,
     /// The Twinkly tree, if `tree.enabled`.
     tree: Option<tree::Tree>,
+    /// Real stage lights, once `dmx.enabled` was on.
+    dmx: Option<dmx::Dmx>,
 }
 
 /// Phase 14D: the renderer's stage-light luminance report, for the Director's rule-6 cap.
@@ -589,6 +592,11 @@ impl Live {
         if let Some(tree) = &mut self.tree {
             tree.show(&scene, &self.config.tree);
         }
+        if let Some(dmx) = &mut self.dmx {
+            let strobes =
+                self.config.flash.strobe_enabled && self.director.controls().strobe_enabled;
+            dmx.show(&scene, &self.config, strobes);
+        }
         (scene, &snap.wave)
     }
 
@@ -644,6 +652,10 @@ impl Live {
         }
         if has("tree.enabled") || has("tree.host") {
             self.tree = tree::Tree::start(&new.tree);
+        }
+        // Once started, the sender follows the settings by itself, also when switched off.
+        if self.dmx.is_none() {
+            self.dmx = dmx::Dmx::start(&new.dmx);
         }
         self.voices_wanted
             .store(wants_voices(&new), Ordering::Relaxed);
@@ -739,9 +751,16 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(gpu) = &self.gpu {
             if gpu.window.is_minimized() == Some(true) {
-                // Nothing to show: check back a few times a second instead of spinning.
+                // Nothing to show: check back a few times a second instead of spinning. Real lights
+                // play on, though.
+                let wait = if self.live.config.dmx.enabled {
+                    let _ = self.live.next();
+                    25
+                } else {
+                    100
+                };
                 event_loop.set_control_flow(ControlFlow::WaitUntil(
-                    Instant::now() + Duration::from_millis(100),
+                    Instant::now() + Duration::from_millis(wait),
                 ));
             } else if let Some(period) = gpu.pace {
                 // Mailbox doesn't block in present: pace the loop ourselves (newest frame wins at vblank).
@@ -1083,6 +1102,7 @@ fn main() -> Result<()> {
                 return Ok(());
             }
         };
+    host::watch_stop(&settings_path);
     let overrides = args.overrides();
     let config = overrides.apply(store.config());
     if config.flash.strobe_enabled {
@@ -1154,6 +1174,7 @@ fn main() -> Result<()> {
         pending_restart: Vec::new(),
         stage_update: false,
         tree: tree::Tree::start(&config.tree),
+        dmx: dmx::Dmx::start(&config.dmx),
     };
     if !config.flash.strobe_enabled {
         let mut c = live.director.controls();

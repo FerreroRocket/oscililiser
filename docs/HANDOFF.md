@@ -1,6 +1,6 @@
 # Handoff: read this first
 
-Updated 2026-12-22, for the v0.4.0 release (Phase 15).
+Updated 2026-12-26: busier lasers and DMX lights, after the v0.4.0 release (Phase 15).
 
 ## Where things stand
 - **Latest release:** v0.4.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.4.0
@@ -24,10 +24,12 @@ that into an oscilloscope scope plus a 3D light show (Phase 14). That light show
 Around that:
 - **Styles:** Stage (default), Hybrid, Scope, Classic (the old effects) and Oscilliscape (Phase 15, marked **experimental** in the panel: XY-scope orbs, one per
   voice of the music, linked by lightning, strands and ribbons).
-- **Control panel** (egui, Win98 × green CRT): Simple, Show, Colours, Advanced and About tabs. Settings are live-reloaded.
+- **Control panel** (egui, Win98 × green CRT): Simple, Show, Colours, DMX, Advanced and About tabs. Settings are live-reloaded.
 - **Sync-out mode:** delays the audio through VB-Cable so visuals land on the sound.
 - **Twinkly tree** (`[tree]`, off by default; a personal extra): `osc-app/src/tree.rs` streams the show to Twinkly lights over
   the LAN, and `osc-show/src/tree.rs` maps `SceneParams` to LED colours. Tested against a fake device only.
+- **Real stage lights** (`[dmx]`, off by default): `osc-app/src/dmx.rs`, `osc-show/src/dmx.rs` and the panel's DMX tab. Setup guide:
+  `docs/DMX.md`.
 
 Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `docs/history/` (PHASE15.md is the latest).
 
@@ -47,7 +49,11 @@ Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `d
 - **The user's own settings** have both flash limits switched off, sync-out on and the arena rig: test with that setup too.
 - **Untested on real hardware:**
   - MX450 frame time. The estimate is about 6 ms at Medium, 1080p. If it stutters, use Low quality.
+  - DMX: only simulated receivers and a pseudo-terminal so far. The user has an Usangreen USB adapter; its chip is not confirmed
+    to be Open DMX style (serial). If it doesn't show up as a COM port, it needs another driver path.
   - Windows-only paths: the edge-mode stage path, quality auto-switching, F1 opening the panel.
+- **Lasers:** lit about a third of the time on the test tracks (before: a fifth). No verdict from the user yet. Knobs: `show.desk.laser_beats`,
+  `laser_support_beats`, `laser_sheet_share`, `hold_beats`.
 - **Desk tuning:**
   - Thunder groove head duty is 0.46 against a 0.40 target.
   - Breathe repetition is 0.37 against a 0.3 target.

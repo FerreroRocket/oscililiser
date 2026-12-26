@@ -16,7 +16,7 @@ TOML config (serde) hot-reloaded with notify.
 - osc-audio: capture plus a WAV/FLAC file source.
 - osc-analysis: PURE, samples to MusicState.
 - osc-director: PURE, MusicState to SceneParams. It owns the FlashLimiter and the Desk.
-- osc-show: PURE, the lighting desk (RigState).
+- osc-show: PURE, the lighting desk (RigState). Also maps scenes to Twinkly LEDs (`tree.rs`) and real DMX lights (`dmx.rs`).
 - osc-scape: PURE, the Oscilliscape (VoiceFrame to ScapeState).
 - osc-render: wgpu: phosphor, bloom, CRT, stage.rs (volumetric), vector.rs.
 - osc-settings: layered settings.

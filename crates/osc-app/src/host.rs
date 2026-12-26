@@ -7,7 +7,8 @@
 //! - **Output.** The child writes stdout/stderr to `visualiser.log` beside the settings file (not a pipe:
 //!   the visualiser outlives the panel, and printing into a closed pipe would kill it). A thread tails
 //!   the log for the latest line, which [`osc_settings::HostStatus::message`] shows.
-//! - **Stop = kill.** A visualiser started elsewhere (an earlier panel, or by hand) is found through its
+//! - **Stop = kill**, except while DMX lights are on: a killed visualiser would leave them lit. So then the
+//!   panel first asks it to end through a stop file (`visualiser.stop`, see [`watch_stop`]). A visualiser started elsewhere (an earlier panel, or by hand) is found through its
 //!   lock and stopped by PID.
 
 use osc_core::Config;
@@ -27,6 +28,11 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// The panel creates this beside the settings file to end the visualiser politely.
+const STOP_FILE: &str = "visualiser.stop";
+/// How long the visualiser gets for that.
+const STOP_WAIT: Duration = Duration::from_millis(1500);
+
 /// The lock / log file `name` beside the settings file.
 pub fn beside(settings: &Path, name: &str) -> PathBuf {
     settings.with_file_name(name)
@@ -43,6 +49,27 @@ pub fn mode_label(c: &Config) -> String {
         format!("{mode} + sync-out")
     } else {
         mode.to_owned()
+    }
+}
+
+/// The visualiser's side of a polite stop: when the panel creates the stop file, turn the DMX lights off
+/// and end the process.
+pub fn watch_stop(settings: &Path) {
+    let path = beside(settings, STOP_FILE);
+    // Left over from a visualiser that had to be killed.
+    let _ = std::fs::remove_file(&path);
+    let r = std::thread::Builder::new()
+        .name("stop-file".into())
+        .spawn(move || {
+            while !path.exists() {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            crate::dmx::lights_out();
+            let _ = std::fs::remove_file(&path);
+            std::process::exit(0);
+        });
+    if let Err(e) = r {
+        errln!("can't watch for the panel's stop: {e}");
     }
 }
 
@@ -348,6 +375,33 @@ impl ChildHost {
         }
     }
 
+    /// If real lights are on, ask the visualiser to turn them off and end, and give it a moment to.
+    fn ask_to_stop(&mut self) {
+        let store = match &self.settings {
+            Some(p) => Store::open(p),
+            None => Store::open_default(),
+        };
+        if !store.is_ok_and(|s| s.config().dmx.enabled) {
+            return;
+        }
+        let path = beside(&self.lock, STOP_FILE);
+        if File::create(&path).is_err() {
+            return;
+        }
+        let asked = Instant::now();
+        while asked.elapsed() < STOP_WAIT {
+            let running = match &mut self.child {
+                Some(c) => matches!(c.try_wait(), Ok(None)),
+                None => InstanceLock::holder(&self.lock).is_some(),
+            };
+            if !running {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
     fn spawn(&mut self) -> Result<Child, String> {
         if let Some(dir) = self.log.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -401,6 +455,9 @@ impl Host for ChildHost {
     }
 
     fn stop(&mut self) {
+        if self.child.is_some() || InstanceLock::holder(&self.lock).is_some() {
+            self.ask_to_stop();
+        }
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
             let _ = c.wait();
@@ -446,6 +503,10 @@ impl Host for ChildHost {
                 None => latest,
             },
         }
+    }
+
+    fn serial_ports(&mut self) -> Vec<String> {
+        crate::dmx::port_names()
     }
 
     fn devices(&mut self) -> (Vec<String>, Vec<String>) {
@@ -593,6 +654,28 @@ mod tests {
         let s = wait_for(&mut h2, |s| !s.running && s.message.contains("oops"));
         assert!(!s.running);
         assert!(s.message.contains("exited"), "{}", s.message);
+    }
+
+    /// With real lights on, the child gets to turn them off itself; one that won't is killed.
+    #[test]
+    fn stop_asks_first_when_real_lights_are_on() {
+        let dir = temp_dir("polite");
+        let settings = dir.join("settings.toml");
+        std::fs::write(&settings, "[dmx]\nenabled = true\n").unwrap();
+        let script = "d=$(dirname \"$2\"); echo up; \
+                      while [ ! -e \"$d/visualiser.stop\" ]; do sleep 0.02; done; echo dark > \"$d/dark\"";
+        for (script, polite) in [(script, true), ("echo up; sleep 30", false)] {
+            let args = ["-c", script, "sh"].map(OsString::from).to_vec();
+            let mut h = ChildHost::with_command("sh".into(), args, Some(&settings));
+            h.start();
+            wait_for(&mut h, |s| s.message == "up");
+            let t = Instant::now();
+            h.stop();
+            assert!(!h.status().running);
+            assert_eq!(t.elapsed() < STOP_WAIT, polite);
+            assert_eq!(std::fs::remove_file(dir.join("dark")).is_ok(), polite);
+            assert!(!dir.join(STOP_FILE).exists());
+        }
     }
 
     #[test]

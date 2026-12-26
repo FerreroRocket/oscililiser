@@ -395,6 +395,9 @@ impl Host for MockHost {
             },
         }
     }
+    fn serial_ports(&mut self) -> Vec<String> {
+        vec!["COM3".into(), "COM5".into()]
+    }
     fn devices(&mut self) -> (Vec<String>, Vec<String>) {
         (
             vec![

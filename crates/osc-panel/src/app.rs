@@ -1,5 +1,6 @@
 //! Panel state and the top-level frame: title bar, tabs, the restart bar, the status bar and the
-//! confirm dialogs (reset all; switching a flash limit off). The tab pages live in `simple.rs`, `show.rs`, `advanced.rs` and `about.rs`.
+//! confirm dialogs (reset all; switching a flash limit off). The tab pages live in `simple.rs`, `show.rs`, `dmx.rs`,
+//! `advanced.rs` and `about.rs`.
 
 use crate::backend::{Settings, SettingsExt};
 use crate::theme::{self, *};
@@ -19,6 +20,8 @@ pub enum Tab {
     /// Phase 14E: the light show.
     Show,
     Colours,
+    /// Real stage lights.
+    Dmx,
     Advanced,
     About,
 }
@@ -62,13 +65,17 @@ pub struct Panel {
     pub(crate) stage_tier: Option<String>,
     /// Advanced tab: a sub-group heading to scroll to (`model::DESK_GROUPS` index).
     pub(crate) group_jump: Option<usize>,
+    /// DMX tab: the light being edited.
+    pub dmx_light: usize,
+    pub(crate) serial_ports: Vec<String>,
 }
 
 impl Panel {
     pub fn new(settings: Box<dyn Settings>, mut host: Box<dyn Host>) -> Panel {
         let devices = host.devices();
         let status = host.status();
-        Panel {
+        let serial_ports = host.serial_ports();
+        let mut panel = Panel {
             settings,
             host,
             tab: Tab::Simple,
@@ -89,6 +96,18 @@ impl Panel {
             colors: Default::default(),
             stage_tier: None,
             group_jump: None,
+            dmx_light: 0,
+            serial_ports,
+        };
+        // A light test left on by a panel that was closed.
+        panel.end_light_test();
+        panel
+    }
+
+    /// Switch the DMX light test off, if it is on.
+    pub(crate) fn end_light_test(&mut self) {
+        if self.settings.i64_at(crate::dmx::TEST) != 0 {
+            self.reset_key(crate::dmx::TEST);
         }
     }
 
@@ -259,6 +278,7 @@ impl Panel {
 
     pub(crate) fn refresh_devices(&mut self) {
         self.devices = self.host.devices();
+        self.serial_ports = self.host.serial_ports();
     }
 
     /// Remember the stage tier when the status line reports it (it's only the latest log line, so it
@@ -296,11 +316,12 @@ impl Panel {
             pos2(inner.left() + 6.0, title.bottom() + 6.0),
             pos2(inner.right() - 6.0, title.bottom() + 28.0),
         );
-        let labels = ["Simple", "Show", "Colours", "Advanced", "About"];
-        const TABS: [Tab; 5] = [
+        let labels = ["Simple", "Show", "Colours", "DMX", "Advanced", "About"];
+        const TABS: [Tab; 6] = [
             Tab::Simple,
             Tab::Show,
             Tab::Colours,
+            Tab::Dmx,
             Tab::Advanced,
             Tab::About,
         ];
@@ -316,6 +337,9 @@ impl Panel {
         }
         bevel_raised(&p, page);
         if let Some(i) = tab_strip(ui, tabs_rect, &labels, sel) {
+            if TABS[i] != Tab::Dmx {
+                self.end_light_test();
+            }
             self.tab = TABS[i];
         }
         // Fix the selected tab's join with the page (no white line under it).
@@ -330,6 +354,7 @@ impl Panel {
             Tab::Simple => crate::simple::ui(self, &mut child),
             Tab::Show => crate::show::ui(self, &mut child),
             Tab::Colours => crate::colours::ui(self, &mut child),
+            Tab::Dmx => crate::dmx::ui(self, &mut child),
             Tab::Advanced => crate::advanced::ui(self, &mut child),
             Tab::About => crate::about::ui(self, &mut child),
         }

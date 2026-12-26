@@ -20,6 +20,7 @@
 
 pub mod color;
 pub mod config;
+pub mod dmx;
 pub mod event;
 pub mod music;
 pub mod rig;

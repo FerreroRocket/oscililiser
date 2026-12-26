@@ -660,6 +660,19 @@ beams = 1.0                    # spotlights and lasers crossing the tree, 0..2
 sparkle = 1.0                  # sparkles from the blinders, 0..2
 burst = 0.8                    # rings bursting out on the beat during drops, 0..2
 
+# ------------------------------------------------------------------------------------------- dmx
+[dmx]                          # real stage lights (DMX) that follow the virtual ones
+enabled = false                # send the show to the lights
+output = "usb"                 # usb = plain USB-to-DMX adapter | usb_pro = ENTTEC DMX USB Pro type | artnet | sacn (network)
+port = ""                      # the USB adapter's serial port, e.g. COM3; empty = find it automatically
+host = ""                      # network only: the node's IP address; empty = send to everyone
+universe = 0                   # network only: Art-Net counts from 0, sACN from 1 (0 is sent as 1 there)
+fps = 40.0                     # frames per second to send, 1..44; lower it if the lights stutter
+brightness = 1.0               # overall brightness, 0..1
+saturation = 0.8               # richer colours: how much white to take out, 0..1
+test = 0                       # hold light N at steady white and the rest dark, to find it; 0 = off
+fixtures = []                  # the lights; easiest to edit on the panel's DMX tab
+
 # --------------------------------------------------------------------------------------- hotkeys
 [hotkeys]
 cycle_mode = "Ctrl+Alt+M"
