@@ -199,12 +199,17 @@ const ITEMS: &[Item] = &{
         )),
         // 13 struts, 13 floating rocks and 8 ribs round the church: 30 rings of 14 sides.
         item(4, "bones", Free(30 * 14 * 6), [34; 3], CITY, true, Solid),
-        // 170 pieces of the portal, then towns of 96 boxes (82, 117 or 162 of them: the shader knows too).
+        // The town, box by box, in four parts: one shader for all of it is too big (see world_city.wgsl).
+        // 170 pieces of the portal, then towns of 96 boxes: 24 blocks of the street walls, 8 hanging towers and
+        // the towns on the bone (82, 117 or 162 of them all: the shader knows too).
+        item(4, "ring", Free(36), [170; 3], CITY, true, Solid),
+        item(4, "street", Free(36), [96 * 24; 3], CITY, true, Solid),
+        item(4, "towers", Free(36), [96 * 8; 3], CITY, true, Solid),
         item(
             4,
-            "city",
+            "towns",
             Free(36),
-            [170 + 96 * 82, 170 + 96 * 117, 170 + 96 * 162],
+            [96 * (82 - 32), 96 * (117 - 32), 96 * (162 - 32)],
             CITY,
             true,
             Solid,
@@ -310,12 +315,15 @@ const ITEMS: &[Item] = &{
 };
 
 /// What moves by itself enough to matter to an upscaler.
-const MOVING: [&str; 9] = [
+const MOVING: [&str; 12] = [
     "koi",
     "koi_far",
     "land_live",
     "bones",
-    "city",
+    "ring",
+    "street",
+    "towers",
+    "towns",
     "ships",
     "ground",
     "shards",
@@ -642,11 +650,7 @@ impl World {
 
         let modules: Vec<_> = SOURCES
             .iter()
-            .map(|(label, src)| {
-                #[cfg(test)]
-                let src = &tests::variant(src);
-                shader(device, label, &[COMMON, REACT, src])
-            })
+            .map(|(label, src)| shader(device, label, &[COMMON, REACT, src]))
             .collect();
         let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("world sky"),
@@ -1094,10 +1098,6 @@ impl World {
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         for (i, p) in pipelines.iter().enumerate() {
-            #[cfg(test)]
-            if !tests::ONLY.with(|o| o.get().is_none_or(|k| k == i)) {
-                continue;
-            }
             pass.set_pipeline(p);
             self.draw_item(pass, i);
         }
@@ -1112,10 +1112,6 @@ mod tests {
     use osc_core::cathedral::{CathedralState, World as Kind};
 
     const SIZE: [u32; 2] = [64, 40];
-    thread_local! {
-        /// Diagnosis: draw only this item.
-        pub static ONLY: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-    }
 
     /// Draw one frame and give back every colour channel.
     fn draw(gpu: &(wgpu::Device, wgpu::Queue), world: &mut World, s: &CathedralState) -> Vec<f32> {
@@ -1228,101 +1224,6 @@ mod tests {
             let px = draw(&gpu, &mut world, &s);
             assert!(px.iter().all(|&v| v == 0.0), "{kind:?} at level 0");
         }
-    }
-
-    /// Diagnosis: the city's shader with the parts named in `VARIANT` taken out.
-    pub fn variant(src: &str) -> String {
-        let mut out = src.to_owned();
-        let names = std::env::var("VARIANT").unwrap_or_default();
-        if !src.contains("fn vs_city(") {
-            return out;
-        }
-        let react = "if react() > 0.0 {";
-        for name in names.split('+') {
-            // (after this, the first of this, becomes this)
-            let (after, from, to) = match name {
-                "fs" => (
-                    "fn fs_city(",
-                    "    let cover",
-                    "    return vec4<f32>(v.n, 1.0);\n    let cover",
-                ),
-                "tune" => ("fn vs_city(", "let t = tune(b);", "var t: Tune;"),
-                "plot1" => ("fn plot(", react, "if react() > 9.0 {"),
-                "plot2" => ("o.rest = o.front;", react, "if react() > 9.0 {"),
-                "hang" => ("fn hang_radius(", react, "if react() > 9.0 {"),
-                "stack" => ("fn stack_of(", react, "if react() > 9.0 {"),
-                "rock" => ("fn rock_at(", react, "if react() > 9.0 {"),
-                "rib" => ("fn rib(", react, "if react() > 9.0 {"),
-                "relief" => ("fn relief(", react, "if react() > 9.0 {"),
-                "playing" => (
-                    "fn fs_city(",
-                    "let on = playing(",
-                    "let on = 0.0 * playing(",
-                ),
-                "windows" => (
-                    "fn fs_city(",
-                    "if react() <= 0.0 ||",
-                    "if react() <= 9.0 ||",
-                ),
-                "ring_only" => (
-                    "fn vs_city(",
-                    "let b = city_box(i);",
-                    "let b = city_box(i % 170u);",
-                ),
-                "street_only" => (
-                    "fn vs_city(",
-                    "let b = city_box(i);",
-                    "let b = city_box(170u + i % 2304u);",
-                ),
-                "hang_only" => (
-                    "fn vs_city(",
-                    "let b = city_box(i);",
-                    "let b = city_box(2474u + i % 768u);",
-                ),
-                "far_only" => (
-                    "fn vs_city(",
-                    "let b = city_box(i);",
-                    "let b = city_box(3242u + i % 4800u);",
-                ),
-                _ => continue,
-            };
-            let at = out.find(after).expect(after);
-            let k = at + out[at..].find(from).expect(from);
-            out.replace_range(k..k + from.len(), to);
-        }
-        out
-    }
-
-    /// Temporary: what of the Undercity's buildings hangs on Windows' software renderer.
-    #[test]
-    #[ignore = "diagnosis, run by diagnose.yml"]
-    fn diagnose_undercity() {
-        let Ok((device, queue, _)) = crate::offscreen::open() else {
-            eprintln!("no adapter");
-            return;
-        };
-        let layout = FrameLayout::new(&device);
-        let mut world = World::new(&device, &queue, &layout, &[1]);
-        let gpu = (device, queue);
-        let mut s = CathedralState::default();
-        let w = &mut s.world;
-        (w.kind, w.next, w.level, w.reveal) = (Kind::Undercity, Kind::Undercity, 1.0, 1.0);
-        let l = &mut s.land;
-        (l.travel, l.hue, l.bands, l.glow) = (37.0, 0.4, [1.0; 8], 1.0);
-        let amount = std::env::var("AMOUNT").map_or(1.0, |v| v.parse().unwrap());
-        (l.amount, l.height) = (amount, 1.5);
-        ONLY.with(|o| o.set(ITEMS.iter().position(|it| it.name == "city")));
-        for _ in 0..2 {
-            let t = std::time::Instant::now();
-            let px = draw(&gpu, &mut world, &s);
-            let nan = px.iter().filter(|v| !v.is_finite()).count();
-            let mean = px.iter().sum::<f32>() / px.len() as f32;
-            eprintln!(
-                "  drawn in {:?}, mean {mean}, not finite {nan}",
-                t.elapsed()
-            );
-        }
-        eprintln!("  DONE");
     }
 
     #[test]

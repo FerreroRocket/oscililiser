@@ -592,7 +592,6 @@ const RING: f32 = 6.0;
 const TANK: f32 = 7.0;
 const HOUSE: f32 = 8.0; // a room of a street wall; id = 256 x building + room
 
-const RING_BOXES: u32 = 170u;
 const PARTS: u32 = 96u;
 const STACKS: u32 = 13u;
 const LEVELS: u32 = 5u;
@@ -970,6 +969,9 @@ fn town(i: u32) -> Town {
     if i < NEAR_TOWNS {
         return near_town(i);
     }
+    return far_town(i);
+}
+fn far_town(i: u32) -> Town {
     let h = seed3(i, 100u);
     let g = seed3(i, 103u);
     let k = seed3(i, 106u);
@@ -1052,9 +1054,6 @@ struct Stack {
 fn stack_of(t: Town, i: u32, c: u32) -> Stack {
     let h = seed3(i * STACKS + c, 700u);
     let g = seed3(i * STACKS + c, 703u);
-    let r = (f32(c) + 0.6 * h.x) / f32(STACKS);
-    let a = f32(c) * 2.39996 + h.y * 1.6 + f32(i);
-    let d = pow(r, 0.7) * vec2<f32>(cos(a), sin(a));
     var o: Stack;
     if i < NEAR_TOWNS - 8u {
         // Somewhere on the face of the street wall.
@@ -1082,6 +1081,15 @@ fn stack_of(t: Town, i: u32, c: u32) -> Stack {
         o.step_y = 2.0;
         return o;
     }
+    return far_stack(t, i, c);
+}
+fn far_stack(t: Town, i: u32, c: u32) -> Stack {
+    let h = seed3(i * STACKS + c, 700u);
+    let g = seed3(i * STACKS + c, 703u);
+    let r = (f32(c) + 0.6 * h.x) / f32(STACKS);
+    let a = f32(c) * 2.39996 + h.y * 1.6 + f32(i);
+    let d = pow(r, 0.7) * vec2<f32>(cos(a), sin(a));
+    var o: Stack;
     o.w = mix(8.5, 3.0, r) * (0.65 + 0.8 * h.z);
     o.h = 1.7 + 3.0 * g.x * g.x;
     o.turn = (g.y - 0.5) * 1.5;
@@ -1164,21 +1172,12 @@ fn ring_box(i: u32) -> Box {
     b.kind = POLE;
     return b;
 }
-fn city_box(i: u32) -> Box {
-    if i < RING_BOXES {
-        return ring_box(i);
-    }
+// Part `j` of a town on the bone (counted from the first town of all).
+fn far_box(j: u32) -> Box {
     var b: Box;
-    let j = i - RING_BOXES;
     let ti = j / PARTS;
     let k = j % PARTS;
-    if ti < NEAR_TOWNS - 8u {
-        return street_box(ti, k, j);
-    }
-    let t = town(ti);
-    if ti < NEAR_TOWNS {
-        return hang_box(t, ti, k, j);
-    }
+    let t = far_town(ti);
     b.id = f32(j % 9973u) + 200.0;
     if !t.on {
         return b;
@@ -1189,7 +1188,7 @@ fn city_box(i: u32) -> Box {
     let way = select(1.0, -1.0, t.hangs > 0.5);
     b.lamp = vec4<f32>(t.p + t.out * 16.0 * u + vec3<f32>(0.0, way * 8.0 * u, 0.0), 26.0 * u);
     let c = select(k % STACKS, (k * 5u + 1u) % STACKS, k >= STACKS * (LEVELS + 1u));
-    let s = stack_of(t, ti, c);
+    let s = far_stack(t, ti, c);
     let foot = t.p + (t.side * s.at.x + t.up * s.at.y + t.out * s.at.z) * u;
     let top = foot + vec3<f32>(0.0, (s.levels - 0.5) * s.step_y * u, 0.0);
     if k < STACKS * LEVELS {
@@ -1242,7 +1241,7 @@ fn city_box(i: u32) -> Box {
         b.kind = MAST;
         if e == 8u {
             // The arm swings on the mast before it.
-            let s7 = stack_of(t, ti, ((k - 1u) * 5u + 1u) % STACKS);
+            let s7 = far_stack(t, ti, ((k - 1u) * 5u + 1u) % STACKS);
             let h7 = seed3(j - 1u, 300u);
             let g7 = seed3(j - 1u, 303u);
             let l7 = (7.0 + 24.0 * h7.x * h7.x) * u;
@@ -1357,9 +1356,28 @@ fn playing(live: vec4<f32>, r: f32, cell: vec2<f32>, up: f32, blur: f32) -> f32 
     let swept = smoothstep(0.55 * r, 0.55 * r + 0.35, live.w);
     return max(on * (0.35 + 0.65 * F.land2.w), swept * 1.15);
 }
+// The boxes are drawn in four parts, each with a shader of its own: the portal's ring, the street walls, the
+// hanging towers and the towns on the bone. One shader for all of them is so big that Windows' software renderer
+// never finished drawing it.
 @vertex
-fn vs_city(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CityV {
-    let b = city_box(i);
+fn vs_ring(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CityV {
+    return box_corner(ring_box(i), v);
+}
+@vertex
+fn vs_street(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CityV {
+    return box_corner(street_box(i / PARTS, i % PARTS, i), v);
+}
+@vertex
+fn vs_towers(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CityV {
+    let j = (NEAR_TOWNS - 8u) * PARTS + i;
+    let ti = j / PARTS;
+    return box_corner(hang_box(near_town(ti), ti, j % PARTS, j), v);
+}
+@vertex
+fn vs_towns(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CityV {
+    return box_corner(far_box(NEAR_TOWNS * PARTS + i), v);
+}
+fn box_corner(b: Box, v: u32) -> CityV {
     var o: CityV;
     o.pos = NOWHERE;
     if b.half.x == 0.0 {
@@ -1426,7 +1444,22 @@ fn neon_at_rest(h: f32) -> vec3<f32> {
     return select(vec3<f32>(0.45, 1.0, 0.30), violet(), h > 0.88);
 }
 @fragment
-fn fs_city(v: CityV) -> @location(0) vec4<f32> {
+fn fs_ring(v: CityV) -> @location(0) vec4<f32> {
+    return box_light(v);
+}
+@fragment
+fn fs_street(v: CityV) -> @location(0) vec4<f32> {
+    return box_light(v);
+}
+@fragment
+fn fs_towers(v: CityV) -> @location(0) vec4<f32> {
+    return box_light(v);
+}
+@fragment
+fn fs_towns(v: CityV) -> @location(0) vec4<f32> {
+    return box_light(v);
+}
+fn box_light(v: CityV) -> vec4<f32> {
     let cover = there(v.p, v.pos.xy, solid(CITY), 6.0);
     // The houses of a street wall look like one house from room to room.
     let house = v.info.x == HOUSE;
