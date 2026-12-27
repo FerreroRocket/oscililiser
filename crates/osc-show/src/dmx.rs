@@ -7,7 +7,9 @@
 
 use crate::layout::{Position, build};
 use osc_core::config::{FlashConfig, RigPlacement};
-use osc_core::dmx::{Channel, DmxConfig, DmxFixture, LightId, LightKind, LightPlace, UNIVERSE};
+use osc_core::dmx::{
+    Channel, DmxConfig, DmxFixture, LightId, LightKind, LightPlace, TestAim, UNIVERSE,
+};
 use osc_core::rig::{Fixture, FixtureKind, LaserShape, MAX_LASER_RAYS, Vec3, laser_rays};
 use osc_core::scene::{Rgb, SceneParams};
 use std::collections::VecDeque;
@@ -120,7 +122,13 @@ impl DmxDesk {
         for (i, (lamp, f)) in self.lamps.iter_mut().zip(&cfg.fixtures).enumerate() {
             let mut want = 0.0;
             if cfg.test != 0 {
-                lamp.aim = [0.0; 2];
+                let to = match cfg.test_aim {
+                    TestAim::Up => [0.0, 1.0, 0.0],
+                    TestAim::Front => [0.0, 0.0, -1.0],
+                    TestAim::Left => [-1.0, 0.0, 0.0],
+                    TestAim::Right => [1.0, 0.0, 0.0],
+                };
+                lamp.aim = aim(f, to, false, [0.0; 2]);
                 lamp.color = [1.0; 3];
                 want = f32::from(u8::from(i + 1 == usize::from(cfg.test)));
             } else if f.follow == LightId::Strobe {
@@ -238,6 +246,19 @@ fn find<'a>(
         .get(i)
         .filter(|f| f.kind == kind)?;
     Some((f, matches!(place, LightPlace::Top | LightPlace::Front)))
+}
+
+/// Where the light `f` follows points, as a standing head should show it (hanging lights are mirrored), with
+/// length 1. `None` = it isn't in the scene.
+pub fn virtual_aim(f: &DmxFixture, scene: &SceneParams, rig: &RigPlacement) -> Option<Vec3> {
+    let places = build(rig, 16.0 / 9.0);
+    let (v, hung) = find(f.follow, &places, scene)?;
+    let mut d = direction(v);
+    if hung {
+        d[1] = -d[1];
+    }
+    let len = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+    (len > 1e-6).then(|| d.map(|v| v / len))
 }
 
 /// Where a virtual light points: for a laser with separate beams, the middle of the lit ones.
@@ -588,6 +609,15 @@ mod tests {
         c.dmx.test = 2;
         let u = show(&mut d, 2.0, &s, &c);
         assert_eq!((u[0], &u[10..13]), (0, &[128, 255, 255][..]));
+        // Pointed at the viewers' right: a quarter turn, and level.
+        c.dmx.test_aim = TestAim::Right;
+        let u = show(&mut d, 2.5, &s, &c);
+        assert_eq!(u[10], 170, "(90 of 540 degrees above the middle)");
+        c.dmx.fixtures[1].invert_pan = true;
+        assert_eq!(show(&mut d, 2.6, &s, &c)[10], 85);
+        c.dmx.fixtures[1].invert_pan = false;
+        c.dmx.test_aim = TestAim::Up;
+        show(&mut d, 2.7, &s, &c);
         // Dark: the head stays put.
         let u = d.dark(3.0, &c.dmx);
         assert_eq!((u[0], &u[10..12]), (0, &[128, 0][..]));

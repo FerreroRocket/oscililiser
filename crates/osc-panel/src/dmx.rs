@@ -13,6 +13,8 @@ use toml::Value;
 const LIGHTS: &str = "dmx.fixtures";
 /// Holds one light at steady white.
 pub const TEST: &str = "dmx.test";
+/// Where that light points.
+pub const TEST_AIM: &str = "dmx.test_aim";
 
 /// `dmx.output` values and their labels.
 const OUTPUTS: [(&str, &str); 4] = [
@@ -27,46 +29,62 @@ struct Layout {
     label: &'static str,
     channels: &'static str,
     dimmer_range: [u8; 2],
+    /// How far a moving head tilts, degrees.
+    tilt_range: f32,
 }
 
 /// Off is 0, dimming runs from 8 to 134, above that the light strobes by itself.
 const HEAD_DIMMER: [u8; 2] = [8, 134];
 
-const LAYOUTS: [Layout; 7] = [
+const LAYOUTS: [Layout; 8] = [
     Layout {
         label: "Dimmer only · 1 ch",
         channels: "dimmer",
         dimmer_range: [0, 255],
+        tilt_range: 270.0,
     },
     Layout {
         label: "RGB · 3 ch",
         channels: "red green blue",
         dimmer_range: [0, 255],
+        tilt_range: 270.0,
     },
     Layout {
         label: "RGBW · 4 ch",
         channels: "red green blue white",
         dimmer_range: [0, 255],
+        tilt_range: 270.0,
     },
     Layout {
         label: "RGB par · 7 ch",
         channels: "dimmer red green blue 0 0 0",
         dimmer_range: [0, 255],
+        tilt_range: 270.0,
     },
     Layout {
         label: "RGBW par · 8 ch",
         channels: "dimmer red green blue white 0 0 0",
         dimmer_range: [0, 255],
+        tilt_range: 270.0,
     },
     Layout {
-        label: "RGBW moving head · 9 ch",
+        label: "RGBW moving head, speed on 8 · 9 ch",
         channels: "pan tilt dimmer red green blue white 0 0",
         dimmer_range: HEAD_DIMMER,
+        tilt_range: 270.0,
+    },
+    // Small 7 x LED wash heads whose manual has "Pan&Tilt Speed" third. The speed runs from fast (0) to slow.
+    Layout {
+        label: "RGBW moving head, speed on 3 · 9 ch",
+        channels: "pan tilt 0 dimmer red green blue white 0",
+        dimmer_range: HEAD_DIMMER,
+        tilt_range: 210.0,
     },
     Layout {
         label: "RGBW moving head · 14 ch",
         channels: "pan pan_fine tilt tilt_fine 0 dimmer red green blue white 0 0 0 0",
         dimmer_range: HEAD_DIMMER,
+        tilt_range: 270.0,
     },
 ];
 
@@ -597,6 +615,7 @@ fn editor(panel: &mut Panel, ui: &mut Ui, mut all: Vec<DmxFixture>) {
         if let Some(k) = combo(ui, "dmx-layout", w, shown, options, current.as_ref()) {
             l.channels = LAYOUTS[k].channels();
             l.dimmer_range = LAYOUTS[k].dimmer_range;
+            l.tilt_range = LAYOUTS[k].tilt_range;
             l.address = l.address.min((UNIVERSE + 1 - l.channels.len()) as u16);
             changed = true;
         }
@@ -627,6 +646,9 @@ fn editor(panel: &mut Panel, ui: &mut Ui, mut all: Vec<DmxFixture>) {
     }
     if l.moves() {
         ui.add_space(2.0);
+        if panel.settings.i64_at(TEST) == i as i64 + 1 {
+            aim_test(panel, ui);
+        }
         changed |= axis(
             ui,
             "PAN",
@@ -651,6 +673,31 @@ fn editor(panel: &mut Panel, ui: &mut Ui, mut all: Vec<DmxFixture>) {
     if changed {
         save(panel, &all);
     }
+}
+
+/// Points the light under test somewhere known, to set up its pan and tilt.
+fn aim_test(panel: &mut Panel, ui: &mut Ui) {
+    let now = panel.settings.str_at(TEST_AIM);
+    row(ui, "POINT IT", "Where the light should point now", |ui| {
+        for (value, label) in [
+            ("up", "UP"),
+            ("front", "TO VIEWERS"),
+            ("left", "LEFT"),
+            ("right", "RIGHT"),
+        ] {
+            let color = if now == value { AMBER } else { GREEN };
+            if crt_button(ui, label, color).clicked() {
+                set(panel, TEST_AIM, Value::String(value.into()));
+            }
+        }
+    });
+    crt_wrapped(
+        ui,
+        "Left and right as you look at the screen. TO VIEWERS points elsewhere? Change pan's TURN BY. Left and \
+         right swapped? Reverse pan. Not level? Change tilt's RANGE.",
+        DIM,
+        16.0,
+    );
 }
 
 fn channel_label(c: Channel) -> String {
@@ -795,7 +842,9 @@ mod tests {
         assert_eq!(p.settings().i64_at(TEST), 0);
         add(&mut p);
         set(&mut p, TEST, Value::Integer(1));
+        set(&mut p, TEST_AIM, Value::String("left".into()));
         remove(&mut p);
         assert_eq!(p.settings().i64_at(TEST), 0);
+        assert_eq!(p.settings().str_at(TEST_AIM), "up");
     }
 }

@@ -25,6 +25,21 @@ pub enum DmxOutput {
     Sacn,
 }
 
+/// Where a moving head under test points: as you look at the screen, with the light standing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestAim {
+    /// Straight up: the middle of its range.
+    #[default]
+    Up,
+    /// Level, away from the screen towards the viewers.
+    Front,
+    /// Level, to the viewers' left.
+    Left,
+    /// Level, to the viewers' right.
+    Right,
+}
+
 /// `[dmx]`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +62,8 @@ pub struct DmxConfig {
     pub saturation: f32,
     /// Hold light N (from 1) at steady white and everything else dark, to find it. 0 = off.
     pub test: u16,
+    /// Where the light under test points, to check its pan and tilt.
+    pub test_aim: TestAim,
     /// The lights.
     pub fixtures: Vec<DmxFixture>,
 }
@@ -63,6 +80,7 @@ impl Default for DmxConfig {
             brightness: 1.0,
             saturation: 0.8,
             test: 0,
+            test_aim: TestAim::Up,
             fixtures: Vec::new(),
         }
     }

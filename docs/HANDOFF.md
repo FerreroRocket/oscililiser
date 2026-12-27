@@ -9,12 +9,9 @@ Updated 2026-12-26: v0.9.0 (busier lasers, DMX lights), built on v0.8.6 (Phases 
     v0.5.0 (the Cathedral), v0.6.0 (its new look), v0.6.1 (faster),
     v0.7.0 (reactive worlds), v0.8.0 (DLSS), v0.8.5 (3D, controllers, FPV drone),
     v0.8.6 (explosions on the beat).
-- **Branches:** v0.9.0 was built on `claude/gracious-noether-0pm1pk`, which merges the Cathedral branch (`claude/dazzling-mayer-8ji8k0`,
-  v0.8.6) with the lasers and DMX. `main` is still at v0.4.0: start new work from `release`, not `main`, until they are merged.
-- **Phase 15** (drops, blinders, Oscilliscape) went up as one PR from `phase-15-oscilliscape` to `main`. Check it is merged, then start new work from `main`:
-  one branch and one PR (base `main`) per phase.
+- **Branches:** everything up to v0.9.0 is in `main`: start new work there. The `release` branch only triggers the release build.
 - **Phase 16** (the Cathedral: a walk-in church that plays the music, `osc-app --cathedral` or the panel's Cathedral tab) is on
-  `claude/dazzling-mayer-8ji8k0`: released as v0.5.0, v0.6.0 and v0.6.1, not merged to `main`, no PR. The user tried a first build and liked it; their six wishes are in
+  `claude/dazzling-mayer-8ji8k0`: released as v0.5.0, v0.6.0 and v0.6.1. The user tried a first build and liked it; their six wishes are in
   ("After the user's first try" in PHASE16.md). The classic look runs at 140-180 fps at 3440x1440 on their PC.
   They found it dated ("2010"), so there is now a new look (`cathedral.look`, default `new`; `classic` or key `G` for 0.5.0's
   picture), released as v0.6.0; the user says it's looking good: see "The new look" in PHASE16.md.
@@ -76,8 +73,9 @@ Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `d
   as one draw, so they are four (`ring`, `street`, `towers`, `towns` in `world_city.wgsl`). Keep new shaders apart too. CI stops after 60 minutes.
 - **Untested on real hardware:**
   - MX450 frame time. The estimate is about 6 ms at Medium, 1080p. If it stutters, use Low quality.
-  - DMX: only simulated receivers and a pseudo-terminal so far. The user has an Usangreen USB adapter; its chip is not confirmed
-    to be Open DMX style (serial). If it doesn't show up as a COM port, it needs another driver path.
+  - DMX: the user's adapter (Usangreen, USB) works. Their light is a 7-LED wash head, 9 or 14 channels, pan 540°, tilt 210° by its
+    channel table, motor speed on channel 3 (9 ch) or 5 (14 ch). It moved the wrong way at times with v0.9.0, which had no layout
+    for its 9-channel mode. Channels after the speed are assumed, not read: ask for the next page of the manual.
   - Windows-only paths: the edge-mode stage path, quality auto-switching, F1 opening the panel.
 - **Lasers:** lit about a third of the time on the test tracks (before: a fifth). No verdict from the user yet. Knobs: `show.desk.laser_beats`,
   `laser_support_beats`, `laser_sheet_share`, `hold_beats`.

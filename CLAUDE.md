@@ -35,7 +35,8 @@ TOML config (serde) hot-reloaded with notify.
 - `osc-lab eval [--detail]`
 - `osc-lab direct --audio <dir>`
 - `osc-lab latency`
-- `osc-lab show --audio <dir> [--only name]` (desk metrics), `osc-lab blinders [--only name]`, `osc-lab voices <track> --out dir`
+- `osc-lab show --audio <dir> [--only name]` (desk metrics), `osc-lab blinders [--only name]`, `osc-lab voices <track> --out dir`,
+  `osc-lab dmx [--only name]` (how well real moving heads follow)
 - `osc-lab render <track> --at t --out f.png`, or `--clip a..b --out c.mp4`, with `[--style stage|hybrid|scope|classic|oscilliscape]
   [--quality low|medium|high] [--edge]`. Without a GPU, set `WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless`.
 - `osc-lab cathedral <track|annotation.toml> --at t --out f.png`, or `--clip a..b --out c.mp4`, with
