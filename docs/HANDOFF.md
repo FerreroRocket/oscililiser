@@ -70,7 +70,7 @@ Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `d
   - The Twinkly tree has no rig to follow in Oscilliscape, so it shows only its glow and the strobe.
 - **The user's own settings** have both flash limits switched off, sync-out on and the arena rig: test with that setup too.
 - **CI's renderer** (Windows' software one, "Microsoft Basic Render Driver") can't cope with very big shaders: the Undercity's boxes hung it
-  as one draw, so they are four (`ring`, `street`, `towers`, `towns` in `world_city.wgsl`). Keep new shaders apart too. CI stops after 60 minutes.
+  as one draw, so they are four (`ring`, `street`, `towers`, `towns` in `world_city.wgsl`). Keep new shaders apart too. CI takes 50-65 minutes and stops after 90.
 - **Untested on real hardware:**
   - MX450 frame time. The estimate is about 6 ms at Medium, 1080p. If it stutters, use Low quality.
   - DMX: the user's adapter (Usangreen, USB) works. Their light is a 7-LED wash head, 9 or 14 channels, pan 540°, tilt 210° by its
