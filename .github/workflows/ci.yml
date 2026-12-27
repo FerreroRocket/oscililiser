@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, claude/gracious-noether-0pm1pk]
+    branches: [main]
   pull_request:
 
 concurrency:

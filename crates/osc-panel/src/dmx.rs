@@ -36,7 +36,7 @@ struct Layout {
 /// Off is 0, dimming runs from 8 to 134, above that the light strobes by itself.
 const HEAD_DIMMER: [u8; 2] = [8, 134];
 
-const LAYOUTS: [Layout; 8] = [
+const LAYOUTS: [Layout; 9] = [
     Layout {
         label: "Dimmer only · 1 ch",
         channels: "dimmer",
@@ -73,11 +73,18 @@ const LAYOUTS: [Layout; 8] = [
         dimmer_range: HEAD_DIMMER,
         tilt_range: 270.0,
     },
-    // Small 7 x LED wash heads whose manual has "Pan&Tilt Speed" third. The speed runs from fast (0) to slow.
+    // Small 7 x LED wash heads whose manual has "Pan&Tilt Speed" third (fifth with 14 channels), then a dimmer
+    // that only dims, the colours, and "Rest" (a reset) last. The speed runs from fast (0) to slow.
     Layout {
         label: "RGBW moving head, speed on 3 · 9 ch",
         channels: "pan tilt 0 dimmer red green blue white 0",
-        dimmer_range: HEAD_DIMMER,
+        dimmer_range: [0, 255],
+        tilt_range: 210.0,
+    },
+    Layout {
+        label: "RGBW moving head, plain dimmer · 14 ch",
+        channels: "pan pan_fine tilt tilt_fine 0 dimmer red green blue white 0 0 0 0",
+        dimmer_range: [0, 255],
         tilt_range: 210.0,
     },
     Layout {
@@ -87,6 +94,15 @@ const LAYOUTS: [Layout; 8] = [
         tilt_range: 270.0,
     },
 ];
+
+/// The layout a light has. Some differ only in what their dimmer does.
+fn layout_of(l: &DmxFixture) -> Option<usize> {
+    let same = |x: &Layout| x.channels() == l.channels;
+    let exact = LAYOUTS
+        .iter()
+        .position(|x| same(x) && x.dimmer_range == l.dimmer_range);
+    exact.or_else(|| LAYOUTS.iter().position(same))
+}
 
 impl Layout {
     fn channels(&self) -> Vec<Channel> {
@@ -605,7 +621,7 @@ fn editor(panel: &mut Panel, ui: &mut Ui, mut all: Vec<DmxFixture>) {
 
     ui.add_space(2.0);
     row(ui, "LAYOUT", "What each of its channels does", |ui| {
-        let current = LAYOUTS.iter().position(|x| x.channels() == l.channels);
+        let current = layout_of(l);
         let shown = current.map_or("Custom", |k| LAYOUTS[k].label);
         let options = LAYOUTS
             .iter()
@@ -826,6 +842,17 @@ mod tests {
         for l in &LAYOUTS {
             let n: usize = l.label.split(' ').rev().nth(1).unwrap().parse().unwrap();
             assert_eq!(l.channels().len(), n, "{}", l.label);
+        }
+        // Each one is recognised again, also after its dimmer was changed.
+        for (k, x) in LAYOUTS.iter().enumerate() {
+            let mut l = DmxFixture {
+                channels: x.channels(),
+                dimmer_range: x.dimmer_range,
+                ..DmxFixture::default()
+            };
+            assert_eq!(layout_of(&l), Some(k), "{}", x.label);
+            l.dimmer_range = [1, 99];
+            assert!(layout_of(&l).is_some());
         }
         let l = DmxFixture {
             brightness: 0.7,

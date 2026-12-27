@@ -31,7 +31,8 @@ Virtual lights that suit static lights: blinders, or spotlights (their aim is ig
 - With pan and tilt in the middle, the head should point straight up (or down, if it hangs). **Turn by** corrects which way it
   faces, **reverse** swaps the direction, and **only from … to …** keeps it off things it shouldn't hit.
 - **Dimmer:** on many small heads the dimmer channel only dims from 8 to 134 and strobes by itself above that. Set the part that
-  dims, or the light will flash outside the safety limits.
+  dims, or the light will flash outside the safety limits. If the manual says plain "0-255, 0-100 %", use 0 to 255, then press
+  **TEST**: the light must stay steady. If it flashes, go back to 8 to 134.
 - Colour wheels aren't supported: set that channel to its "open/white" value.
 
 ## Outputs

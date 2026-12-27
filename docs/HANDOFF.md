@@ -75,7 +75,9 @@ Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `d
   - MX450 frame time. The estimate is about 6 ms at Medium, 1080p. If it stutters, use Low quality.
   - DMX: the user's adapter (Usangreen, USB) works. Their light is a 7-LED wash head, 9 or 14 channels, pan 540°, tilt 210° by its
     channel table, motor speed on channel 3 (9 ch) or 5 (14 ch). It moved the wrong way at times with v0.9.0, which had no layout
-    for its 9-channel mode. Channels after the speed are assumed, not read: ask for the next page of the manual.
+    for its 9-channel mode. By its manual the speed is followed by dimmer (0-255, dims only), red, green, blue, white, and a
+    reset last. v0.9.1 dims it to 134 only; the layouts were corrected after that. They also have an AVSL PAR-12 (154.033): the
+    "RGBW par · 8 ch" layout fits it.
   - Windows-only paths: the edge-mode stage path, quality auto-switching, F1 opening the panel.
 - **Lasers:** lit about a third of the time on the test tracks (before: a fifth). No verdict from the user yet. Knobs: `show.desk.laser_beats`,
   `laser_support_beats`, `laser_sheet_share`, `hold_beats`.
