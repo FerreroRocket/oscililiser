@@ -1,15 +1,15 @@
 # Handoff: read this first
 
-Updated 2026-12-26: v0.9.0 (busier lasers, DMX lights), built on v0.8.6 (Phases 16-19).
+Updated 2026-12-27: v0.9.1 (a second 9-channel layout and an aiming test for DMX heads), after v0.9.0 (busier lasers, DMX lights), built on v0.8.6 (Phases 16-19).
 
 ## Where things stand
-- **Latest release:** v0.9.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.9.0
+- **Latest release:** v0.9.1 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.9.1
   - It has a portable zip and an Inno Setup installer, built from the `release` branch.
   - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets), v0.3.0 (light show), v0.3.1 (more lights), v0.4.0 (Oscilliscape),
     v0.5.0 (the Cathedral), v0.6.0 (its new look), v0.6.1 (faster),
     v0.7.0 (reactive worlds), v0.8.0 (DLSS), v0.8.5 (3D, controllers, FPV drone),
-    v0.8.6 (explosions on the beat).
-- **Branches:** everything up to v0.9.0 is in `main`: start new work there. The `release` branch only triggers the release build.
+    v0.8.6 (explosions on the beat), v0.9.0 (DMX lights, busier lasers).
+- **Branches:** everything up to v0.9.0 is in `main`. v0.9.1 was built on `claude/gracious-noether-0pm1pk`: check it is merged, then start from `main`. The `release` branch only triggers the release build.
 - **Phase 16** (the Cathedral: a walk-in church that plays the music, `osc-app --cathedral` or the panel's Cathedral tab) is on
   `claude/dazzling-mayer-8ji8k0`: released as v0.5.0, v0.6.0 and v0.6.1. The user tried a first build and liked it; their six wishes are in
   ("After the user's first try" in PHASE16.md). The classic look runs at 140-180 fps at 3440x1440 on their PC.
@@ -32,7 +32,7 @@ Updated 2026-12-26: v0.9.0 (busier lasers, DMX lights), built on v0.8.6 (Phases 
 - **Explosions on the beat** released as v0.8.6: see "Bursting on the beat" in PHASE16.md.
 - **Licence:** GPL-3.0 (the user's choice), with a permission to combine it with NVIDIA's SDK (`LICENSE-EXCEPTION`). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
-- **Version:** root `Cargo.toml` is at 0.9.0. Bump it for the next release.
+- **Version:** root `Cargo.toml` is at 0.9.1. Bump it for the next release.
 
 ## What the app does now (brief)
 Live WASAPI loopback goes to analysis: tempo/beat PLL, sections, drops, onsets, sweeps, motifs and impacts. The Director turns
