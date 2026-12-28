@@ -345,8 +345,9 @@ struct OpenUsb {
 }
 
 impl OpenUsb {
-    /// 513 slots of 11 bits at 4 µs, and a little for the adapter's own buffering.
-    const FRAME: Duration = Duration::from_micros(513 * 44 + 1500);
+    /// 513 slots of 11 bits at 4 µs, and time for the driver and the adapter to pass them on: a break that
+    /// comes too early cuts the frame off, and the lights may jump.
+    const FRAME: Duration = Duration::from_micros(513 * 44 + 4000);
 
     fn new(port: Box<dyn SerialPort>) -> OpenUsb {
         OpenUsb {

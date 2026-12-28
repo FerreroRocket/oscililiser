@@ -117,6 +117,9 @@ impl Panel {
         if self.settings.i64_at(crate::dmx::TEST) != 0 {
             self.reset_key(crate::dmx::TEST);
         }
+        if self.settings.str_at(crate::dmx::TEST_AIM) != "up" {
+            self.reset_key(crate::dmx::TEST_AIM);
+        }
     }
 
     pub fn settings(&self) -> &dyn Settings {

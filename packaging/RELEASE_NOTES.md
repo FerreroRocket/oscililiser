@@ -1,3 +1,11 @@
+## New in 0.9.1: moving heads that point the right way
+- **A layout for more moving heads:** small wash heads with the motor speed on channel 3 in 9-channel mode now have their own layout. With the old one, such a head turned sluggishly, showed the wrong colours and could set off its own strobe. If your light's manual lists "Pan&Tilt Speed" third, choose **RGBW moving head, speed on 3 · 9 ch** on the DMX tab. A light you already set up keeps its old layout until you change it.
+- **Aiming test:** while **TEST** is on, point the head **UP**, **TO VIEWERS**, **LEFT** or **RIGHT** and correct its direction and range right there. How to: https://github.com/FerreroRocket/oscililiser/blob/release/docs/DMX.md
+- **Steadier USB signal:** a little more time between DMX updates, so that one can't cut off the one before it.
+- **The Undercity with reactive worlds** no longer freezes on PCs without a proper graphics card. It looks the same as before.
+- These DMX changes haven't been tried on a real light yet. The layout beyond the speed channel follows similar lights, so check it against your manual.
+- The flash safety limits are unchanged.
+
 ## New in 0.9.0: real DMX lights and busier lasers
 - **Real stage lights over DMX:** the new **DMX** tab sends the show to static lights and moving heads, up to 64 of them. Each one copies a virtual light you pick: its colour, its brightness and, for moving heads, where it points. Several can copy the same one.
 - **Outputs:** plain USB-to-DMX adapters that show up as a COM port, ENTTEC DMX USB Pro types, and Art-Net or sACN over the network. Setup guide: https://github.com/FerreroRocket/oscililiser/blob/release/docs/DMX.md

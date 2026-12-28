@@ -480,8 +480,11 @@ fn dmx(off: &mut Offscreen, out: &Path, t: Option<f64>) {
         ("panel_dmx_head.png", 0, SIZE),
         ("panel_dmx_par.png", 2, SIZE),
         ("panel_dmx_min.png", 0, MIN),
+        ("panel_dmx_aim.png", 0, [SIZE[0], 1100]),
     ] {
         p.dmx_light = i;
+        let test = i64::from(name.contains("aim"));
+        p.apply("dmx.test", Value::Integer(test)).unwrap();
         save_sized(
             &out.join(name),
             &off.render(&mut p, size, 3, vec![], t),

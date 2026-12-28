@@ -329,7 +329,8 @@ follows a virtual light by name (`LightId`: `floor.spotlight.2`, `left.blinder.1
 `try_send`; the `dmx` thread (`osc-app/src/dmx.rs`) maps them with `osc_show::dmx` (pure) and sends them over a USB adapter,
 Art-Net or sACN.
 - **Aim:** mid-range, a head points straight away from its base. A light that follows a truss light is mirrored, so it can stand
-  on the floor. Of the pan/tilt pairs that hit the same spot, the closest one is used.
+  on the floor. Of the pan/tilt pairs that hit the same spot, the closest one is used. `dmx.test_aim` points the light under
+  test up, at the viewers, left or right, to set up its directions. `osc-lab dmx` measures how well a head of ordinary speed follows.
 - **Safety (rule 6):** real lights fill a room, so `FlashMeter` counts flashes for each lamp and for the whole room, and refuses
   those above `flash.max_per_second` (32 with `limit_rate` off; the normal limit again whenever strobes are off). The strobe and
   blinders have been through the FlashLimiter already.

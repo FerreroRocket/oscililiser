@@ -1,20 +1,17 @@
 # Handoff: read this first
 
-Updated 2026-12-26: v0.9.0 (busier lasers, DMX lights), built on v0.8.6 (Phases 16-19).
+Updated 2026-12-27: v0.9.1 (a second 9-channel layout and an aiming test for DMX heads), after v0.9.0 (busier lasers, DMX lights), built on v0.8.6 (Phases 16-19).
 
 ## Where things stand
-- **Latest release:** v0.9.0 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.9.0
+- **Latest release:** v0.9.1 (pre-release), https://github.com/FerreroRocket/oscililiser/releases/tag/v0.9.1
   - It has a portable zip and an Inno Setup installer, built from the `release` branch.
   - Earlier releases: v0.1.0 (first build), v0.2.0 (colour presets), v0.3.0 (light show), v0.3.1 (more lights), v0.4.0 (Oscilliscape),
     v0.5.0 (the Cathedral), v0.6.0 (its new look), v0.6.1 (faster),
     v0.7.0 (reactive worlds), v0.8.0 (DLSS), v0.8.5 (3D, controllers, FPV drone),
-    v0.8.6 (explosions on the beat).
-- **Branches:** v0.9.0 was built on `claude/gracious-noether-0pm1pk`, which merges the Cathedral branch (`claude/dazzling-mayer-8ji8k0`,
-  v0.8.6) with the lasers and DMX. `main` is still at v0.4.0: start new work from `release`, not `main`, until they are merged.
-- **Phase 15** (drops, blinders, Oscilliscape) went up as one PR from `phase-15-oscilliscape` to `main`. Check it is merged, then start new work from `main`:
-  one branch and one PR (base `main`) per phase.
+    v0.8.6 (explosions on the beat), v0.9.0 (DMX lights, busier lasers).
+- **Branches:** everything up to v0.9.0 is in `main`. v0.9.1 was built on `claude/gracious-noether-0pm1pk`: check it is merged, then start from `main`. The `release` branch only triggers the release build.
 - **Phase 16** (the Cathedral: a walk-in church that plays the music, `osc-app --cathedral` or the panel's Cathedral tab) is on
-  `claude/dazzling-mayer-8ji8k0`: released as v0.5.0, v0.6.0 and v0.6.1, not merged to `main`, no PR. The user tried a first build and liked it; their six wishes are in
+  `claude/dazzling-mayer-8ji8k0`: released as v0.5.0, v0.6.0 and v0.6.1. The user tried a first build and liked it; their six wishes are in
   ("After the user's first try" in PHASE16.md). The classic look runs at 140-180 fps at 3440x1440 on their PC.
   They found it dated ("2010"), so there is now a new look (`cathedral.look`, default `new`; `classic` or key `G` for 0.5.0's
   picture), released as v0.6.0; the user says it's looking good: see "The new look" in PHASE16.md.
@@ -35,7 +32,7 @@ Updated 2026-12-26: v0.9.0 (busier lasers, DMX lights), built on v0.8.6 (Phases 
 - **Explosions on the beat** released as v0.8.6: see "Bursting on the beat" in PHASE16.md.
 - **Licence:** GPL-3.0 (the user's choice), with a permission to combine it with NVIDIA's SDK (`LICENSE-EXCEPTION`). `Cargo.toml` uses `license = "GPL-3.0-only"`. Ask the user if it should be
   "-or-later".
-- **Version:** root `Cargo.toml` is at 0.9.0. Bump it for the next release.
+- **Version:** root `Cargo.toml` is at 0.9.1. Bump it for the next release.
 
 ## What the app does now (brief)
 Live WASAPI loopback goes to analysis: tempo/beat PLL, sections, drops, onsets, sweeps, motifs and impacts. The Director turns
@@ -73,11 +70,14 @@ Architecture and contracts are in `docs/PLAN.md`. Stage-by-stage detail is in `d
   - The Twinkly tree has no rig to follow in Oscilliscape, so it shows only its glow and the strobe.
 - **The user's own settings** have both flash limits switched off, sync-out on and the arena rig: test with that setup too.
 - **CI's renderer** (Windows' software one, "Microsoft Basic Render Driver") can't cope with very big shaders: the Undercity's boxes hung it
-  as one draw, so they are four (`ring`, `street`, `towers`, `towns` in `world_city.wgsl`). Keep new shaders apart too. CI stops after 60 minutes.
+  as one draw, so they are four (`ring`, `street`, `towers`, `towns` in `world_city.wgsl`). Keep new shaders apart too. CI takes 50-65 minutes and stops after 90.
 - **Untested on real hardware:**
   - MX450 frame time. The estimate is about 6 ms at Medium, 1080p. If it stutters, use Low quality.
-  - DMX: only simulated receivers and a pseudo-terminal so far. The user has an Usangreen USB adapter; its chip is not confirmed
-    to be Open DMX style (serial). If it doesn't show up as a COM port, it needs another driver path.
+  - DMX: the user's adapter (Usangreen, USB) works. Their light is a 7-LED wash head, 9 or 14 channels, pan 540°, tilt 210° by its
+    channel table, motor speed on channel 3 (9 ch) or 5 (14 ch). It moved the wrong way at times with v0.9.0, which had no layout
+    for its 9-channel mode. By its manual the speed is followed by dimmer (0-255, dims only), red, green, blue, white, and a
+    reset last. v0.9.1 dims it to 134 only; the layouts were corrected after that. They also have an AVSL PAR-12 (154.033): the
+    "RGBW par · 8 ch" layout fits it.
   - Windows-only paths: the edge-mode stage path, quality auto-switching, F1 opening the panel.
 - **Lasers:** lit about a third of the time on the test tracks (before: a fifth). No verdict from the user yet. Knobs: `show.desk.laser_beats`,
   `laser_support_beats`, `laser_sheet_share`, `hold_beats`.

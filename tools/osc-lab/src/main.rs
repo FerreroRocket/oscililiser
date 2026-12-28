@@ -17,6 +17,7 @@ mod cathedral;
 mod cathedral_hits;
 mod cathedral_song;
 mod direct;
+mod dmx;
 mod eval;
 mod eval_character;
 mod eval_patterns;
@@ -242,6 +243,18 @@ enum Cmd {
         out: PathBuf,
         /// Simulated frame rate. Hz.
         #[arg(long, default_value_t = 60.0)]
+        fps: f64,
+        /// Only tracks whose file name contains this.
+        #[arg(long)]
+        only: Option<String>,
+    },
+    /// How well real moving heads can follow the show: aim errors and long swings while lit.
+    Dmx {
+        /// Folder with the reference tracks.
+        #[arg(long, default_value = "testdata/tracks")]
+        audio: PathBuf,
+        /// Frames per second sent to the lights. Hz.
+        #[arg(long, default_value_t = 40.0)]
         fps: f64,
         /// Only tracks whose file name contains this.
         #[arg(long)]
@@ -554,6 +567,10 @@ fn main() -> Result<()> {
         } => {
             let config = load_config(cli.config.as_deref())?;
             show::run(&config, &audio, &out, fps, only.as_deref())
+        }
+        Cmd::Dmx { audio, fps, only } => {
+            let config = load_config(cli.config.as_deref())?;
+            dmx::run(&config, &audio, fps, only.as_deref())
         }
         Cmd::Blinders {
             audio,

@@ -19,10 +19,20 @@ The lights follow the visualiser. The Cathedral doesn't drive them.
 Virtual lights that suit static lights: blinders, or spotlights (their aim is ignored). Washes are mostly very dim.
 
 ## Moving heads
+- **Match the 9-channel layout to your manual.** Small wash heads come in two kinds: with the motor speed on channel 3 or on
+  channel 8. The wrong one makes the head sluggish, mixes up the colours and may set off the light's own strobe. In 14-channel
+  mode they are usually alike.
+- **Check the directions.** Press **TEST**, then **UP**, **TO VIEWERS**, **LEFT** and **RIGHT**, in that order:
+  1. *Up* isn't straight up: change tilt's **turn by**.
+  2. *To viewers* points elsewhere: change pan's **turn by**. Pointing at the wall behind the screen, that is 180°.
+  3. *To viewers* isn't level: change tilt's **range** (many small heads tilt 180° or 210°, not 270°). Higher number, less tilt.
+  4. *Left* and *right* are swapped: tick pan's **reverse**.
+- In the light's own menu, leave pan and tilt unreversed and at their full range (`Pan`, `TiL`, `PA54`, `Ti27` on some).
 - With pan and tilt in the middle, the head should point straight up (or down, if it hangs). **Turn by** corrects which way it
   faces, **reverse** swaps the direction, and **only from … to …** keeps it off things it shouldn't hit.
 - **Dimmer:** on many small heads the dimmer channel only dims from 8 to 134 and strobes by itself above that. Set the part that
-  dims, or the light will flash outside the safety limits.
+  dims, or the light will flash outside the safety limits. If the manual says plain "0-255, 0-100 %", use 0 to 255, then press
+  **TEST**: the light must stay steady. If it flashes, go back to 8 to 134.
 - Colour wheels aren't supported: set that channel to its "open/white" value.
 
 ## Outputs
